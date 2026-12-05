@@ -1,0 +1,19 @@
+# Dependencies & local build outputs (Vercel builds from clean source)
+node_modules
+dist
+.vite
+
+# Local environment & Vercel metadata
+.env
+.env.local
+.env.*.local
+.vercel
+.tmp
+
+# Non-runtime workspace material, docs, and design references
+Alex Hormozi Material
+directives
+*.md
+scraped_site.html
+ui ux 01.png
+.git

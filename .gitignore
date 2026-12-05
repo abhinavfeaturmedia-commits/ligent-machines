@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.vite/
+
+# Local environment files
+.env
+.env.local
+.env.*.local
+
+# Vercel local state
+.vercel/
+
+# Temp & editor files
+.tmp/
+*.log
+.DS_Store
+Thumbs.db
+
+.vercel
+.env*
+!.env.example
+
+# OAuth credentials & tokens (per AGENTS.md)
+credentials.json
+token.json
+
+# Accidental curl output artifacts
+/--max-redirs
+/-w

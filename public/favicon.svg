@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="flameUp" x1="0%" y1="100%" x2="80%" y2="0%">
+      <stop offset="0%" stop-color="#ee1b04" />
+      <stop offset="55%" stop-color="#fd6702" />
+      <stop offset="100%" stop-color="#fda204" />
+    </linearGradient>
+    <linearGradient id="flameWave" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#fda204" />
+      <stop offset="55%" stop-color="#fd6702" />
+      <stop offset="100%" stop-color="#ee1b04" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#ffffff" />
+  <path d="M21 8 C31 14 34 25 27 43 C21 41 15 41 10 45 C18 32 23 21 21 8 Z" fill="url(#flameUp)" stroke="#c81604" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M6 54 C17 44 27 45 36 48 C45 51 52 46 57 38 C51 54 39 58 28 54 C19 51 12 52 6 54 Z" fill="url(#flameWave)" stroke="#c81604" stroke-width="1.1" stroke-linejoin="round" />
+</svg>

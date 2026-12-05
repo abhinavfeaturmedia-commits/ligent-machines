@@ -1,0 +1,331 @@
+import React, { useState, useEffect } from 'react';
+import { Plus, Trash2, FileCheck2, CreditCard } from 'lucide-react';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
+import { CrmDatePicker } from './ui/CrmDatePicker';
+import { CustomerInvoice, CustomerPaymentRecord, InvoiceLineItem, Project } from '../types';
+import { industrialStore } from '../services/store';
+
+export const CustomerInvoiceBuilderModal: React.FC<{
+  open: boolean;
+  initialProjectCode?: string;
+  onClose: () => void;
+  onCreated: (inv: CustomerInvoice) => void;
+}> = ({ open, initialProjectCode, onClose, onCreated }) => {
+  const projects = industrialStore.getProjects();
+  const [selectedProjCode, setSelectedProjCode] = useState(initialProjectCode || projects[0]?.code || '');
+  const [invoiceType, setInvoiceType] = useState<'Proforma Invoice' | 'Tax Invoice' | 'Final Invoice'>('Tax Invoice');
+  const [milestoneTitle, setMilestoneTitle] = useState('');
+  const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [dueDate, setDueDate] = useState(new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0]);
+  const [paymentTerms, setPaymentTerms] = useState('');
+  const [challanNo, setChallanNo] = useState('');
+  const [adjustmentsAmount, setAdjustmentsAmount] = useState(0);
+  const [adjustmentNote, setAdjustmentNote] = useState('');
+  const [lines, setLines] = useState<Array<Omit<InvoiceLineItem, 'id' | 'taxableAmount' | 'taxAmount' | 'totalAmount'>>>([]);
+  const [error, setError] = useState('');
+
+  const targetProj: Project | undefined = projects.find(p => p.code === selectedProjCode || p.id === selectedProjCode);
+
+  useEffect(() => {
+    if (!open) return;
+    const code = initialProjectCode || projects[0]?.code || '';
+    setSelectedProjCode(code);
+    setError('');
+  }, [open, initialProjectCode]);
+
+  useEffect(() => {
+    if (!open || !targetProj) return;
+    const po = industrialStore.getCustomerPOs().find(p => p.id === targetProj.customerPoId || p.poNumber === targetProj.poNumber);
+    setPaymentTerms(po?.paymentTerms || 'Net 30 Days');
+    if (invoiceType === 'Final Invoice') {
+      const priorPaid = industrialStore
+        .getAllInvoices()
+        .filter(i => i.projectCode === targetProj.code && i.invoiceType !== 'Proforma Invoice')
+        .reduce((s, i) => s + i.amountPaid, 0);
+      setMilestoneTitle('Final Commissioning & Full Project Settlement');
+      setAdjustmentsAmount(priorPaid > 0 ? -priorPaid : 0);
+      setAdjustmentNote(priorPaid > 0 ? 'Less advance / milestone collections received' : '');
+    } else if (invoiceType === 'Proforma Invoice') {
+      setMilestoneTitle('Advance / Stage Billing Proforma');
+      setAdjustmentsAmount(0);
+      setAdjustmentNote('');
+    } else {
+      setMilestoneTitle(targetProj.currentMilestone || 'Milestone Billing Release');
+      setAdjustmentsAmount(0);
+      setAdjustmentNote('');
+    }
+
+    if (targetProj.poLineItems && targetProj.poLineItems.length > 0) {
+      setLines(
+        targetProj.poLineItems.map(li => ({
+          poLineItemId: li.id,
+          description: li.description,
+          hsnSac: '8466',
+          uom: li.uom,
+          qty: li.qty,
+          rate: li.contractRate,
+          taxRate: 18,
+        }))
+      );
+    } else {
+      setLines([
+        {
+          description: `${targetProj.name} — Billing Milestone`,
+          hsnSac: '8466',
+          uom: 'Lot',
+          qty: 1,
+          rate: Math.round((targetProj.poValue || targetProj.budgetApproved) / 1.18),
+          taxRate: 18,
+        },
+      ]);
+    }
+  }, [open, targetProj?.id, invoiceType]);
+
+  const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+  const taxTotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0) * ((Number(l.taxRate) || 0) / 100), 0);
+  const netPayable = Math.max(0, subtotal + taxTotal + (Number(adjustmentsAmount) || 0));
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetProj) {
+      setError('Select a linked project first.');
+      return;
+    }
+    const res = industrialStore.createCustomerInvoice({
+      projectIdOrCode: targetProj.id,
+      invoiceType,
+      milestoneTitle: milestoneTitle.trim() || 'Milestone Invoice',
+      lineItems: lines.filter(l => l.description.trim() && l.qty > 0),
+      issueDate,
+      dueDate,
+      adjustmentsAmount: Number(adjustmentsAmount) || 0,
+      adjustmentNote: adjustmentNote.trim() || undefined,
+      paymentTerms: paymentTerms.trim(),
+      challanNo: challanNo.trim() || undefined,
+    });
+    if (!res.success || !res.invoice) {
+      setError(res.message);
+      return;
+    }
+    onCreated(res.invoice);
+    onClose();
+  };
+
+  return (
+    <NativeModalDialog open={open} onClose={onClose} ariaLabelledBy="cib-title" style={{ maxWidth: '880px', width: '95vw', padding: 0 }}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
+        <div className="modal-header" style={{ padding: '16px 22px', borderBottom: '1px solid var(--border-subtle)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <FileCheck2 size={20} color="#059669" />
+            <div>
+              <h2 id="cib-title" className="modal-title" style={{ margin: 0, fontSize: '16px' }}>
+                Generate Proforma / Tax / Final Customer Invoice
+              </h2>
+              <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
+                Auto-populates Customer GSTIN, PO Reference, PO Line Items, Taxes & Sequential Invoice Numbering.
+              </p>
+            </div>
+          </div>
+          <button type="button" className="modal-close-btn" onClick={onClose}>✕</button>
+        </div>
+
+        <div style={{ padding: '16px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {error && <div role="status" style={{ padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', color: '#991b1b', fontSize: '12px' }}>{error}</div>}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px' }}>
+            <div>
+              <label htmlFor="cib-type" className="form-label">Document Type *</label>
+              <select id="cib-type" className="form-select" value={invoiceType} onChange={e => setInvoiceType(e.target.value as any)}>
+                <option value="Proforma Invoice">Proforma Invoice (PI)</option>
+                <option value="Tax Invoice">Tax Invoice (Milestone / GST)</option>
+                <option value="Final Invoice">Final Settlement Invoice</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cib-proj" className="form-label">Linked Project & Client *</label>
+              <select id="cib-proj" className="form-select" value={selectedProjCode} onChange={e => setSelectedProjCode(e.target.value)}>
+                {projects.map(p => <option key={p.id} value={p.code}>{p.code} — {p.customerName}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cib-iss" className="form-label">Issue Date *</label>
+              <CrmDatePicker id="cib-iss" required value={issueDate} onChange={setIssueDate} />
+            </div>
+            <div>
+              <label htmlFor="cib-due" className="form-label">Payment Due Date *</label>
+              <CrmDatePicker id="cib-due" required align="end" value={dueDate} onChange={setDueDate} />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr', gap: '10px' }}>
+            <div>
+              <label htmlFor="cib-ms" className="form-label">Billing Milestone / Particulars *</label>
+              <input id="cib-ms" required className="form-input" value={milestoneTitle} onChange={e => setMilestoneTitle(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="cib-terms" className="form-label">Payment Terms</label>
+              <input id="cib-terms" className="form-input" value={paymentTerms} onChange={e => setPaymentTerms(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="cib-dc" className="form-label">Delivery Challan Ref</label>
+              <input id="cib-dc" className="form-input" value={challanNo} onChange={e => setChallanNo(e.target.value)} placeholder="DC-2026-..." />
+            </div>
+          </div>
+
+          {/* Line Items */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <span style={{ fontSize: '12.5px', fontWeight: 700 }}>Billable Line Items ({lines.length})</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: '11.5px', padding: '4px 10px' }}
+                onClick={() => setLines(prev => [...prev, { description: '', hsnSac: '8466', uom: 'Nos', qty: 1, rate: 0, taxRate: 18 }])}
+              >
+                <Plus size={13} /> Add Line
+              </button>
+            </div>
+            <div className="responsive-table-region" tabIndex={0} role="region" aria-label="Invoice Line Items">
+              <table className="data-table" style={{ fontSize: '11.5px' }}>
+                <thead>
+                  <tr><th>Description</th><th style={{ width: '80px' }}>HSN/SAC</th><th style={{ width: '68px' }}>Qty</th><th style={{ width: '65px' }}>UOM</th><th style={{ width: '110px' }}>Rate (₹)</th><th style={{ width: '65px' }}>GST %</th><th style={{ width: '110px', textAlign: 'right' }}>Total</th><th style={{ width: '32px' }}></th></tr>
+                </thead>
+                <tbody>
+                  {lines.map((li, idx) => {
+                    const rowTaxable = (Number(li.qty) || 0) * (Number(li.rate) || 0);
+                    const rowTot = rowTaxable * (1 + (Number(li.taxRate) || 0) / 100);
+                    return (
+                      <tr key={idx}>
+                        <td><input className="form-input" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.description} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, description: e.target.value } : x))} /></td>
+                        <td><input className="form-input" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.hsnSac} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, hsnSac: e.target.value } : x))} /></td>
+                        <td><input type="number" step="any" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.qty} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, qty: Number(e.target.value) } : x))} /></td>
+                        <td><input className="form-input" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.uom} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, uom: e.target.value } : x))} /></td>
+                        <td><input type="number" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.rate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, rate: Number(e.target.value) } : x))} /></td>
+                        <td><input type="number" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.taxRate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, taxRate: Number(e.target.value) } : x))} /></td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700 }}>₹{rowTot.toLocaleString('en-IN')}</td>
+                        <td>
+                          <button type="button" onClick={() => setLines(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626' }}>
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '10px', alignItems: 'end' }}>
+            <div>
+              <label htmlFor="cib-adj" className="form-label">Adjustments / Prior Advance Deduction (₹)</label>
+              <input id="cib-adj" type="number" className="form-input tabular-nums" value={adjustmentsAmount} onChange={e => setAdjustmentsAmount(Number(e.target.value))} />
+            </div>
+            <div>
+              <label htmlFor="cib-adjnote" className="form-label">Adjustment Note</label>
+              <input id="cib-adjnote" className="form-input" value={adjustmentNote} onChange={e => setAdjustmentNote(e.target.value)} placeholder="e.g. Less 30% advance against Proforma LGT-PI-2026-001" />
+            </div>
+          </div>
+
+          <div className="tabular-nums" style={{ padding: '12px 14px', borderRadius: '10px', background: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 700, color: '#065f46' }}>
+            <span>Basic: ₹{subtotal.toLocaleString('en-IN')}</span>
+            <span>GST Taxes: ₹{taxTotal.toLocaleString('en-IN')}</span>
+            <span>Net {invoiceType} Total: ₹{netPayable.toLocaleString('en-IN')}</span>
+          </div>
+        </div>
+
+        <div className="modal-footer" style={{ padding: '12px 22px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-lime">Issue {invoiceType}</button>
+        </div>
+      </form>
+    </NativeModalDialog>
+  );
+};
+
+export const CustomerPaymentModal: React.FC<{
+  invoice: CustomerInvoice | null;
+  onClose: () => void;
+  onRecorded: (msg: string) => void;
+}> = ({ invoice, onClose, onRecorded }) => {
+  const [amount, setAmount] = useState(0);
+  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+  const [paymentMode, setPaymentMode] = useState<CustomerPaymentRecord['paymentMode']>('NEFT');
+  const [transactionRef, setTransactionRef] = useState('');
+  const [notes, setNotes] = useState('');
+
+  useEffect(() => {
+    if (!invoice) return;
+    setAmount(invoice.balanceDue);
+    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setTransactionRef(`UTR/${new Date().getFullYear()}/${Math.floor(100000 + Math.random() * 899999)}`);
+    setNotes('');
+  }, [invoice]);
+
+  if (!invoice) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = industrialStore.recordCustomerInvoicePayment(invoice.id, {
+      amount: Number(amount),
+      paymentDate,
+      paymentMode,
+      transactionRef: transactionRef.trim() || 'BANK-TRANSFER',
+      notes: notes.trim() || undefined,
+    });
+    if (res.success) {
+      onRecorded(res.message);
+      onClose();
+    }
+  };
+
+  return (
+    <NativeModalDialog open={Boolean(invoice)} onClose={onClose} ariaLabelledBy="cpay-title" style={{ maxWidth: '520px', width: '94vw', padding: 0 }}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column' }}>
+        <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CreditCard size={18} color="#059669" />
+            <div>
+              <h2 id="cpay-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
+                Record Customer Collection — {invoice.invoiceNumber}
+              </h2>
+              <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
+                {invoice.customerName} · Outstanding Balance: ₹{invoice.balanceDue.toLocaleString('en-IN')}
+              </p>
+            </div>
+          </div>
+          <button type="button" className="modal-close-btn" onClick={onClose}>✕</button>
+        </div>
+
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div><label className="form-label">Collection Amount (₹) *</label><input required type="number" min={1} className="form-input tabular-nums" value={amount} onChange={e => setAmount(Number(e.target.value))} /></div>
+            <div><label className="form-label">Receipt Date *</label><CrmDatePicker required align="end" aria-label="Receipt Date" value={paymentDate} onChange={setPaymentDate} /></div>
+            <div>
+              <label className="form-label">Payment Mode *</label>
+              <select className="form-select" value={paymentMode} onChange={e => setPaymentMode(e.target.value as any)}>
+                <option value="NEFT">NEFT</option><option value="RTGS">RTGS</option><option value="UPI">UPI</option><option value="Cheque">Cheque</option><option value="Bank Transfer">Bank Transfer</option>
+              </select>
+            </div>
+            <div><label className="form-label">UTR / Reference *</label><input required className="form-input" value={transactionRef} onChange={e => setTransactionRef(e.target.value)} /></div>
+          </div>
+          <div><label className="form-label">Notes</label><input className="form-input" value={notes} onChange={e => setNotes(e.target.value)} /></div>
+
+          {invoice.paymentHistory && invoice.paymentHistory.length > 0 && (
+            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', fontSize: '11px' }}>
+              <strong>Previous Collections:</strong>
+              {invoice.paymentHistory.map(p => (
+                <div key={p.id} style={{ color: '#475569' }}>• {p.paymentDate}: ₹{p.amount.toLocaleString('en-IN')} ({p.paymentMode} / {p.transactionRef})</div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-lime">Save Customer Receipt</button>
+        </div>
+      </form>
+    </NativeModalDialog>
+  );
+};
