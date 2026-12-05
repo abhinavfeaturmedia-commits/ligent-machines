@@ -1,13 +1,14 @@
 // Ligent Machines Full-Stack Industrial CRM & Operations ERP
 // Assembles all modules with 3-Layer Architecture, Design Tokens, and Non-Technical Safeguards
 
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { LandingPage } from './modules/LandingPage';
 import { ToastProvider } from './components/ui/ToastContext';
 import { industrialStore } from './services/store';
 import { canAccessTab, getRolePolicy } from './services/rbac';
+import { fetchSessionStatus, fetchWorkspaceState, signOutStaff } from './services/authClient';
 import { appEnv } from './config/env';
 import { NavigationIntent, NavigationTab, UserRole } from './types';
 
@@ -71,6 +72,9 @@ const SiteExpenseModal = lazy(() =>
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then(m => ({ default: m.CommandPaletteModal }))
 );
+const ChangePasswordModal = lazy(() =>
+  import('./components/ChangePasswordModal').then(m => ({ default: m.ChangePasswordModal }))
+);
 
 export type AppView = 'landing' | 'login' | 'erp';
 
@@ -107,10 +111,13 @@ const WorkspaceFallback: React.FC<{ label?: string }> = ({ label = 'Loading work
 
 export const App: React.FC = () => {
   const [view, setView] = useState<AppView>(resolveViewFromLocation);
+  const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [currentRole, setCurrentRole] = useState<UserRole>(industrialStore.getCurrentRole());
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [navIntent, setNavIntent] = useState<NavigationIntent | null>(null);
   const [isDirectorBriefingOpen, setIsDirectorBriefingOpen] = useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   const policy = getRolePolicy(currentRole);
 
@@ -162,7 +169,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const navigateToView = (newView: AppView) => {
+  const navigateToView = useCallback((newView: AppView) => {
     setView(newView);
     const targetPath = newView === 'login' ? '/login' : newView === 'erp' ? '/app' : '/';
     if (window.location.protocol !== 'file:' && (window.location.pathname !== targetPath || window.location.hash)) {
@@ -171,6 +178,75 @@ export const App: React.FC = () => {
     if (newView === 'landing' || newView === 'login') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+  }, []);
+
+  const syncAuthenticatedWorkspace = useCallback(async (enterErpOnSuccess = false) => {
+    try {
+      const session = await fetchSessionStatus();
+      setNeedsSetup(session.needsSetup);
+
+      if (session.authenticated && session.user) {
+        const workspace = await fetchWorkspaceState();
+        industrialStore.hydrateAuthenticatedWorkspace(session.user, workspace);
+        setAuthState('authenticated');
+        setCurrentRole(session.user.role);
+        setActiveTab(prevTab => {
+          if (!canAccessTab(session.user!.role, prevTab as NavigationTab)) {
+            return getRolePolicy(session.user!.role).defaultTab as NavTab;
+          }
+          return prevTab;
+        });
+        if (enterErpOnSuccess || resolveViewFromLocation() === 'login') {
+          navigateToView('erp');
+        }
+      } else {
+        industrialStore.clearSessionAndReset();
+        setAuthState('unauthenticated');
+        if (resolveViewFromLocation() === 'erp') {
+          navigateToView('login');
+        }
+      }
+    } catch {
+      industrialStore.clearSessionAndReset();
+      setAuthState('unauthenticated');
+      if (resolveViewFromLocation() === 'erp') {
+        navigateToView('login');
+      }
+    }
+  }, [navigateToView]);
+
+  useEffect(() => {
+    void syncAuthenticatedWorkspace(false);
+  }, [syncAuthenticatedWorkspace]);
+
+  // Flush pending Neon Postgres saves when closing or hiding tab
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (authState === 'authenticated') {
+        void industrialStore.flushWorkspaceSave(true);
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [authState]);
+
+  // Enforce strict route guard if an unauthenticated browser attempts /app
+  useEffect(() => {
+    if (authState === 'unauthenticated' && view === 'erp') {
+      navigateToView('login');
+    } else if (authState === 'authenticated' && view === 'login') {
+      navigateToView('erp');
+    }
+  }, [authState, view, navigateToView]);
+
+  const handleLogout = async () => {
+    await industrialStore.flushWorkspaceSave(true);
+    await signOutStaff();
+    industrialStore.clearSessionAndReset();
+    setAuthState('unauthenticated');
+    setIsChangePasswordOpen(false);
+    setIsDirectorBriefingOpen(false);
+    navigateToView('login');
   };
 
   // Auto-subscribe to state changes, enforce RBAC route guard on role switches & Ctrl+K shortcut
@@ -278,17 +354,20 @@ export const App: React.FC = () => {
   if (view === 'landing') {
     return (
       <LandingPage
-        onNavigateToLogin={() => navigateToView('login')}
-        onNavigateToERP={() => navigateToView('erp')}
+        onNavigateToLogin={() => navigateToView(authState === 'authenticated' ? 'erp' : 'login')}
       />
     );
   }
 
-  if (view === 'login') {
+  if (view === 'login' || authState !== 'authenticated') {
+    if (authState === 'checking') {
+      return <WorkspaceFallback label="Verifying secure workspace session..." />;
+    }
     return (
       <Suspense fallback={<WorkspaceFallback label="Opening Staff Portal..." />}>
         <StaffLoginPage
-          onLoginSuccess={() => navigateToView('erp')}
+          needsSetup={needsSetup}
+          onLoginSuccess={() => syncAuthenticatedWorkspace(true)}
           onNavigateToHome={() => navigateToView('landing')}
         />
       </Suspense>
@@ -314,14 +393,16 @@ export const App: React.FC = () => {
             setIsDemoTourOpen(true);
           }}
           onNavigateToHome={() => navigateToView('landing')}
-          onLogout={() => navigateToView('login')}
+          onLogout={() => {
+            void handleLogout();
+          }}
           isMobileOpen={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
         />
 
         {/* Main Content Workspace */}
         <main id="main-workspace" className="main-content" tabIndex={-1}>
-          {/* Top Header with Search and Role Switcher */}
+          {/* Top Header with Search and Authenticated Profile Menu */}
           <TopHeader
             pageTitle={currentMeta.title}
             pageSubtitle={currentMeta.subtitle}
@@ -335,8 +416,11 @@ export const App: React.FC = () => {
             onOpenSearchPalette={() => setIsSearchPaletteOpen(true)}
             onOpenNotifications={() => handleNavigate('inbox')}
             onOpenQuickAction={() => setIsQuickActionOpen(true)}
+            onOpenChangePassword={() => setIsChangePasswordOpen(true)}
             onNavigateToHome={() => navigateToView('landing')}
-            onLogout={() => navigateToView('login')}
+            onLogout={() => {
+              void handleLogout();
+            }}
           />
 
           {/* Dynamic View Display (Strictly Guarded by Role Policy & Lazy-Loaded) */}
@@ -483,6 +567,14 @@ export const App: React.FC = () => {
             <SiteExpenseModal
               isOpen={isExpenseModalOpen}
               onClose={() => setIsExpenseModalOpen(false)}
+            />
+          )}
+
+          {isChangePasswordOpen && (
+            <ChangePasswordModal
+              isOpen={isChangePasswordOpen}
+              onClose={() => setIsChangePasswordOpen(false)}
+              userEmail={industrialStore.getCurrentUser().email}
             />
           )}
         </Suspense>

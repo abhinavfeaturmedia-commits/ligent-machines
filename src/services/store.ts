@@ -1,5 +1,5 @@
-// Ligent Machines CRM & ERP — Mock Industrial Database & State Store
-// Encapsulates PRD business rules, budget overrun calculation, and audit ledgers
+// Ligent Machines CRM & ERP — Production State Store (Postgres-Synced)
+// Encapsulates business rules, budget overrun calculation, and audit ledgers
 
 import {
   UserRole,
@@ -72,7 +72,6 @@ import {
   QuotationLineItem
 } from '../types';
 import {
-  INITIAL_IPRS,
   backfillProjectPlanningHierarchy,
   computeDaysDuration,
   createDefaultChecklistForProject,
@@ -82,6 +81,7 @@ import {
 } from './projectWorkflowHelpers';
 import { computeMultiLevelBudgetSummary, evaluateSpendImpact } from './budgetEngine';
 import { buildProjectClosureReport } from './closureReportEngine';
+import { saveWorkspaceState, type WorkspaceLoadResponse } from './authClient';
 
 export const DEFAULT_KICKOFF_GATE_GROUPS: KickoffGateGroup[] = [
   {
@@ -894,47 +894,48 @@ export const DEFAULT_VERTICAL_STAGE_TEMPLATES: Record<BusinessVertical, Vertical
 
 export const VERTICAL_TEMPLATES_STORAGE_KEY = 'ligent_vertical_stage_templates_v2';
 
+let inMemoryVerticalStageTemplates: Record<BusinessVertical, VerticalStageTemplateDef[]> = {
+  ...DEFAULT_VERTICAL_STAGE_TEMPLATES,
+};
+
+export function hydrateVerticalStageTemplatesSnapshot(
+  templates?: Partial<Record<BusinessVertical, VerticalStageTemplateDef[]>> | null
+): void {
+  inMemoryVerticalStageTemplates = {
+    ...DEFAULT_VERTICAL_STAGE_TEMPLATES,
+    ...(templates || {}),
+  };
+}
+
+export function getAllVerticalStageTemplatesSnapshot(): Record<BusinessVertical, VerticalStageTemplateDef[]> {
+  return { ...inMemoryVerticalStageTemplates };
+}
+
 export function getStoredVerticalStageTemplates(vertical?: BusinessVertical): Record<BusinessVertical, VerticalStageTemplateDef[]> | VerticalStageTemplateDef[] {
-  try {
-    const raw = localStorage.getItem(VERTICAL_TEMPLATES_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (vertical) {
-        return parsed[vertical] || DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical] || [];
-      }
-      return { ...DEFAULT_VERTICAL_STAGE_TEMPLATES, ...parsed };
-    }
-  } catch (err) {
-    console.error('Failed to parse vertical stage templates from storage', err);
-  }
   if (vertical) {
-    return DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical] || [];
+    return inMemoryVerticalStageTemplates[vertical] || DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical] || [];
   }
-  return DEFAULT_VERTICAL_STAGE_TEMPLATES;
+  return { ...inMemoryVerticalStageTemplates };
 }
 
 export function saveStoredVerticalStageTemplates(vertical: BusinessVertical, templates: VerticalStageTemplateDef[]): void {
-  try {
-    const all = (getStoredVerticalStageTemplates() as Record<BusinessVertical, VerticalStageTemplateDef[]>) || { ...DEFAULT_VERTICAL_STAGE_TEMPLATES };
-    all[vertical] = templates;
-    localStorage.setItem(VERTICAL_TEMPLATES_STORAGE_KEY, JSON.stringify(all));
-  } catch (err) {
-    console.error('Failed to save vertical stage templates to storage', err);
-  }
+  inMemoryVerticalStageTemplates = {
+    ...inMemoryVerticalStageTemplates,
+    [vertical]: templates,
+  };
+  industrialStore.saveVerticalStageTemplatesToWorkspace(inMemoryVerticalStageTemplates);
 }
 
 export function resetStoredVerticalStageTemplates(vertical?: BusinessVertical): void {
-  try {
-    if (vertical) {
-      const all = (getStoredVerticalStageTemplates() as Record<BusinessVertical, VerticalStageTemplateDef[]>) || { ...DEFAULT_VERTICAL_STAGE_TEMPLATES };
-      all[vertical] = DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical];
-      localStorage.setItem(VERTICAL_TEMPLATES_STORAGE_KEY, JSON.stringify(all));
-    } else {
-      localStorage.removeItem(VERTICAL_TEMPLATES_STORAGE_KEY);
-    }
-  } catch (err) {
-    console.error('Failed to reset vertical stage templates', err);
+  if (vertical) {
+    inMemoryVerticalStageTemplates = {
+      ...inMemoryVerticalStageTemplates,
+      [vertical]: DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical],
+    };
+  } else {
+    inMemoryVerticalStageTemplates = { ...DEFAULT_VERTICAL_STAGE_TEMPLATES };
   }
+  industrialStore.saveVerticalStageTemplatesToWorkspace(inMemoryVerticalStageTemplates);
 }
 
 export function generateDefaultStages(
@@ -1874,18 +1875,18 @@ const INITIAL_INVOICES: CustomerInvoice[] = [
 ];
 
 export const DEFAULT_EINVOICE_CONFIG: EInvoiceApiConfig = {
-  provider: 'simulation',
+  provider: 'nic_sandbox',
   environment: 'sandbox',
   gstin: '27AACCL8889K1ZN',
-  clientId: 'LIGENT_ERP_GSP_CLIENT_01',
-  clientSecret: '••••••••••••••••••••••••••••••••',
-  username: 'ligent_compliance_admin',
-  authKey: 'AUTH-NIC-PROD-99824',
-  isActive: true,
+  clientId: '',
+  clientSecret: '',
+  username: '',
+  authKey: '',
+  isActive: false,
   autoGenerateEwayBill: true,
   defaultDistanceKm: 150,
-  defaultTransporterId: '27AABCV1290K1Z2',
-  defaultTransporterName: 'VRL Logistics Heavy Haulage',
+  defaultTransporterId: '',
+  defaultTransporterName: '',
   autoSendWhatsappPdf: true,
   plantAddress: 'Ground floor, Gat No. 463, Nighoje Road, Moi. Near Bhosale ESSAR petrol pump, Pune - 410501, Maharashtra'
 };
@@ -2764,361 +2765,352 @@ export const INITIAL_3WAY_MATCHES: ThreeWayMatchRecord[] = [
   }
 ];
 
-// In-Memory & LocalStorage backed reactive state manager
+const UNAUTHENTICATED_PROFILE: UserProfile = {
+  id: '',
+  name: 'Staff Sign-In Required',
+  role: 'Sales Lead',
+  assignedBusiness: 'ALL',
+  email: '',
+  avatar: '--',
+  designation: 'Staff Portal'
+};
+
+// In-Memory & Postgres-backed reactive state manager (clean slate until authenticated)
 class IndustrialStore {
-  private leads: Lead[] = INITIAL_LEADS;
-  private quotations: Quotation[] = INITIAL_QUOTATIONS;
-  private projects: Project[] = INITIAL_PROJECTS;
-  private inventory: InventoryItem[] = INITIAL_INVENTORY;
-  private stockMovements: StockMovement[] = INITIAL_STOCK_MOVEMENTS;
-  private purchaseRequests: PurchaseRequest[] = INITIAL_PURCHASE_REQUESTS;
-  private purchaseOrders: PurchaseOrder[] = INITIAL_PURCHASE_ORDERS;
-  private grns: GoodsReceiptNote[] = INITIAL_GRNS;
-  private expenses: ProjectExpense[] = INITIAL_EXPENSES;
-  private approvals: ApprovalRequest[] = INITIAL_APPROVALS;
-  private invoices: CustomerInvoice[] = INITIAL_INVOICES;
-  private notifications: AppNotification[] = INITIAL_NOTIFICATIONS;
-  private customers: CustomerRecord[] = INITIAL_CUSTOMERS;
-  private suppliers: SupplierRecord[] = INITIAL_SUPPLIERS;
-  private kanbanTasks: KanbanTask[] = INITIAL_KANBAN_TASKS;
-  private changeOrders: ScopeChangeOrder[] = INITIAL_CHANGE_ORDERS;
-  private vaultDocs: EngineeringDocument[] = INITIAL_VAULT_DOCS;
-  private machineCatalog: MachineInventoryItem[] = INITIAL_MACHINE_CATALOG;
-  private customerPOs: CustomerPO[] = INITIAL_CUSTOMER_POS;
-  private materialRequisitions: PurchaseRequisition[] = INITIAL_REQUISITIONS;
-  private projectNotes: ProjectNote[] = INITIAL_PROJECT_NOTES;
-  private materialAllocations: MaterialAllocationRecord[] = INITIAL_MATERIAL_ALLOCATIONS;
-  private standardizedPurchases: StandardizedPurchaseItem[] = INITIAL_STANDARDIZED_PURCHASES;
-  private costSavingIncentiveRecords: CostSavingIncentiveRecord[] = INITIAL_INCENTIVE_RECORDS;
+  private leads: Lead[] = [];
+  private quotations: Quotation[] = [];
+  private projects: Project[] = [];
+  private inventory: InventoryItem[] = [];
+  private stockMovements: StockMovement[] = [];
+  private purchaseRequests: PurchaseRequest[] = [];
+  private purchaseOrders: PurchaseOrder[] = [];
+  private grns: GoodsReceiptNote[] = [];
+  private expenses: ProjectExpense[] = [];
+  private approvals: ApprovalRequest[] = [];
+  private invoices: CustomerInvoice[] = [];
+  private notifications: AppNotification[] = [];
+  private customers: CustomerRecord[] = [];
+  private suppliers: SupplierRecord[] = [];
+  private kanbanTasks: KanbanTask[] = [];
+  private changeOrders: ScopeChangeOrder[] = [];
+  private vaultDocs: EngineeringDocument[] = [];
+  private machineCatalog: MachineInventoryItem[] = [...INITIAL_MACHINE_CATALOG];
+  private customerPOs: CustomerPO[] = [];
+  private materialRequisitions: PurchaseRequisition[] = [];
+  private projectNotes: ProjectNote[] = [];
+  private materialAllocations: MaterialAllocationRecord[] = [];
+  private standardizedPurchases: StandardizedPurchaseItem[] = [];
+  private costSavingIncentiveRecords: CostSavingIncentiveRecord[] = [];
   private defaultIncentivePercentage: number = 20;
-  private kickoffGateGroups: KickoffGateGroup[] = DEFAULT_KICKOFF_GATE_GROUPS;
-  private ewayBills: EWayBillRecord[] = INITIAL_EWAY_BILLS;
-  private einvoiceConfig: EInvoiceApiConfig = DEFAULT_EINVOICE_CONFIG;
+  private kickoffGateGroups: KickoffGateGroup[] = [...DEFAULT_KICKOFF_GATE_GROUPS];
+  private ewayBills: EWayBillRecord[] = [];
+  private einvoiceConfig: EInvoiceApiConfig = { ...DEFAULT_EINVOICE_CONFIG };
   private systemSettings: SystemSettings = { ...DEFAULT_SYSTEM_SETTINGS };
-  private threeWayMatches: ThreeWayMatchRecord[] = INITIAL_3WAY_MATCHES;
-  private iprs: InternalPurchaseRequest[] = INITIAL_IPRS;
-  private currentRole: UserRole = 'Director';
-  private currentUserId: string = 'usr-1';
+  private threeWayMatches: ThreeWayMatchRecord[] = [];
+  private iprs: InternalPurchaseRequest[] = [];
+  private currentRole: UserRole = 'Sales Lead';
+  private currentUserId: string = '';
   private businessScope: BusinessScope = 'ALL';
-  private users: UserProfile[] = INITIAL_USERS;
+  private users: UserProfile[] = [];
+  private authenticatedUser: UserProfile | null = null;
+  private isAuthenticatedSession = false;
+  private isHydratingSnapshot = false;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private syncStatus: 'idle' | 'saving' | 'saved' | 'error' = 'idle';
+  private workspaceVersion = 0;
+  private lastSavedAt: string | null = null;
   private listeners: (() => void)[] = [];
 
   constructor() {
-    this.loadFromStorage();
+    this.clearLegacyLocalStorage();
+  }
+
+  private clearLegacyLocalStorage() {
+    if (typeof window === 'undefined') return;
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('ligent_')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // Storage inaccessible
+    }
   }
 
   private saveToStorage() {
+    this.notify();
+    if (!this.isAuthenticatedSession || this.isHydratingSnapshot) {
+      return;
+    }
+    this.syncStatus = 'saving';
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+    }
+    this.syncTimer = setTimeout(() => {
+      void this.flushWorkspaceSave();
+    }, 450);
+  }
+
+  public getSyncMeta(): { status: 'idle' | 'saving' | 'saved' | 'error'; version: number; lastSavedAt: string | null } {
+    return {
+      status: this.syncStatus,
+      version: this.workspaceVersion,
+      lastSavedAt: this.lastSavedAt
+    };
+  }
+
+  public saveVerticalStageTemplatesToWorkspace(
+    templates: Record<BusinessVertical, VerticalStageTemplateDef[]>
+  ): void {
+    hydrateVerticalStageTemplatesSnapshot(templates);
+    this.saveToStorage();
+  }
+
+  public async flushWorkspaceSave(keepalive = false): Promise<void> {
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (!this.isAuthenticatedSession) return;
     try {
-      localStorage.setItem('ligent_leads', JSON.stringify(this.leads));
-      localStorage.setItem('ligent_quotations', JSON.stringify(this.quotations));
-      localStorage.setItem('ligent_projects', JSON.stringify(this.projects));
-      localStorage.setItem('ligent_inventory', JSON.stringify(this.inventory));
-      localStorage.setItem('ligent_stockMovements', JSON.stringify(this.stockMovements));
-      localStorage.setItem('ligent_purchaseRequests', JSON.stringify(this.purchaseRequests));
-      localStorage.setItem('ligent_purchaseOrders', JSON.stringify(this.purchaseOrders));
-      localStorage.setItem('ligent_grns', JSON.stringify(this.grns));
-      localStorage.setItem('ligent_expenses', JSON.stringify(this.expenses));
-      localStorage.setItem('ligent_approvals', JSON.stringify(this.approvals));
-      localStorage.setItem('ligent_invoices', JSON.stringify(this.invoices));
-      localStorage.setItem('ligent_notifications', JSON.stringify(this.notifications));
-      localStorage.setItem('ligent_customers', JSON.stringify(this.customers));
-      localStorage.setItem('ligent_suppliers', JSON.stringify(this.suppliers));
-      localStorage.setItem('ligent_kanbanTasks', JSON.stringify(this.kanbanTasks));
-      localStorage.setItem('ligent_changeOrders', JSON.stringify(this.changeOrders));
-      localStorage.setItem('ligent_vaultDocs', JSON.stringify(this.vaultDocs));
-      localStorage.setItem('ligent_machineCatalog', JSON.stringify(this.machineCatalog));
-      localStorage.setItem('ligent_customerPOs', JSON.stringify(this.customerPOs));
-      localStorage.setItem('ligent_materialRequisitions', JSON.stringify(this.materialRequisitions));
-      localStorage.setItem('ligent_projectNotes', JSON.stringify(this.projectNotes));
-      localStorage.setItem('ligent_materialAllocations', JSON.stringify(this.materialAllocations));
-      localStorage.setItem('ligent_standardizedPurchases', JSON.stringify(this.standardizedPurchases));
-      localStorage.setItem('ligent_costSavingIncentiveRecords', JSON.stringify(this.costSavingIncentiveRecords));
-      localStorage.setItem('ligent_defaultIncentivePercentage', String(this.defaultIncentivePercentage));
-      localStorage.setItem('ligent_kickoffGateGroups', JSON.stringify(this.kickoffGateGroups));
-      localStorage.setItem('ligent_ewayBills', JSON.stringify(this.ewayBills));
-      localStorage.setItem('ligent_einvoiceConfig', JSON.stringify(this.einvoiceConfig));
-      localStorage.setItem('ligent_systemSettings', JSON.stringify(this.systemSettings));
-      localStorage.setItem('ligent_threeWayMatches', JSON.stringify(this.threeWayMatches));
-      localStorage.setItem('ligent_iprs', JSON.stringify(this.iprs));
-      localStorage.setItem('ligent_currentRole', this.currentRole);
-      localStorage.setItem('ligent_currentUserId', this.currentUserId);
-      localStorage.setItem('ligent_businessScope', this.businessScope);
-    } catch {
-      // storage unavailable or full
+      const res = await saveWorkspaceState(this.getWorkspaceSnapshot(), { keepalive });
+      this.workspaceVersion = res.version;
+      this.lastSavedAt = new Date().toISOString();
+      this.syncStatus = 'saved';
+      this.notify();
+    } catch (err) {
+      console.error('Failed to persist workspace state to Neon Postgres:', err);
+      this.syncStatus = 'error';
+      this.notify();
+    }
+  }
+
+  public getWorkspaceSnapshot(): Record<string, any> {
+    return {
+      leads: this.leads,
+      quotations: this.quotations,
+      projects: this.projects,
+      inventory: this.inventory,
+      stockMovements: this.stockMovements,
+      purchaseRequests: this.purchaseRequests,
+      purchaseOrders: this.purchaseOrders,
+      grns: this.grns,
+      expenses: this.expenses,
+      approvals: this.approvals,
+      invoices: this.invoices,
+      notifications: this.notifications,
+      customers: this.customers,
+      suppliers: this.suppliers,
+      kanbanTasks: this.kanbanTasks,
+      changeOrders: this.changeOrders,
+      vaultDocs: this.vaultDocs,
+      machineCatalog: this.machineCatalog,
+      customerPOs: this.customerPOs,
+      materialRequisitions: this.materialRequisitions,
+      projectNotes: this.projectNotes,
+      materialAllocations: this.materialAllocations,
+      standardizedPurchases: this.standardizedPurchases,
+      costSavingIncentiveRecords: this.costSavingIncentiveRecords,
+      defaultIncentivePercentage: this.defaultIncentivePercentage,
+      kickoffGateGroups: this.kickoffGateGroups,
+      ewayBills: this.ewayBills,
+      einvoiceConfig: this.einvoiceConfig,
+      systemSettings: this.systemSettings,
+      threeWayMatches: this.threeWayMatches,
+      iprs: this.iprs,
+      verticalStageTemplates: getAllVerticalStageTemplatesSnapshot()
+    };
+  }
+
+  private normalizeProjects(rawProjects: Project[]): Project[] {
+    return (rawProjects || []).map(p => {
+      const defaultExpenseLimit = p.expenseLimit !== undefined ? p.expenseLimit : p.budgetApproved;
+      const defaultPoValue = p.poValue !== undefined ? p.poValue : Math.round(defaultExpenseLimit * 1.25);
+      const defaultPct = p.incentivePercentage !== undefined ? p.incentivePercentage : this.defaultIncentivePercentage;
+      const defaultStatus = p.incentiveStatus || (p.progressPercent === 100 ? 'Eligible' : 'Draft');
+      const defaultBudgetingMode = p.budgetingMode || 'Stage-Wise';
+
+      let defaultStages = (p.stages && p.stages.length > 0)
+        ? p.stages
+        : generateDefaultStages(p.vertical, p.currentMilestone, p.status === 'Completed', p.teamMembers, p.budgetApproved);
+
+      const verticalWeights: Record<string, number[]> = {
+        'Fabrication': [0.05, 0.40, 0.27, 0.18, 0.10],
+        'Machine Repair & Selling': [0.15, 0.50, 0.20, 0.15],
+        'Civil Construction': [0.10, 0.25, 0.30, 0.25, 0.10],
+        'Machine Shop': [0.10, 0.45, 0.30, 0.15]
+      };
+      const weights = verticalWeights[p.vertical] || defaultStages.map(() => 1 / Math.max(defaultStages.length, 1));
+
+      defaultStages = defaultStages.map((stg, sIdx) => {
+        let bAlloc = stg.budgetAllocated;
+        if (bAlloc === undefined || bAlloc === 0) {
+          bAlloc = Math.round(p.budgetApproved * (weights[sIdx] ?? (1 / Math.max(defaultStages.length, 1))));
+        }
+        let actCost = stg.actualCost;
+        let comCost = stg.committedCost;
+        if (actCost === undefined) {
+          if (stg.status === 'Completed') {
+            actCost = Math.round(bAlloc * 0.94);
+            comCost = 0;
+          } else if (stg.status === 'In Progress') {
+            actCost = Math.round(bAlloc * 0.45);
+            comCost = comCost !== undefined ? comCost : Math.round(bAlloc * 0.20);
+          } else {
+            actCost = 0;
+            comCost = 0;
+          }
+        }
+        return {
+          ...stg,
+          budgetAllocated: bAlloc,
+          actualCost: actCost,
+          committedCost: comCost !== undefined ? comCost : 0
+        };
+      });
+
+      return backfillProjectPlanningHierarchy({
+        ...p,
+        poValue: defaultPoValue,
+        expenseLimit: defaultExpenseLimit,
+        incentivePercentage: defaultPct,
+        incentiveStatus: defaultStatus,
+        budgetingMode: defaultBudgetingMode,
+        stages: defaultStages
+      }, this.customerPOs);
+    });
+  }
+
+  private applyWorkspaceSnapshot(snapshot: Record<string, any>) {
+    const s = snapshot || {};
+    this.leads = Array.isArray(s.leads)
+      ? s.leads.map((l: Lead) => ({
+          ...l,
+          assignedTo: l.assignedTo && l.assignedTo.length > 0 ? l.assignedTo : (l.owner ? [l.owner] : ['Unassigned'])
+        }))
+      : [];
+    this.quotations = Array.isArray(s.quotations) ? s.quotations : [];
+    this.customerPOs = Array.isArray(s.customerPOs) ? s.customerPOs : [];
+    this.inventory = Array.isArray(s.inventory) ? s.inventory : [];
+    this.stockMovements = Array.isArray(s.stockMovements) ? s.stockMovements : [];
+    this.purchaseRequests = Array.isArray(s.purchaseRequests) ? s.purchaseRequests : [];
+    this.purchaseOrders = Array.isArray(s.purchaseOrders) ? s.purchaseOrders : [];
+    this.grns = Array.isArray(s.grns) ? s.grns : [];
+    this.expenses = Array.isArray(s.expenses) ? s.expenses : [];
+    this.approvals = Array.isArray(s.approvals) ? s.approvals : [];
+    this.invoices = Array.isArray(s.invoices) ? s.invoices : [];
+    this.customers = Array.isArray(s.customers) ? s.customers : [];
+    this.suppliers = Array.isArray(s.suppliers) ? s.suppliers : [];
+    this.kanbanTasks = Array.isArray(s.kanbanTasks) ? s.kanbanTasks : [];
+    this.changeOrders = Array.isArray(s.changeOrders) ? s.changeOrders : [];
+    this.vaultDocs = Array.isArray(s.vaultDocs) ? s.vaultDocs : [];
+    this.machineCatalog = Array.isArray(s.machineCatalog) && s.machineCatalog.length > 0
+      ? s.machineCatalog
+      : [...INITIAL_MACHINE_CATALOG];
+    this.materialRequisitions = Array.isArray(s.materialRequisitions) ? s.materialRequisitions : [];
+    this.projectNotes = Array.isArray(s.projectNotes) ? s.projectNotes : [];
+    this.materialAllocations = Array.isArray(s.materialAllocations) ? s.materialAllocations : [];
+    this.standardizedPurchases = Array.isArray(s.standardizedPurchases) ? s.standardizedPurchases : [];
+    this.costSavingIncentiveRecords = Array.isArray(s.costSavingIncentiveRecords)
+      ? s.costSavingIncentiveRecords
+      : (Array.isArray(s.incentiveRecords) ? s.incentiveRecords : []);
+    this.defaultIncentivePercentage = Number(s.defaultIncentivePercentage) || 20;
+    this.kickoffGateGroups = Array.isArray(s.kickoffGateGroups) && s.kickoffGateGroups.length > 0
+      ? s.kickoffGateGroups
+      : [...DEFAULT_KICKOFF_GATE_GROUPS];
+    this.ewayBills = Array.isArray(s.ewayBills) ? s.ewayBills : [];
+    this.einvoiceConfig = s.einvoiceConfig
+      ? { ...DEFAULT_EINVOICE_CONFIG, ...s.einvoiceConfig }
+      : { ...DEFAULT_EINVOICE_CONFIG };
+    this.systemSettings = s.systemSettings
+      ? { ...DEFAULT_SYSTEM_SETTINGS, ...s.systemSettings }
+      : { ...DEFAULT_SYSTEM_SETTINGS };
+    this.threeWayMatches = Array.isArray(s.threeWayMatches) ? s.threeWayMatches : [];
+    this.iprs = Array.isArray(s.iprs) ? s.iprs : [];
+    hydrateVerticalStageTemplatesSnapshot(s.verticalStageTemplates || null);
+
+    this.projects = this.normalizeProjects(Array.isArray(s.projects) ? s.projects : []);
+    this.notifications = Array.isArray(s.notifications)
+      ? s.notifications.map((n: AppNotification) => this.normalizeNotification(n))
+      : [];
+  }
+
+  public hydrateAuthenticatedWorkspace(user: UserProfile, workspace: WorkspaceLoadResponse): void {
+    this.clearLegacyLocalStorage();
+    this.isHydratingSnapshot = true;
+    try {
+      this.authenticatedUser = { ...user };
+      this.users = workspace.directory && workspace.directory.length > 0
+        ? [...workspace.directory]
+        : [{ ...user }];
+      this.currentUserId = user.id;
+      this.currentRole = user.role;
+      this.businessScope = (user.role === 'Director' || user.role === 'Admin' || user.assignedBusiness === 'ALL')
+        ? 'ALL'
+        : user.assignedBusiness;
+
+      this.applyWorkspaceSnapshot(workspace.state || {});
+      this.workspaceVersion = workspace.version || 0;
+      this.lastSavedAt = workspace.updatedAt || null;
+      this.isAuthenticatedSession = true;
+      this.syncStatus = 'saved';
+    } finally {
+      this.isHydratingSnapshot = false;
     }
     this.notify();
   }
 
-  private loadFromStorage() {
-    try {
-      const storedLeads = localStorage.getItem('ligent_leads');
-      if (storedLeads) {
-        this.leads = JSON.parse(storedLeads).map((l: Lead) => ({
-          ...l,
-          assignedTo: l.assignedTo && l.assignedTo.length > 0 ? l.assignedTo : (l.owner ? [l.owner] : ['Unassigned'])
-        }));
-      }
-
-      const storedQt = localStorage.getItem('ligent_quotations');
-      if (storedQt) this.quotations = JSON.parse(storedQt);
-
-      const storedProjects = localStorage.getItem('ligent_projects');
-      if (storedProjects) this.projects = JSON.parse(storedProjects);
-
-      const storedInv = localStorage.getItem('ligent_inventory');
-      if (storedInv) this.inventory = JSON.parse(storedInv);
-
-      const storedMovements = localStorage.getItem('ligent_stockMovements');
-      if (storedMovements) this.stockMovements = JSON.parse(storedMovements);
-
-      const storedPR = localStorage.getItem('ligent_purchaseRequests');
-      if (storedPR) this.purchaseRequests = JSON.parse(storedPR);
-
-      const storedPO = localStorage.getItem('ligent_purchaseOrders');
-      if (storedPO) this.purchaseOrders = JSON.parse(storedPO);
-
-      const storedGRNs = localStorage.getItem('ligent_grns');
-      if (storedGRNs) this.grns = JSON.parse(storedGRNs);
-
-      const storedExpenses = localStorage.getItem('ligent_expenses');
-      if (storedExpenses) this.expenses = JSON.parse(storedExpenses);
-
-      const storedAppr = localStorage.getItem('ligent_approvals');
-      if (storedAppr) this.approvals = JSON.parse(storedAppr);
-
-      const storedInvRec = localStorage.getItem('ligent_invoices');
-      if (storedInvRec) this.invoices = JSON.parse(storedInvRec);
-
-      const storedNotif = localStorage.getItem('ligent_notifications');
-      if (storedNotif) this.notifications = JSON.parse(storedNotif);
-
-      const storedCust = localStorage.getItem('ligent_customers');
-      if (storedCust) this.customers = JSON.parse(storedCust);
-
-      const storedSup = localStorage.getItem('ligent_suppliers');
-      if (storedSup) this.suppliers = JSON.parse(storedSup);
-
-      const storedTasks = localStorage.getItem('ligent_kanbanTasks');
-      if (storedTasks) this.kanbanTasks = JSON.parse(storedTasks);
-
-      const storedSCO = localStorage.getItem('ligent_changeOrders');
-      if (storedSCO) this.changeOrders = JSON.parse(storedSCO);
-
-      const storedDocs = localStorage.getItem('ligent_vaultDocs');
-      if (storedDocs) this.vaultDocs = JSON.parse(storedDocs);
-
-      const storedMachines = localStorage.getItem('ligent_machineCatalog');
-      if (storedMachines) this.machineCatalog = JSON.parse(storedMachines);
-
-      const storedCPOs = localStorage.getItem('ligent_customerPOs');
-      if (storedCPOs) this.customerPOs = JSON.parse(storedCPOs);
-
-      const storedPRs = localStorage.getItem('ligent_materialRequisitions');
-      if (storedPRs) this.materialRequisitions = JSON.parse(storedPRs);
-
-      const storedNotes = localStorage.getItem('ligent_projectNotes');
-      if (storedNotes) this.projectNotes = JSON.parse(storedNotes);
-
-      const storedAlloc = localStorage.getItem('ligent_materialAllocations');
-      if (storedAlloc) this.materialAllocations = JSON.parse(storedAlloc);
-
-      const storedPurch = localStorage.getItem('ligent_standardizedPurchases');
-      if (storedPurch) this.standardizedPurchases = JSON.parse(storedPurch);
-
-      const storedIncentives = localStorage.getItem('ligent_costSavingIncentiveRecords');
-      if (storedIncentives) this.costSavingIncentiveRecords = JSON.parse(storedIncentives);
-
-      const storedDefaultPct = localStorage.getItem('ligent_defaultIncentivePercentage');
-      if (storedDefaultPct) this.defaultIncentivePercentage = Number(storedDefaultPct) || 20;
-
-      const storedGates = localStorage.getItem('ligent_kickoffGateGroups');
-      if (storedGates) {
-        try {
-          this.kickoffGateGroups = JSON.parse(storedGates);
-        } catch {}
-      }
-
-      const storedEWBs = localStorage.getItem('ligent_ewayBills');
-      if (storedEWBs) {
-        try {
-          this.ewayBills = JSON.parse(storedEWBs);
-        } catch {}
-      }
-
-      const storedEInvConfig = localStorage.getItem('ligent_einvoiceConfig');
-      if (storedEInvConfig) {
-        try {
-          this.einvoiceConfig = { ...DEFAULT_EINVOICE_CONFIG, ...JSON.parse(storedEInvConfig) };
-        } catch {}
-      }
-
-      const storedSysSettings = localStorage.getItem('ligent_systemSettings');
-      if (storedSysSettings) {
-        try {
-          this.systemSettings = { ...DEFAULT_SYSTEM_SETTINGS, ...JSON.parse(storedSysSettings) };
-        } catch {}
-      }
-
-      const storedThreeWay = localStorage.getItem('ligent_threeWayMatches');
-      if (storedThreeWay) {
-        try {
-          this.threeWayMatches = JSON.parse(storedThreeWay);
-        } catch {}
-      }
-
-      const storedIprs = localStorage.getItem('ligent_iprs');
-      if (storedIprs) {
-        try {
-          this.iprs = JSON.parse(storedIprs);
-        } catch {}
-      }
-
-      // Schema backfill / Migration: Ensure all projects have poValue, expenseLimit, incentivePercentage, stages, and stage budgets
-      this.projects = this.projects.map(p => {
-        const defaultExpenseLimit = p.expenseLimit !== undefined ? p.expenseLimit : p.budgetApproved;
-        const defaultPoValue = p.poValue !== undefined ? p.poValue : (p.code === 'LGT-REP-2026-042' ? 1000000 : Math.round(defaultExpenseLimit * 1.25));
-        const defaultPct = p.incentivePercentage !== undefined ? p.incentivePercentage : this.defaultIncentivePercentage;
-        const defaultStatus = p.incentiveStatus || (p.code === 'LGT-REP-2026-042' ? 'Claimed' : (p.progressPercent === 100 ? 'Eligible' : 'Draft'));
-        const defaultBudgetingMode = p.budgetingMode || 'Stage-Wise';
-        
-        let defaultStages = (p.stages && p.stages.length > 0)
-          ? p.stages
-          : generateDefaultStages(p.vertical, p.currentMilestone, p.status === 'Completed', p.teamMembers, p.budgetApproved);
-
-        // Ensure every stage has budgetAllocated, actualCost, committedCost
-        const verticalWeights: Record<string, number[]> = {
-          'Fabrication': [0.05, 0.40, 0.27, 0.18, 0.10],
-          'Machine Repair & Selling': [0.15, 0.50, 0.20, 0.15],
-          'Civil Construction': [0.10, 0.25, 0.30, 0.25, 0.10],
-          'Machine Shop': [0.10, 0.45, 0.30, 0.15]
-        };
-        const weights = verticalWeights[p.vertical] || defaultStages.map(() => 1 / defaultStages.length);
-
-        defaultStages = defaultStages.map((stg, sIdx) => {
-          let bAlloc = stg.budgetAllocated;
-          if (bAlloc === undefined || bAlloc === 0) {
-            bAlloc = Math.round(p.budgetApproved * (weights[sIdx] ?? (1 / defaultStages.length)));
-          }
-          let actCost = stg.actualCost;
-          let comCost = stg.committedCost;
-          if (actCost === undefined) {
-            if (stg.status === 'Completed') {
-              actCost = Math.round(bAlloc * 0.94);
-              comCost = 0;
-            } else if (stg.status === 'In Progress') {
-              actCost = Math.round(bAlloc * 0.45);
-              comCost = comCost !== undefined ? comCost : Math.round(bAlloc * 0.20);
-            } else {
-              actCost = 0;
-              comCost = 0;
-            }
-          }
-          return {
-            ...stg,
-            budgetAllocated: bAlloc,
-            actualCost: actCost,
-            committedCost: comCost !== undefined ? comCost : 0
-          };
-        });
-
-        // For the benchmark showcase LGT-FAB-2026-018, reconcile exactly to the project values in the screenshot:
-        if (p.code === 'LGT-FAB-2026-018' && defaultStages.length >= 5) {
-          defaultStages[0].budgetAllocated = 200000;
-          defaultStages[0].actualCost = 180000;
-          defaultStages[0].committedCost = 0;
-
-          defaultStages[1].budgetAllocated = 1500000;
-          defaultStages[1].actualCost = 1120000;
-          defaultStages[1].committedCost = 0;
-
-          defaultStages[2].budgetAllocated = 1000000;
-          defaultStages[2].actualCost = 450000;
-          defaultStages[2].committedCost = 0;
-
-          defaultStages[3].budgetAllocated = 700000;
-          defaultStages[3].actualCost = 200000;
-          defaultStages[3].committedCost = 1120000;
-
-          defaultStages[4].budgetAllocated = 400000;
-          defaultStages[4].actualCost = 0;
-          defaultStages[4].committedCost = 0;
-        }
-
-        return backfillProjectPlanningHierarchy({
-          ...p,
-          poValue: defaultPoValue,
-          expenseLimit: defaultExpenseLimit,
-          incentivePercentage: defaultPct,
-          incentiveStatus: defaultStatus,
-          budgetingMode: defaultBudgetingMode,
-          stages: defaultStages
-        }, this.customerPOs);
-      });
-
-      // Ensure benchmark showcase project (LGT-REP-2026-042) is 100% completed with customer payments collected
-      const benchmarkProject = this.projects.find(p => p.code === 'LGT-REP-2026-042');
-      if (benchmarkProject) {
-        benchmarkProject.status = 'Completed';
-        benchmarkProject.progressPercent = 100;
-        benchmarkProject.currentMilestone = 'Commissioning & Dyno Testing Sign-off';
-        benchmarkProject.actualCost = 750000;
-        benchmarkProject.budgetApproved = 800000;
-        benchmarkProject.expenseLimit = 800000;
-        benchmarkProject.committedCost = 0;
-        benchmarkProject.incentiveStatus = 'Claimed';
-      }
-
-      if (!this.invoices.some(i => i.invoiceNumber === 'LGT-INV-2026-039')) {
-        this.invoices.push({
-          id: 'inv-rec-5',
-          invoiceNumber: 'LGT-INV-2026-039',
-          projectId: 'proj-2',
-          projectCode: 'LGT-REP-2026-042',
-          vertical: 'Machine Repair & Selling',
-          customerName: 'BEML Mining Equipment Division',
-          milestoneTitle: 'Final Assembly, Dyno Testing & Commissioning Handover',
-          amount: 550000,
-          taxAmount: 99000,
-          totalAmount: 649000,
-          issueDate: '2026-10-18',
-          dueDate: '2026-10-22',
-          status: 'Paid',
-          amountPaid: 649000,
-          balanceDue: 0
-        });
-      }
-
-      // Ensure customer invoices for LGT-REP-2026-042 are fully settled (0 balance due)
-      this.invoices.forEach(inv => {
-        if (inv.projectCode === 'LGT-REP-2026-042') {
-          inv.status = 'Paid';
-          inv.amountPaid = inv.totalAmount;
-          inv.balanceDue = 0;
-        }
-      });
-
-      const storedUserId = localStorage.getItem('ligent_currentUserId');
-      if (storedUserId) {
-        this.currentUserId = storedUserId;
-        const user = this.users.find(u => u.id === storedUserId);
-        if (user) {
-          this.currentRole = user.role;
-          if (user.role !== 'Director' && user.assignedBusiness !== 'ALL') {
-            this.businessScope = user.assignedBusiness;
-          }
+  public setStaffDirectory(directory: UserProfile[]): void {
+    this.users = [...directory];
+    if (this.authenticatedUser) {
+      const updatedSelf = this.users.find(u => u.id === this.authenticatedUser?.id);
+      if (updatedSelf) {
+        this.authenticatedUser = { ...updatedSelf };
+        this.currentRole = updatedSelf.role;
+        if (updatedSelf.role !== 'Director' && updatedSelf.role !== 'Admin' && updatedSelf.assignedBusiness !== 'ALL') {
+          this.businessScope = updatedSelf.assignedBusiness;
         }
       }
-
-      const storedScope = localStorage.getItem('ligent_businessScope');
-      if (storedScope && this.currentRole === 'Director') {
-        this.businessScope = storedScope as BusinessScope;
-      }
-
-      // Normalize stored and initial notifications so legacy items have clean titles, timestamps, types & division metadata
-      this.notifications = this.notifications.map(n => this.normalizeNotification(n));
-    } catch {
-      // fallback to initial data
     }
+    this.notify();
+  }
+
+  public async restoreWorkspaceSnapshot(snapshot: Record<string, any>): Promise<void> {
+    if (!this.isAuthenticatedSession) {
+      throw new Error('Authentication required to restore workspace data.');
+    }
+    this.isHydratingSnapshot = true;
+    try {
+      this.applyWorkspaceSnapshot(snapshot);
+    } finally {
+      this.isHydratingSnapshot = false;
+    }
+    this.notify();
+    await this.flushWorkspaceSave();
+  }
+
+  public clearSessionAndReset(): void {
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    this.clearLegacyLocalStorage();
+    this.isAuthenticatedSession = false;
+    this.isHydratingSnapshot = false;
+    this.authenticatedUser = null;
+    this.users = [];
+    this.currentUserId = '';
+    this.currentRole = 'Sales Lead';
+    this.businessScope = 'ALL';
+    this.workspaceVersion = 0;
+    this.lastSavedAt = null;
+    this.syncStatus = 'idle';
+    this.applyWorkspaceSnapshot({});
+    this.notify();
   }
 
   private cleanNotificationTimestamp(raw: string): string {
@@ -3352,26 +3344,21 @@ class IndustrialStore {
   }
 
   getCurrentUser(): UserProfile {
-    return this.users.find(u => u.id === this.currentUserId) || this.users[0];
+    return this.users.find(u => u.id === this.currentUserId) || this.authenticatedUser || UNAUTHENTICATED_PROFILE;
   }
 
   setCurrentUser(userId: string) {
-    const user = this.users.find(u => u.id === userId);
-    if (user) {
-      this.currentUserId = user.id;
-      this.currentRole = user.role;
-      // Strict Separation Rule:
-      // If user is NOT Director and NOT assigned to ALL, lock their scope strictly to their assigned company
-      if (user.role !== 'Director' && user.assignedBusiness !== 'ALL') {
-        this.businessScope = user.assignedBusiness;
-      }
-      this.saveToStorage();
+    // Client-side user impersonation is disabled in production; only server-hydrated session sets active user.
+    if (this.authenticatedUser && this.authenticatedUser.id === userId) {
+      this.currentUserId = this.authenticatedUser.id;
+      this.currentRole = this.authenticatedUser.role;
+      this.notify();
     }
   }
 
   getEffectiveScope(): BusinessScope {
     const user = this.getCurrentUser();
-    if (user.role !== 'Director' && user.assignedBusiness !== 'ALL') {
+    if (user.role !== 'Director' && user.role !== 'Admin' && user.assignedBusiness !== 'ALL') {
       return user.assignedBusiness;
     }
     return this.businessScope;
@@ -3383,10 +3370,10 @@ class IndustrialStore {
 
   setBusinessScope(scope: BusinessScope) {
     const user = this.getCurrentUser();
-    // Only Director (or users with global ALL permission) can change the business scope
-    if (user.role === 'Director' || user.assignedBusiness === 'ALL') {
+    // Only Director / Admin / global ALL users can switch the viewed business division scope
+    if (user.role === 'Director' || user.role === 'Admin' || user.assignedBusiness === 'ALL') {
       this.businessScope = scope;
-      this.saveToStorage();
+      this.notify();
     }
   }
 
@@ -3394,19 +3381,12 @@ class IndustrialStore {
     return this.currentRole === 'Director';
   }
 
-  // Legacy Role Switcher Support
   getCurrentRole(): UserRole {
     return this.currentRole;
   }
 
-  setRole(role: UserRole) {
-    const matchingUser = this.users.find(u => u.role === role);
-    if (matchingUser) {
-      this.setCurrentUser(matchingUser.id);
-    } else {
-      this.currentRole = role;
-      this.saveToStorage();
-    }
+  setRole(_role: UserRole) {
+    // Role switching in client memory is disabled in production; roles are managed server-side via Master Data.
   }
 
   // Scoped Data Getters (defaults to current active scope, returns all if 'ALL')
@@ -9234,48 +9214,9 @@ class IndustrialStore {
     };
   }
 
-  // Quick Reset to Demo Data
+  // Sample data reset is disabled in production mode
   resetDemoData() {
-    localStorage.clear();
-    this.leads = INITIAL_LEADS;
-    this.quotations = INITIAL_QUOTATIONS;
-    this.projects = INITIAL_PROJECTS;
-    this.inventory = INITIAL_INVENTORY;
-    this.stockMovements = INITIAL_STOCK_MOVEMENTS;
-    this.purchaseRequests = INITIAL_PURCHASE_REQUESTS;
-    this.purchaseOrders = INITIAL_PURCHASE_ORDERS;
-    this.grns = INITIAL_GRNS;
-    this.expenses = INITIAL_EXPENSES;
-    this.approvals = INITIAL_APPROVALS;
-    this.invoices = INITIAL_INVOICES;
-    this.notifications = INITIAL_NOTIFICATIONS.map(n => this.normalizeNotification(n));
-    this.customers = INITIAL_CUSTOMERS;
-    this.suppliers = INITIAL_SUPPLIERS;
-    this.kanbanTasks = INITIAL_KANBAN_TASKS;
-    this.changeOrders = INITIAL_CHANGE_ORDERS;
-    this.vaultDocs = INITIAL_VAULT_DOCS;
-    this.machineCatalog = INITIAL_MACHINE_CATALOG;
-    this.customerPOs = INITIAL_CUSTOMER_POS;
-    this.materialRequisitions = INITIAL_REQUISITIONS;
-    this.projectNotes = INITIAL_PROJECT_NOTES;
-    this.materialAllocations = INITIAL_MATERIAL_ALLOCATIONS;
-    this.standardizedPurchases = INITIAL_STANDARDIZED_PURCHASES;
-    this.costSavingIncentiveRecords = INITIAL_INCENTIVE_RECORDS;
-    this.defaultIncentivePercentage = 20;
-    this.kickoffGateGroups = DEFAULT_KICKOFF_GATE_GROUPS;
-    this.ewayBills = INITIAL_EWAY_BILLS;
-    this.einvoiceConfig = DEFAULT_EINVOICE_CONFIG;
-    this.systemSettings = { ...DEFAULT_SYSTEM_SETTINGS };
-    this.threeWayMatches = INITIAL_3WAY_MATCHES;
-    this.iprs = INITIAL_IPRS;
-    this.projects = INITIAL_PROJECTS.map(p => backfillProjectPlanningHierarchy({
-      ...p,
-      stages: generateDefaultStages(p.vertical, p.currentMilestone, p.status === 'Completed', p.teamMembers, p.budgetApproved)
-    }, this.customerPOs));
-    this.currentRole = 'Director';
-    this.currentUserId = 'usr-1';
-    this.businessScope = 'ALL';
-    this.saveToStorage();
+    // Intentionally disabled in production
   }
 }
 

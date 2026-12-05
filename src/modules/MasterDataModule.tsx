@@ -18,12 +18,43 @@ import {
   Lock,
   Shield,
   UserCheck,
-  Briefcase
+  Briefcase,
+  KeyRound,
+  UserPlus,
+  UserX,
+  RefreshCw,
+  Eye,
+  EyeOff
 } from 'lucide-react';
-import { BusinessVertical, CustomerRecord, SupplierRecord, NavigationIntent } from '../types';
+import { BusinessScope, BusinessVertical, CustomerRecord, SupplierRecord, NavigationIntent, UserRole } from '../types';
 import { industrialStore } from '../services/store';
 import { getAllowedSubTabs } from '../services/rbac';
+import {
+  createAdminUser,
+  fetchAdminUsers,
+  updateAdminUser,
+  type StaffAdminUser
+} from '../services/authClient';
 import { useToast } from '../components/ui/ToastContext';
+
+const STAFF_ROLE_OPTIONS: UserRole[] = [
+  'Director',
+  'Admin',
+  'Project Manager',
+  'Shop Supervisor',
+  'Procurement Officer',
+  'Storekeeper',
+  'Finance Lead',
+  'Sales Lead'
+];
+
+const STAFF_DIVISION_OPTIONS: BusinessScope[] = [
+  'ALL',
+  'Civil Construction',
+  'Machine Repair & Selling',
+  'Fabrication',
+  'Machine Shop'
+];
 
 interface MasterDataModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -51,7 +82,48 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
   const [searchQuery, setSearchQuery] = useState('');
 
   const businessUnits = industrialStore.getBusinessUnits();
-  const users = industrialStore.getUsers();
+  const [users, setUsers] = useState(industrialStore.getUsers());
+  const canManageStaff = currentRole === 'Director' || currentRole === 'Admin';
+  const currentUser = industrialStore.getCurrentUser();
+
+  // Live Staff & Access Management state (Neon Postgres backed)
+  const [staffDirectory, setStaffDirectory] = useState<StaffAdminUser[]>([]);
+  const [staffLoading, setStaffLoading] = useState(false);
+  const [staffError, setStaffError] = useState('');
+  const [showAddStaffForm, setShowAddStaffForm] = useState(false);
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffDesignation, setNewStaffDesignation] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState<UserRole>('Project Manager');
+  const [newStaffDivision, setNewStaffDivision] = useState<BusinessScope>('Fabrication');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [showNewStaffPwd, setShowNewStaffPwd] = useState(false);
+  const [isCreatingStaff, setIsCreatingStaff] = useState(false);
+  const [savingStaffId, setSavingStaffId] = useState<string | null>(null);
+  const [resetPwdUserId, setResetPwdUserId] = useState<string | null>(null);
+  const [resetPwdValue, setResetPwdValue] = useState('');
+  const [showResetPwd, setShowResetPwd] = useState(false);
+
+  const loadLiveStaffDirectory = async () => {
+    if (!canManageStaff) return;
+    setStaffLoading(true);
+    setStaffError('');
+    try {
+      const liveUsers = await fetchAdminUsers();
+      setStaffDirectory(liveUsers);
+      industrialStore.setStaffDirectory(liveUsers.filter(u => u.isActive));
+    } catch (err: any) {
+      setStaffError(err?.message || 'Unable to load staff directory from Neon Postgres.');
+    } finally {
+      setStaffLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'divisions' && canManageStaff) {
+      void loadLiveStaffDirectory();
+    }
+  }, [activeTab, canManageStaff]);
 
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
@@ -61,6 +133,7 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
       setActiveTab(prev => (nextAllowed.includes(prev) ? prev : (nextAllowed[0] as 'customers' | 'suppliers' | 'divisions')));
       setCustomers(industrialStore.getCustomers());
       setSuppliers(industrialStore.getSuppliers());
+      setUsers(industrialStore.getUsers());
     });
     return unsub;
   }, []);
@@ -440,6 +513,415 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
             </div>
           </div>
 
+          {/* Staff & Access Management Console (Director / Admin Only) */}
+          {canManageStaff && (
+            <div className="bento-card col-12" style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="card-header-row" style={{ flexWrap: 'wrap', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: '#fff3eb', color: '#c2410c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <KeyRound size={18} />
+                  </div>
+                  <div>
+                    <h2 className="card-title" style={{ fontSize: '15px' }}>Staff &amp; Access Management</h2>
+                    <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                      Provision staff logins, assign role &amp; division boundaries, reset passwords, or revoke workstation access
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void loadLiveStaffDirectory()}
+                    disabled={staffLoading}
+                    style={{ fontSize: '12px', padding: '7px 12px' }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>{staffLoading ? 'Syncing...' : 'Refresh'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      setStaffError('');
+                      setShowAddStaffForm(prev => !prev);
+                    }}
+                    style={{ fontSize: '12px', padding: '7px 14px' }}
+                  >
+                    <UserPlus size={14} />
+                    <span>{showAddStaffForm ? 'Close Form' : 'Add Staff Account'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {staffError && (
+                <div className="explain-banner alert" role="alert" aria-live="polite">
+                  <AlertTriangle size={16} />
+                  <span>{staffError}</span>
+                </div>
+              )}
+
+              {showAddStaffForm && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (isCreatingStaff) return;
+                    setStaffError('');
+                    if (!newStaffName.trim() || !newStaffEmail.trim() || newStaffPassword.length < 8) {
+                      setStaffError('Please provide full name, corporate email, and a password of at least 8 characters.');
+                      return;
+                    }
+                    setIsCreatingStaff(true);
+                    try {
+                      await createAdminUser({
+                        name: newStaffName.trim(),
+                        email: newStaffEmail.trim(),
+                        password: newStaffPassword,
+                        role: newStaffRole,
+                        assignedBusiness: newStaffDivision,
+                        designation: newStaffDesignation.trim() || newStaffRole
+                      });
+                      setNewStaffName('');
+                      setNewStaffEmail('');
+                      setNewStaffDesignation('');
+                      setNewStaffPassword('');
+                      setShowNewStaffPwd(false);
+                      setShowAddStaffForm(false);
+                      showToast('Staff login created and active immediately.', 'success');
+                      await loadLiveStaffDirectory();
+                    } catch (err: any) {
+                      setStaffError(err?.message || 'Unable to create staff account.');
+                    } finally {
+                      setIsCreatingStaff(false);
+                    }
+                  }}
+                  style={{
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '12px',
+                    padding: '16px',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                    gap: '12px'
+                  }}
+                >
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Full Name *</label>
+                    <input
+                      type="text"
+                      required
+                      className="form-input"
+                      placeholder="e.g. Vikram Kulkarni"
+                      value={newStaffName}
+                      onChange={e => setNewStaffName(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Work Email *</label>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="off"
+                      className="form-input"
+                      placeholder="vikram@ligentmachines.com"
+                      value={newStaffEmail}
+                      onChange={e => setNewStaffEmail(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Designation</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="e.g. Lead Fabrication Engineer"
+                      value={newStaffDesignation}
+                      onChange={e => setNewStaffDesignation(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Role *</label>
+                    <select
+                      className="form-input"
+                      value={newStaffRole}
+                      onChange={e => setNewStaffRole(e.target.value as UserRole)}
+                    >
+                      {STAFF_ROLE_OPTIONS.map(r => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Division Access *</label>
+                    <select
+                      className="form-input"
+                      value={newStaffDivision}
+                      onChange={e => setNewStaffDivision(e.target.value as BusinessScope)}
+                    >
+                      {STAFF_DIVISION_OPTIONS.map(d => (
+                        <option key={d} value={d}>{d === 'ALL' ? 'All Divisions (Global)' : d}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}>Initial Password (min 8 chars) *</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showNewStaffPwd ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        className="form-input"
+                        placeholder="Minimum 8 characters"
+                        style={{ paddingRight: '36px' }}
+                        value={newStaffPassword}
+                        onChange={e => setNewStaffPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showNewStaffPwd ? 'Hide password' : 'Show password'}
+                        aria-pressed={showNewStaffPwd}
+                        onClick={() => setShowNewStaffPwd(p => !p)}
+                        style={{
+                          position: 'absolute',
+                          right: '6px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'transparent',
+                          border: 'none',
+                          cursor: 'pointer',
+                          color: 'var(--text-tertiary)',
+                          padding: '4px'
+                        }}
+                      >
+                        {showNewStaffPwd ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setShowAddStaffForm(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn-primary" disabled={isCreatingStaff}>
+                      {isCreatingStaff ? 'Provisioning Account...' : 'Create Staff Login'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="table-container">
+                <table className="modern-table">
+                  <thead>
+                    <tr>
+                      <th>Staff Member</th>
+                      <th>Role Permission</th>
+                      <th>Division Scope</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {staffDirectory.map(member => {
+                      const isSelf = member.id === currentUser.id;
+                      const isBusy = savingStaffId === member.id;
+                      return (
+                        <tr key={member.id}>
+                          <td>
+                            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
+                              {member.name} {isSelf && <span style={{ fontSize: '10px', color: '#c2410c' }}>(You)</span>}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)' }}>
+                              {member.designation} &bull; {member.email}
+                            </div>
+                            {resetPwdUserId === member.id && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
+                                <div style={{ position: 'relative' }}>
+                                  <input
+                                    type={showResetPwd ? 'text' : 'password'}
+                                    minLength={8}
+                                    autoComplete="new-password"
+                                    placeholder="New password (8+ chars)"
+                                    className="form-input"
+                                    style={{ fontSize: '12px', padding: '5px 30px 5px 8px', width: '190px' }}
+                                    value={resetPwdValue}
+                                    onChange={e => setResetPwdValue(e.target.value)}
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label={showResetPwd ? 'Hide password' : 'Show password'}
+                                    onClick={() => setShowResetPwd(p => !p)}
+                                    style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}
+                                  >
+                                    {showResetPwd ? <EyeOff size={12} /> : <Eye size={12} />}
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={isBusy || resetPwdValue.length < 8}
+                                  style={{ fontSize: '11.5px', padding: '5px 10px' }}
+                                  onClick={async () => {
+                                    setSavingStaffId(member.id);
+                                    setStaffError('');
+                                    try {
+                                      await updateAdminUser({ userId: member.id, newPassword: resetPwdValue });
+                                      setResetPwdUserId(null);
+                                      setResetPwdValue('');
+                                      showToast(`Password reset for ${member.name}. Previous sessions invalidated.`, 'success');
+                                    } catch (err: any) {
+                                      setStaffError(err?.message || 'Password reset failed.');
+                                    } finally {
+                                      setSavingStaffId(null);
+                                    }
+                                  }}
+                                >
+                                  Save Password
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ fontSize: '11.5px', padding: '5px 8px' }}
+                                  onClick={() => {
+                                    setResetPwdUserId(null);
+                                    setResetPwdValue('');
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Role for ${member.name}`}
+                              className="form-input"
+                              style={{ fontSize: '12px', padding: '5px 8px', minWidth: '155px' }}
+                              value={member.role}
+                              disabled={isBusy || isSelf}
+                              onChange={async (e) => {
+                                const nextRole = e.target.value as UserRole;
+                                setSavingStaffId(member.id);
+                                setStaffError('');
+                                try {
+                                  await updateAdminUser({ userId: member.id, role: nextRole });
+                                  showToast(`Updated role for ${member.name} to ${nextRole}.`, 'success');
+                                  await loadLiveStaffDirectory();
+                                } catch (err: any) {
+                                  setStaffError(err?.message || 'Unable to change role.');
+                                } finally {
+                                  setSavingStaffId(null);
+                                }
+                              }}
+                            >
+                              {STAFF_ROLE_OPTIONS.map(r => (
+                                <option key={r} value={r}>{r}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Division for ${member.name}`}
+                              className="form-input"
+                              style={{ fontSize: '12px', padding: '5px 8px', minWidth: '170px' }}
+                              value={member.assignedBusiness}
+                              disabled={isBusy}
+                              onChange={async (e) => {
+                                const nextDiv = e.target.value as BusinessScope;
+                                setSavingStaffId(member.id);
+                                setStaffError('');
+                                try {
+                                  await updateAdminUser({ userId: member.id, assignedBusiness: nextDiv });
+                                  showToast(`Updated division access for ${member.name}.`, 'success');
+                                  await loadLiveStaffDirectory();
+                                } catch (err: any) {
+                                  setStaffError(err?.message || 'Unable to change division.');
+                                } finally {
+                                  setSavingStaffId(null);
+                                }
+                              }}
+                            >
+                              {STAFF_DIVISION_OPTIONS.map(d => (
+                                <option key={d} value={d}>{d === 'ALL' ? 'All Divisions' : d}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <span className={`status-pill ${member.isActive ? 'completed' : 'overdue'}`}>
+                              {member.isActive ? 'Active' : 'Suspended'}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ fontSize: '11.5px', padding: '5px 10px' }}
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setResetPwdUserId(member.id);
+                                  setResetPwdValue('');
+                                }}
+                              >
+                                <KeyRound size={12} />
+                                <span>Reset Password</span>
+                              </button>
+                              {!isSelf && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  disabled={isBusy}
+                                  style={{
+                                    fontSize: '11.5px',
+                                    padding: '5px 10px',
+                                    color: member.isActive ? 'var(--color-red)' : 'var(--color-emerald)'
+                                  }}
+                                  onClick={async () => {
+                                    setSavingStaffId(member.id);
+                                    setStaffError('');
+                                    try {
+                                      await updateAdminUser({
+                                        userId: member.id,
+                                        isActive: !member.isActive
+                                      });
+                                      showToast(
+                                        member.isActive
+                                          ? `Suspended access for ${member.name}. Active sessions revoked.`
+                                          : `Reactivated access for ${member.name}.`,
+                                        'success'
+                                      );
+                                      await loadLiveStaffDirectory();
+                                    } catch (err: any) {
+                                      setStaffError(err?.message || 'Unable to update staff status.');
+                                    } finally {
+                                      setSavingStaffId(null);
+                                    }
+                                  }}
+                                >
+                                  <UserX size={12} />
+                                  <span>{member.isActive ? 'Suspend' : 'Activate'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {staffDirectory.length === 0 && !staffLoading && (
+                      <tr>
+                        <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-tertiary)', padding: '20px' }}>
+                          No staff accounts loaded yet. Click Refresh or Add Staff Account.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* Group Executive Leadership (Consolidated Cross-Division Staff) */}
           <div className="bento-card col-12" style={{ padding: '22px' }}>
             <div className="card-header-row" style={{ marginBottom: '16px' }}>
@@ -550,7 +1032,7 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                         border: '1px solid var(--border-subtle)'
                       }}
                     >
-                      {unit.activeEmployeeCount} Staff
+                      {assignedStaff.length} Staff
                     </span>
                   </div>
 

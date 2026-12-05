@@ -1069,13 +1069,14 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
               </div>
               <button
                 className="btn-lime"
-                style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '9999px', whiteSpace: 'nowrap' }}
+                disabled={projects.length === 0}
+                style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '9999px', whiteSpace: 'nowrap', opacity: projects.length === 0 ? 0.55 : 1 }}
                 onClick={() => {
-                  const demoProj = projects.find(p => p.code === 'LGT-REP-2026-042') || projects[0];
-                  if (demoProj) setSelectedProjectForDetail(demoProj);
+                  const benchmarkProj = projects.find(p => p.code === 'LGT-REP-2026-042') || projects[0];
+                  if (benchmarkProj) setSelectedProjectForDetail(benchmarkProj);
                 }}
               >
-                <span>Inspect Benchmark (LGT-REP-042)</span>
+                <span>{projects.length === 0 ? 'Benchmark Ready (Add First Project)' : 'Inspect Benchmark Project'}</span>
                 <ArrowRight size={13} />
               </button>
             </div>

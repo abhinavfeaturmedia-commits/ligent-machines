@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /erp
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
+
+Sitemap: https://ligent-machines.vercel.app/sitemap.xml

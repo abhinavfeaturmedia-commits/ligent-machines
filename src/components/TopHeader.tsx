@@ -2,7 +2,7 @@
 // Apple macOS / iPadOS inspired top toolbar with unified spotlight search, role switcher, and corporate scope
 
 import React, { useState, useEffect, useRef, useId, useMemo } from 'react';
-import { Search, Bell, ChevronDown, Check, Sparkles, Globe, Building2, Lock, LogOut, Menu } from 'lucide-react';
+import { Search, Bell, ChevronDown, Check, Sparkles, Globe, Building2, Lock, LogOut, Menu, KeyRound } from 'lucide-react';
 import { UserRole, BusinessScope } from '../types';
 import { industrialStore } from '../services/store';
 import { filterNotificationsForRole } from '../services/rbac';
@@ -16,6 +16,7 @@ interface TopHeaderProps {
   onOpenNotifications: () => void;
   onOpenQuickAction: () => void;
   onOpenSearchPalette?: () => void;
+  onOpenChangePassword?: () => void;
   onNavigateToHome?: () => void;
   onLogout?: () => void;
   onOpenMobileMenu?: () => void;
@@ -29,6 +30,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenNotifications,
   onOpenQuickAction,
   onOpenSearchPalette,
+  onOpenChangePassword,
   onNavigateToHome,
   onLogout,
   onOpenMobileMenu,
@@ -54,7 +56,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     n => !n.read
   ).length;
   const businessUnits = industrialStore.getBusinessUnits();
-  const users = industrialStore.getUsers();
   const isDirector = industrialStore.isDirector();
 
   useEffect(() => {
@@ -66,12 +67,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
     return unsubscribe;
   }, []);
-
-  const handleUserChange = (userId: string) => {
-    industrialStore.setCurrentUser(userId);
-    setIsRoleDropdownOpen(false);
-    setIsBusinessDropdownOpen(false);
-  };
 
   const handleScopeChange = (scope: BusinessScope) => {
     industrialStore.setBusinessScope(scope);
@@ -332,54 +327,59 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             anchorName={roleAnchor}
             align="end"
             role="menu"
-            ariaLabel="Switch user profile"
+            ariaLabel="Signed-in staff profile"
             className="role-dropdown-menu"
           >
-            <div className="role-dropdown-header">Switch Staff Account</div>
-            {users.map((u) => {
-              const isActive = u.id === currentUser.id;
-              return (
-                <button
-                  type="button"
-                  role="menuitem"
-                  key={u.id}
-                  className={`role-dropdown-item ${isActive ? 'active-role' : ''}`}
-                  onClick={() => handleUserChange(u.id)}
-                  style={{ alignItems: 'flex-start', padding: '7px 8px' }}
-                >
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <div
-                      style={{
-                        width: '24px',
-                        height: '24px',
-                        borderRadius: '50%',
-                        background: u.role === 'Director' ? '#5e2004' : '#f1e7e0',
-                        color: u.role === 'Director' ? '#fda204' : '#5c3a28',
-                        fontSize: '10.5px',
-                        fontWeight: 600,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                      }}
-                    >
-                      {u.avatar}
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
-                      <span style={{ fontWeight: 600, fontSize: '12px', color: 'var(--text-main)' }}>{u.name}</span>
-                      <span style={{ fontSize: '10px', color: '#785542' }}>
-                        {u.designation}
-                      </span>
-                      <span style={{ fontSize: '9px', color: u.assignedBusiness === 'ALL' ? '#c2410c' : '#5e2004', fontWeight: 500 }}>
-                        {u.assignedBusiness === 'ALL' ? 'All Divisions' : u.assignedBusiness}
-                      </span>
-                    </div>
-                  </div>
-                  {isActive && <Check size={13} color="#c2410c" style={{ marginTop: '4px' }} aria-hidden="true" />}
-                </button>
-              );
-            })}
+            <div className="role-dropdown-header">Signed-In Staff Session</div>
+            <div style={{ padding: '8px 10px 10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  background: currentUser.role === 'Director' ? '#5e2004' : '#f1e7e0',
+                  color: currentUser.role === 'Director' ? '#fda204' : '#5c3a28',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}
+              >
+                {currentUser.avatar}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, textAlign: 'left' }}>
+                <span style={{ fontWeight: 700, fontSize: '12.5px', color: 'var(--text-main)' }}>
+                  {currentUser.name}
+                </span>
+                <span style={{ fontSize: '11px', color: '#785542' }}>
+                  {currentUser.designation}
+                </span>
+                <span style={{ fontSize: '10.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {currentUser.email}
+                </span>
+                <span style={{ fontSize: '10px', color: '#c2410c', fontWeight: 600, marginTop: '2px' }}>
+                  {currentUser.role} &bull; {currentUser.assignedBusiness === 'ALL' ? 'All Divisions' : currentUser.assignedBusiness}
+                </span>
+              </div>
+            </div>
             <div style={{ height: '1px', background: 'rgba(94, 32, 4, 0.08)', margin: '4px 0' }} />
+            {onOpenChangePassword && (
+              <button
+                type="button"
+                role="menuitem"
+                className="role-dropdown-item"
+                onClick={() => {
+                  setIsRoleDropdownOpen(false);
+                  onOpenChangePassword();
+                }}
+                style={{ color: 'var(--text-main)', fontWeight: 600, padding: '7px 8px', gap: '8px', justifyContent: 'flex-start' }}
+              >
+                <KeyRound size={13} aria-hidden="true" />
+                <span>Change Password</span>
+              </button>
+            )}
             {onNavigateToHome && (
               <button
                 type="button"

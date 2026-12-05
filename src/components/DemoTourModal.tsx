@@ -79,7 +79,7 @@ export const DemoTourModal: React.FC<DemoTourModalProps> = ({
       points: [
         'Every project has an approved budget (e.g. ₹38,00,000 for Turbine Casing).',
         'When a new purchase order pushes total spending past 100%, the system automatically freezes the PO.',
-        'It cannot be sent to the supplier until Director Ramesh signs off an authorized variance override.'
+        'It cannot be sent to the supplier until the Managing Director signs off an authorized variance override.'
       ],
       actionText: 'Next: Director Briefing',
       targetTab: 'procurement'
@@ -95,7 +95,7 @@ export const DemoTourModal: React.FC<DemoTourModalProps> = ({
         'Every material issue, reservation, and status update is logged with user name and timestamp.',
         'You are now ready to explore!'
       ],
-      actionText: 'Finish Tour & Explore',
+      actionText: 'Start Working',
       targetTab: 'dashboard'
     }
   ];

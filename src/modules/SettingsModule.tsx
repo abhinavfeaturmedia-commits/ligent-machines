@@ -59,29 +59,9 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const handleExportBackup = () => {
     const backupData = {
       exportTimestamp: new Date().toISOString(),
-      version: '1.1',
+      version: '2.0',
       company: companyName,
-      state: {
-        leads: industrialStore.getAllLeads(),
-        quotations: industrialStore.getAllQuotations(),
-        projects: industrialStore.getAllProjects(),
-        inventory: industrialStore.getAllInventory(),
-        purchaseOrders: industrialStore.getAllPurchaseOrders(),
-        grns: industrialStore.getGoodsReceiptNotes('ALL'),
-        expenses: industrialStore.getAllProjectExpenses(),
-        invoices: industrialStore.getAllInvoices(),
-        customers: industrialStore.getCustomers('ALL'),
-        suppliers: industrialStore.getSuppliers(),
-        approvals: industrialStore.getApprovals('ALL'),
-        incentiveRecords: industrialStore.getAllCostSavingIncentiveRecords(),
-        threeWayMatches: industrialStore.getThreeWayMatches(),
-        defaultIncentivePercentage: industrialStore.getDefaultIncentivePercentage(),
-        kickoffGateGroups: industrialStore.getKickoffGateGroups(),
-        ewayBills: industrialStore.getAllEWayBills(),
-        einvoiceConfig: industrialStore.getEInvoiceConfig(),
-        systemSettings: industrialStore.getSystemSettings(),
-        notifications: industrialStore.getNotifications()
-      }
+      state: industrialStore.getWorkspaceSnapshot()
     };
 
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupData, null, 2));
@@ -95,8 +75,8 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
     showNotification('Full system database backup successfully downloaded as JSON file.');
   };
 
-  // 1-Click JSON Restore (FR-036)
-  const handleRestoreBackup = () => {
+  // 1-Click JSON Restore into Neon Postgres (FR-036)
+  const handleRestoreBackup = async () => {
     if (!restoreJsonInput.trim()) {
       showNotification('Please paste a valid JSON backup string.', 'alert');
       return;
@@ -104,52 +84,26 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
 
     try {
       const parsed = JSON.parse(restoreJsonInput);
-      if (!parsed.state) {
+      if (!parsed.state || typeof parsed.state !== 'object') {
         throw new Error('Invalid backup schema: Missing state container');
       }
 
-      // Persist restored state to LocalStorage using exact store keys
-      if (parsed.state.leads) localStorage.setItem('ligent_leads', JSON.stringify(parsed.state.leads));
-      if (parsed.state.quotations) localStorage.setItem('ligent_quotations', JSON.stringify(parsed.state.quotations));
-      if (parsed.state.projects) localStorage.setItem('ligent_projects', JSON.stringify(parsed.state.projects));
-      if (parsed.state.inventory) localStorage.setItem('ligent_inventory', JSON.stringify(parsed.state.inventory));
-      if (parsed.state.purchaseOrders) localStorage.setItem('ligent_purchaseOrders', JSON.stringify(parsed.state.purchaseOrders));
-      if (parsed.state.grns) localStorage.setItem('ligent_grns', JSON.stringify(parsed.state.grns));
-      if (parsed.state.expenses) localStorage.setItem('ligent_expenses', JSON.stringify(parsed.state.expenses));
-      if (parsed.state.invoices) localStorage.setItem('ligent_invoices', JSON.stringify(parsed.state.invoices));
-      if (parsed.state.customers) localStorage.setItem('ligent_customers', JSON.stringify(parsed.state.customers));
-      if (parsed.state.suppliers) localStorage.setItem('ligent_suppliers', JSON.stringify(parsed.state.suppliers));
-      if (parsed.state.approvals) localStorage.setItem('ligent_approvals', JSON.stringify(parsed.state.approvals));
-      if (parsed.state.incentiveRecords) localStorage.setItem('ligent_costSavingIncentiveRecords', JSON.stringify(parsed.state.incentiveRecords));
-      if (parsed.state.threeWayMatches) localStorage.setItem('ligent_threeWayMatches', JSON.stringify(parsed.state.threeWayMatches));
-      if (parsed.state.defaultIncentivePercentage) localStorage.setItem('ligent_defaultIncentivePercentage', String(parsed.state.defaultIncentivePercentage));
-      if (parsed.state.kickoffGateGroups) localStorage.setItem('ligent_kickoffGateGroups', JSON.stringify(parsed.state.kickoffGateGroups));
-      if (parsed.state.ewayBills) localStorage.setItem('ligent_ewayBills', JSON.stringify(parsed.state.ewayBills));
-      if (parsed.state.einvoiceConfig) localStorage.setItem('ligent_einvoiceConfig', JSON.stringify(parsed.state.einvoiceConfig));
-      if (parsed.state.systemSettings) localStorage.setItem('ligent_systemSettings', JSON.stringify(parsed.state.systemSettings));
-      if (parsed.state.notifications) localStorage.setItem('ligent_notifications', JSON.stringify(parsed.state.notifications));
+      const ok = await confirmAction({
+        title: 'Restore Workspace From Backup?',
+        message: 'This replaces current operational ERP records in Neon Postgres with the JSON backup. Staff accounts and login passwords remain unchanged.',
+        confirmLabel: 'Restore Into Database',
+        tone: 'danger'
+      });
+      if (!ok) return;
+
+      await industrialStore.restoreWorkspaceSnapshot(parsed.state);
 
       setIsRestoreModalOpen(false);
       setRestoreJsonInput('');
-      showNotification('Database restored successfully! Reloading system state...');
-      setTimeout(() => window.location.reload(), 1200);
+      setRestoreFileName('');
+      showNotification('Workspace restored and saved to Neon Postgres database!');
     } catch (err: any) {
       showNotification(`Failed to restore backup: ${err.message}`, 'alert');
-    }
-  };
-
-  // Factory Reset
-  const handleFactoryReset = async () => {
-    const ok = await confirmAction({
-      title: 'Reset to Factory Demo State?',
-      message: 'All data will revert to default industrial factory state. Any unsaved edits will be refreshed.',
-      confirmLabel: 'Reset Factory State',
-      tone: 'danger'
-    });
-    if (ok) {
-      industrialStore.resetDemoData();
-      showNotification('Resetting to factory defaults...');
-      setTimeout(() => window.location.reload(), 600);
     }
   };
 
@@ -501,17 +455,6 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               <button className="btn-secondary" onClick={() => setIsRestoreModalOpen(true)} style={{ flex: 1 }}>
                 <Upload size={15} />
                 <span>Restore Backup</span>
-              </button>
-            </div>
-
-            <div style={{ paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
-              <button
-                className="btn-secondary"
-                onClick={handleFactoryReset}
-                style={{ width: '100%', color: 'var(--color-red)', borderColor: 'rgba(239, 68, 68, 0.25)', background: 'rgba(239, 68, 68, 0.04)' }}
-              >
-                <RotateCcw size={14} />
-                <span>Reset to Sample Data</span>
               </button>
             </div>
           </div>

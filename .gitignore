@@ -30,3 +30,6 @@ token.json
 # Accidental curl output artifacts
 /--max-redirs
 /-w
+
+.vercel
+.env*

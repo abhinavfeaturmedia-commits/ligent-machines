@@ -16,7 +16,7 @@ function resolveEnvironment(): AppEnvironment {
 export const appEnv = {
   environment: resolveEnvironment(),
   appName: import.meta.env.VITE_APP_NAME || 'Ligent Machines CRM & ERP',
-  enableDemoTools: (import.meta.env.VITE_ENABLE_DEMO_TOOLS ?? 'true') !== 'false',
+  enableDemoTools: import.meta.env.VITE_ENABLE_DEMO_TOOLS === 'true',
   isVercel: Boolean(import.meta.env.VITE_VERCEL_ENV),
   vercelUrl: import.meta.env.VITE_VERCEL_URL || '',
 } as const;

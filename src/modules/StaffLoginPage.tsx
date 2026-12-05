@@ -1,88 +1,115 @@
-// Ligent Machines — Porcelain White & Cerulean Blue Staff Login Portal
-// Harmonized with LandingPage UI/UX + Accessible Form Best Practices
+// Ligent Machines — Porcelain White, Flame Orange & Mahogany Staff Sign-In Portal
+// Powered by Better Auth + Neon Postgres with zero demo shortcuts or client bypasses
 
-import React, { useState, useId } from 'react';
+import React, { useId, useState } from 'react';
 import {
-  Lock,
-  Mail,
-  KeyRound,
+  AlertCircle,
+  ArrowLeft,
   ArrowRight,
-  ShieldCheck,
+  Briefcase,
   CheckCircle2,
   Eye,
   EyeOff,
-  Sparkles,
-  AlertCircle,
-  ArrowLeft
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
-import { industrialStore } from '../services/store';
-import { UserProfile } from '../types';
+import {
+  completeInitialAdminSetup,
+  signInWithCredentials,
+} from '../services/authClient';
 
 interface StaffLoginPageProps {
-  onLoginSuccess: () => void;
+  needsSetup: boolean;
+  onLoginSuccess: () => Promise<void> | void;
   onNavigateToHome: () => void;
 }
 
 export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
+  needsSetup,
   onLoginSuccess,
-  onNavigateToHome
+  onNavigateToHome,
 }) => {
-  const [authMode, setAuthMode] = useState<'credentials' | 'quick-switch'>('credentials');
-
-  // Credentials Form State (Simple Email + Password; division is picked from user account)
-  const [email, setEmail] = useState('a.forbat@ligentmachines.com');
-  const [password, setPassword] = useState('••••••••••••');
+  // Sign-In Form State (no pre-filled values or client bypass)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+
+  // First-Time Director Setup State (shown strictly when user table in Postgres is empty)
+  const [setupName, setSetupName] = useState('');
+  const [setupDesignation, setSetupDesignation] = useState('Managing Director');
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [showSetupPassword, setShowSetupPassword] = useState(false);
+
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const formHeadingId = useId();
-  const users = industrialStore.getUsers();
+  const errorBoxId = useId();
+  const signInEmailId = useId();
+  const signInPasswordId = useId();
+  const setupNameId = useId();
+  const setupDesignationId = useId();
+  const setupEmailId = useId();
+  const setupPasswordId = useId();
+  const setupPasswordHintId = useId();
 
-  const handleCredentialLogin = (e: React.FormEvent) => {
+  const handleCredentialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMsg('Please enter both your company email address and password.');
+      return;
+    }
+
     setIsSubmitting(true);
-
-    setTimeout(() => {
-      const matchedUser =
-        users.find(u => u.email.toLowerCase() === email.toLowerCase().trim()) ||
-        users[0];
-
-      if (matchedUser) {
-        industrialStore.setCurrentUser(matchedUser.id);
-        setIsSubmitting(false);
-        onLoginSuccess();
-      } else {
-        setIsSubmitting(false);
-        setErrorMsg('Please check your email address or choose an account under Quick Roles.');
-      }
-    }, 350);
+    try {
+      await signInWithCredentials({
+        email: trimmedEmail,
+        password,
+        rememberMe,
+      });
+      await onLoginSuccess();
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message || 'Sign-in failed. Please verify your email and password.'
+      );
+      setIsSubmitting(false);
+    }
   };
 
-  const handleQuickLoginAs = (user: UserProfile) => {
-    industrialStore.setCurrentUser(user.id);
-    onLoginSuccess();
-  };
+  const handleInitialSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg('');
 
-  // High-contrast light-mode role badge palette
-  const getRoleBadgeStyle = (role: string) => {
-    switch (role) {
-      case 'Director':
-        return { bg: '#fff3eb', text: '#5e2004', border: 'rgba(253, 103, 2, 0.34)' };
-      case 'Project Manager':
-        return { bg: '#ffedd5', text: '#9a3412', border: 'rgba(234, 88, 12, 0.30)' };
-      case 'Shop Supervisor':
-        return { bg: '#ecfdf5', text: '#047857', border: 'rgba(16, 185, 129, 0.28)' };
-      case 'Finance Lead':
-        return { bg: '#f5f3ff', text: '#6d28d9', border: 'rgba(139, 92, 246, 0.28)' };
-      case 'Procurement Officer':
-        return { bg: '#fff7ed', text: '#c2410c', border: 'rgba(249, 115, 22, 0.28)' };
-      case 'Storekeeper':
-        return { bg: '#f0fdfa', text: '#0f766e', border: 'rgba(20, 184, 166, 0.28)' };
-      default:
-        return { bg: '#f1f5f9', text: '#334155', border: 'rgba(15, 23, 42, 0.14)' };
+    if (!setupName.trim() || !setupEmail.trim() || setupPassword.length < 8) {
+      setErrorMsg(
+        'Please enter your full name, valid work email, and a password of at least 8 characters.'
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await completeInitialAdminSetup({
+        name: setupName.trim(),
+        email: setupEmail.trim(),
+        password: setupPassword,
+        designation: setupDesignation.trim() || 'Managing Director',
+      });
+      await onLoginSuccess();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to create the Director account.');
+      setIsSubmitting(false);
     }
   };
 
@@ -119,7 +146,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
       {/* Main Split Workspace */}
       <main className="lm-login-main">
         <div className="lm-login-grid">
-          {/* Left Column: Porcelain Sign-In Card */}
+          {/* Left Column: Porcelain Sign-In or Initial Director Setup Card */}
           <section className="lm-login-card" aria-labelledby={formHeadingId}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginBlockEnd: '0.75rem' }}>
               <img
@@ -130,191 +157,275 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
                 style={{ width: 24, height: 24, objectFit: 'contain' }}
               />
               <span className="lm-login-eyebrow" style={{ marginBlockEnd: 0 }}>
-                <Lock size={12} aria-hidden="true" /> Internal Operations ERP
+                <Lock size={12} aria-hidden="true" />
+                {needsSetup ? 'One-Time Production Setup' : 'Internal Operations ERP'}
               </span>
             </div>
-            <h1 id={formHeadingId} className="lm-login-title">
-              Sign in to Ligent Workspace
-            </h1>
-            <p className="lm-login-subtitle">
-              Your clean daily dashboard for jobs, quotes, stock, and bills
-            </p>
 
-            {/* Segmented Mode Tabs */}
-            <div className="lm-login-segmented" role="tablist" aria-label="Sign-in method">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMode === 'credentials'}
-                className={`lm-login-tab ${authMode === 'credentials' ? 'active' : ''}`}
-                onClick={() => setAuthMode('credentials')}
-              >
-                <Lock size={14} aria-hidden="true" />
-                <span>Email &amp; Password</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMode === 'quick-switch'}
-                className={`lm-login-tab ${authMode === 'quick-switch' ? 'active' : ''}`}
-                onClick={() => setAuthMode('quick-switch')}
-              >
-                <Sparkles size={14} aria-hidden="true" />
-                <span>1-Tap Accounts ({users.length})</span>
-              </button>
-            </div>
+            {needsSetup ? (
+              <>
+                <h1 id={formHeadingId} className="lm-login-title">
+                  Create Managing Director Account
+                </h1>
+                <p className="lm-login-subtitle">
+                  Your database is connected with zero staff accounts. Create the primary Director login to unlock the workspace and add your team later.
+                </p>
 
-            {errorMsg && (
-              <div className="lm-login-error" role="alert">
-                <AlertCircle size={16} aria-hidden="true" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {/* TAB 1: Credentials Form */}
-            {authMode === 'credentials' && (
-              <form
-                method="post"
-                onSubmit={handleCredentialLogin}
-                className="lm-login-form"
-                aria-labelledby={formHeadingId}
-              >
-                <div className="lm-login-field">
-                  <label htmlFor="login-email" className="lm-login-label">
-                    Corporate Email
-                  </label>
-                  <div className="lm-login-input-wrap">
-                    <Mail size={16} className="lm-login-input-icon" aria-hidden="true" />
-                    <input
-                      id="login-email"
-                      name="email"
-                      type="email"
-                      required
-                      autoComplete="username"
-                      spellCheck={false}
-                      enterKeyHint="next"
-                      className="lm-login-input"
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      placeholder="name@ligentmachines.com"
-                    />
+                {errorMsg && (
+                  <div id={errorBoxId} className="lm-login-error" role="alert" aria-live="polite">
+                    <AlertCircle size={16} aria-hidden="true" />
+                    <span>{errorMsg}</span>
                   </div>
-                </div>
+                )}
 
-                <div className="lm-login-field">
-                  <div className="lm-login-label-row">
-                    <label htmlFor="login-password" className="lm-login-label">
-                      Password
+                <form className="lm-login-form" onSubmit={handleInitialSetupSubmit} noValidate>
+                  <div className="lm-login-field">
+                    <label className="lm-login-label" htmlFor={setupNameId}>
+                      Full Name
                     </label>
-                    <button
-                      type="button"
-                      className="lm-login-inline-action"
-                      onClick={() => setAuthMode('quick-switch')}
-                    >
-                      Testing? 1-Click Roles
-                    </button>
+                    <div className="lm-login-input-wrap">
+                      <UserPlus size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={setupNameId}
+                        name="name"
+                        type="text"
+                        autoComplete="name"
+                        className="lm-login-input"
+                        placeholder="e.g. Rajesh Deshmukh"
+                        value={setupName}
+                        onChange={(e) => setSetupName(e.target.value)}
+                        aria-invalid={errorMsg ? 'true' : undefined}
+                        required
+                      />
+                    </div>
                   </div>
-                  <div className="lm-login-input-wrap">
-                    <KeyRound size={16} className="lm-login-input-icon" aria-hidden="true" />
-                    <input
-                      id="login-password"
-                      name="password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete="current-password"
-                      enterKeyHint="done"
-                      className="lm-login-input has-toggle"
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                    />
-                    <button
-                      type="button"
-                      className="lm-login-pwd-toggle"
-                      aria-pressed={showPassword}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword(prev => !prev)}
-                    >
-                      {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-                    </button>
+
+                  <div className="lm-login-field">
+                    <label className="lm-login-label" htmlFor={setupDesignationId}>
+                      Designation
+                    </label>
+                    <div className="lm-login-input-wrap">
+                      <Briefcase size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={setupDesignationId}
+                        name="designation"
+                        type="text"
+                        autoComplete="organization-title"
+                        className="lm-login-input"
+                        value={setupDesignation}
+                        onChange={(e) => setSetupDesignation(e.target.value)}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                <div className="lm-login-checkbox-row">
-                  <input
-                    id="login-remember"
-                    name="remember"
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={e => setRememberMe(e.target.checked)}
-                  />
-                  <label htmlFor="login-remember">Keep me signed in on this device</label>
-                </div>
+                  <div className="lm-login-field">
+                    <label className="lm-login-label" htmlFor={setupEmailId}>
+                      Work Email Address
+                    </label>
+                    <div className="lm-login-input-wrap">
+                      <Mail size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={setupEmailId}
+                        name="email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        className="lm-login-input"
+                        placeholder="director@ligentmachines.com"
+                        value={setupEmail}
+                        onChange={(e) => setSetupEmail(e.target.value)}
+                        aria-invalid={errorMsg ? 'true' : undefined}
+                        required
+                      />
+                    </div>
+                  </div>
 
-                <button type="submit" className="lm-login-submit" disabled={isSubmitting}>
-                  {isSubmitting ? (
-                    <span>Opening your dashboard...</span>
-                  ) : (
-                    <>
-                      <span>Open My Dashboard</span>
-                      <ArrowRight size={16} aria-hidden="true" />
-                    </>
-                  )}
-                </button>
-              </form>
-            )}
-
-            {/* TAB 2: 1-Click Role Switcher */}
-            {authMode === 'quick-switch' && (
-              <div className="lm-login-roles-list" role="list" aria-label="Available staff personas">
-                {users.map(u => {
-                  const badge = getRoleBadgeStyle(u.role);
-                  const isDir = u.role === 'Director';
-                  return (
-                    <button
-                      key={u.id}
-                      type="button"
-                      className={`lm-login-role-btn ${isDir ? 'is-dir' : ''}`}
-                      onClick={() => handleQuickLoginAs(u)}
-                    >
-                      <div className="lm-login-role-left">
-                        <span className="lm-login-avatar" aria-hidden="true">
-                          {u.avatar}
-                        </span>
-                        <div style={{ minInlineSize: 0 }}>
-                          <div className="lm-login-role-name">{u.name}</div>
-                          <div className="lm-login-role-meta">{u.designation}</div>
-                        </div>
-                      </div>
-
-                      <span
-                        className="lm-login-role-badge"
-                        style={{
-                          background: badge.bg,
-                          color: badge.text,
-                          border: `1px solid ${badge.border}`
-                        }}
+                  <div className="lm-login-field">
+                    <label className="lm-login-label" htmlFor={setupPasswordId}>
+                      Director Password
+                    </label>
+                    <div className="lm-login-input-wrap">
+                      <KeyRound size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={setupPasswordId}
+                        name="password"
+                        type={showSetupPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        minLength={8}
+                        className="lm-login-input has-toggle"
+                        placeholder="Minimum 8 characters"
+                        value={setupPassword}
+                        onChange={(e) => setSetupPassword(e.target.value)}
+                        aria-describedby={setupPasswordHintId}
+                        aria-invalid={errorMsg ? 'true' : undefined}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="lm-login-pwd-toggle"
+                        aria-label={showSetupPassword ? 'Hide password' : 'Show password'}
+                        aria-pressed={showSetupPassword}
+                        onClick={() => setShowSetupPassword((prev) => !prev)}
                       >
-                        {u.role}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        {showSetupPassword ? (
+                          <EyeOff size={16} aria-hidden="true" />
+                        ) : (
+                          <Eye size={16} aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <p
+                      id={setupPasswordHintId}
+                      style={{ margin: '0.2rem 0 0', fontSize: '0.76rem', color: '#5c3a28', lineHeight: 1.4 }}
+                    >
+                      Use at least 8 characters. Once signed in, you can create logins for your team inside Master Data &rarr; Staff &amp; Access.
+                    </p>
+                  </div>
+
+                  <button type="submit" className="lm-login-submit" disabled={isSubmitting}>
+                    <span>{isSubmitting ? 'Initializing Database...' : 'Create Director Account & Sign In'}</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <h1 id={formHeadingId} className="lm-login-title">
+                  Sign in to Ligent Workspace
+                </h1>
+                <p className="lm-login-subtitle">
+                  Enter your Ligent Machines staff credentials to access your division workspace.
+                </p>
+
+                {errorMsg && (
+                  <div id={errorBoxId} className="lm-login-error" role="alert" aria-live="polite">
+                    <AlertCircle size={16} aria-hidden="true" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <form className="lm-login-form" onSubmit={handleCredentialLogin} noValidate>
+                  <div className="lm-login-field">
+                    <label className="lm-login-label" htmlFor={signInEmailId}>
+                      Corporate Email
+                    </label>
+                    <div className="lm-login-input-wrap">
+                      <Mail size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={signInEmailId}
+                        name="email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        className="lm-login-input"
+                        placeholder="name@ligentmachines.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        aria-invalid={errorMsg ? 'true' : undefined}
+                        aria-describedby={errorMsg ? errorBoxId : undefined}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="lm-login-field">
+                    <div className="lm-login-label-row">
+                      <label className="lm-login-label" htmlFor={signInPasswordId}>
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        className="lm-login-inline-action"
+                        aria-expanded={showForgotHelp}
+                        onClick={() => setShowForgotHelp((prev) => !prev)}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="lm-login-input-wrap">
+                      <KeyRound size={16} className="lm-login-input-icon" aria-hidden="true" />
+                      <input
+                        id={signInPasswordId}
+                        name="password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        className="lm-login-input has-toggle"
+                        placeholder="Enter your password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        aria-invalid={errorMsg ? 'true' : undefined}
+                        aria-describedby={errorMsg ? errorBoxId : undefined}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="lm-login-pwd-toggle"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        aria-pressed={showPassword}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                      >
+                        {showPassword ? (
+                          <EyeOff size={16} aria-hidden="true" />
+                        ) : (
+                          <Eye size={16} aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showForgotHelp && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      style={{
+                        background: '#fffaf7',
+                        border: '1px solid rgba(253, 103, 2, 0.25)',
+                        borderRadius: '12px',
+                        padding: '0.75rem 0.9rem',
+                        fontSize: '0.8rem',
+                        color: '#5c3a28',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <strong>Password resets are managed internally:</strong> Contact your Managing Director or ERP Administrator to issue a fresh password under <strong>Master Data &rarr; Staff &amp; Access</strong>, or sign in and update it via the top-right profile menu.
+                    </div>
+                  )}
+
+                  <label className="lm-login-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                    />
+                    <span>Keep me signed in on this workstation</span>
+                  </label>
+
+                  <button type="submit" className="lm-login-submit" disabled={isSubmitting}>
+                    <span>{isSubmitting ? 'Verifying Credentials...' : 'Sign In to Workspace'}</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </form>
+              </>
             )}
           </section>
 
           {/* Right Column: Bright Industrial Showcase Card */}
           <aside className="lm-login-showcase" aria-label="Precision Metrology Overview">
             <div>
-              <span className="lm-login-eyebrow">Precision Metrology • Pune Works</span>
+              <span className="lm-login-eyebrow">Precision Metrology &bull; Pune Works</span>
               <h2 className="lm-login-showcase-heading">
                 Where micron tolerances meet <span>industrial execution.</span>
               </h2>
             </div>
 
             <p className="lm-login-showcase-desc">
-              Everyone on the team gets a calm, visual home screen built just for their daily job—from quotes and floor tasks to deliveries and bills.
+              Everyone on the team gets a calm, visual home screen built just for their daily job&mdash;from quotes and floor tasks to deliveries and bills.
             </p>
 
             <div className="lm-login-showcase-card">
@@ -329,7 +440,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
                     HBM-3 4-Axis Heavy Boring Retrofit
                   </div>
                   <div style={{ fontSize: '0.76rem', color: '#cbd5e1' }}>
-                    Pune Workshop Bay #2 • ISO 9001:2015
+                    Pune Workshop Bay #2 &bull; ISO 9001:2015
                   </div>
                 </div>
                 <span style={{ background: 'rgba(194, 65, 12, 0.94)', color: '#ffffff', padding: '0.28rem 0.7rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 800, whiteSpace: 'nowrap' }}>
@@ -362,19 +473,19 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
           <div className="lm-login-security-row">
             <span>
               <ShieldCheck size={14} color="#c2410c" aria-hidden="true" />
-              256-Bit SSL Encrypted
+              TLS Encrypted Session
             </span>
             <span>
               <Lock size={13} color="#c2410c" aria-hidden="true" />
-              ISO 27001 Protocol
+              Server-Enforced RBAC
             </span>
             <span>
               <CheckCircle2 size={14} color="#c2410c" aria-hidden="true" />
-              RBAC Active
+              Postgres Audit Trail
             </span>
           </div>
           <div>
-            © {new Date().getFullYear()} Ligent Machines Pvt. Ltd. Internal ERP Operating System.
+            &copy; {new Date().getFullYear()} Ligent Machines Pvt. Ltd. Internal ERP Operating System.
           </div>
         </div>
       </footer>

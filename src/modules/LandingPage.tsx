@@ -30,11 +30,11 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { industrialStore } from '../services/store';
+import { submitPublicRfq } from '../services/authClient';
 import { MachineInventoryItem } from '../types';
 
 interface LandingPageProps {
   onNavigateToLogin: () => void;
-  onNavigateToERP: () => void;
 }
 
 export const ALL_SERVICES = [
@@ -267,8 +267,7 @@ function useModalDialog(
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  onNavigateToLogin,
-  onNavigateToERP
+  onNavigateToLogin
 }) => {
   // Unique accessible IDs for labels & dialog titles
   const heroScopeInputId = useId();
@@ -318,6 +317,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [rfqEmail, setRfqEmail] = useState('');
   const [rfqPhone, setRfqPhone] = useState('');
   const [rfqNotes, setRfqNotes] = useState('');
+  const [rfqWebsite, setRfqWebsite] = useState('');
+  const [rfqError, setRfqError] = useState('');
   const [selectedServices, setSelectedServices] = useState<string[]>([
     'Civil Foundations',
     'CNC Retrofits'
@@ -422,8 +423,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         });
       }
       if (!supportsScrollEnd) {
-        globalThis.clearTimeout(settleTimer);
-        settleTimer = globalThis.setTimeout(handleSettled, 140);
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(handleSettled, 140);
       }
     };
 
@@ -440,7 +441,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      globalThis.clearTimeout(settleTimer);
+      window.clearTimeout(settleTimer);
       track.removeEventListener('scroll', handleScroll);
       track.removeEventListener('pointerdown', onPointerOrKeyInteract);
       track.removeEventListener('keydown', onPointerOrKeyInteract);
@@ -468,6 +469,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const openRfqModal = (prefillNote?: string) => {
     setIsSubmitted(false);
+    setRfqError('');
     if (prefillNote && prefillNote.trim()) {
       setRfqNotes(prefillNote.trim());
     }
@@ -489,48 +491,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     );
   };
 
-  const handleRfqSubmit = (e: React.FormEvent) => {
+  const handleRfqSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rfqCompany.trim() || !rfqEmail.trim()) return;
+    if (isSubmitting) return;
+    setRfqError('');
+
+    if (!rfqCompany.trim() || !rfqEmail.trim()) {
+      setRfqError('Please enter your company name and work email address.');
+      return;
+    }
 
     setIsSubmitting(true);
-
-    const joined = selectedServices.join(' ').toLowerCase();
-    const inferredVertical =
-      joined.includes('cnc') || joined.includes('retrofit') || joined.includes('boring') || joined.includes('machin')
-        ? (joined.includes('retrofit') || joined.includes('shifting') || joined.includes('rigging')
-            ? 'Machine Repair & Selling'
-            : 'Machine Shop')
-        : joined.includes('vessel') || joined.includes('fabricat') || joined.includes('ss316') || joined.includes('boiler')
-          ? 'Fabrication'
-          : 'Civil Construction';
-
-    setTimeout(() => {
-      industrialStore.addLead({
-        companyName: rfqCompany,
-        contactPerson: 'Industrial Buyer',
-        email: rfqEmail,
-        phone: rfqPhone || '+91 97638 18003',
-        vertical: inferredVertical,
-        estimatedValue: 3500000,
-        stage: 'New',
-        owner: 'Anand Kumar (Commercial Lead)',
-        nextActionDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
-        notes: `Selected RFQ Services: ${selectedServices.join(', ')}. Project Scope Notes: ${rfqNotes || 'Standard Turnkey Ingestion'}`
-      });
-
-      industrialStore.addNotification({
-        type: 'invoice',
-        title: `Web RFQ Ingested: ${rfqCompany}`,
-        message: `Inquiry for ${selectedServices.length} turnkey services. Value estimate: ₹35.0 Lakh.`,
-        urgency: 'info',
-        actionRoute: 'commercial',
-        metadata: {
-          subCategory: 'web_rfq',
-          vertical: inferredVertical,
-          customerName: rfqCompany,
-          amount: 3500000
-        }
+    try {
+      await submitPublicRfq({
+        companyName: rfqCompany.trim(),
+        email: rfqEmail.trim(),
+        phone: rfqPhone.trim(),
+        selectedServices,
+        notes: rfqNotes.trim(),
+        companyWebsite: rfqWebsite
       });
 
       confetti({
@@ -542,7 +521,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       setIsSubmitting(false);
       setIsSubmitted(true);
-    }, 550);
+    } catch (err: any) {
+      setRfqError(
+        err?.message || 'Unable to submit your proposal request right now. Please try again or call +91 97638 18003.'
+      );
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -835,9 +819,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   className="lm-btn-white"
-                  onClick={onNavigateToERP}
+                  onClick={onNavigateToLogin}
                 >
-                  Preview Operations ERP
+                  Staff Portal Sign In
                 </button>
               </div>
 
@@ -1579,6 +1563,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           ) : (
             <form onSubmit={handleRfqSubmit}>
+              <div
+                aria-hidden="true"
+                style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden', opacity: 0, pointerEvents: 'none' }}
+              >
+                <label htmlFor="rfq-company-website">Website</label>
+                <input
+                  id="rfq-company-website"
+                  name="companyWebsite"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={rfqWebsite}
+                  onChange={e => setRfqWebsite(e.target.value)}
+                />
+              </div>
+              {rfqError && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  style={{
+                    background: '#fef2f2',
+                    border: '1px solid rgba(220, 38, 38, 0.28)',
+                    color: '#991b1b',
+                    borderRadius: '10px',
+                    padding: '0.65rem 0.85rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    marginBottom: '0.9rem'
+                  }}
+                >
+                  {rfqError}
+                </div>
+              )}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.65rem' }}>
                 <img src="/website_images/ligent-mark.png" alt="" width="24" height="24" style={{ width: 24, height: 24, objectFit: 'contain' }} />
                 <span className="lm-eyebrow">Fast-Track Industrial Intake</span>

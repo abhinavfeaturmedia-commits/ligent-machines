@@ -3,22 +3,31 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc && vite build",
+    "build": "tsc && tsc -p tsconfig.api.json --noEmit && vite build",
+    "typecheck:api": "tsc -p tsconfig.api.json --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@vercel/functions": "^3.12.1",
+    "better-auth": "^1.7.29",
     "canvas-confetti": "^1.9.4",
     "lucide-react": "^1.16.0",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/canvas-confetti": "^1.9.0",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vercel/config": "^0.15.1",

@@ -1,29 +1,35 @@
-declare const process:
-  | {
-      version?: string;
-      env?: Record<string, string | undefined>;
-    }
-  | undefined;
+import { getPool } from '../server/db.ts';
+import { buildApiSecurityHeaders } from '../server/security.ts';
 
 export default {
-  fetch(): Response {
+  async fetch(): Promise<Response> {
     const env = process?.env ?? {};
+    let databaseStatus: 'connected' | 'unconfigured' | 'error' = 'unconfigured';
+
+    if (env.DATABASE_URL) {
+      try {
+        await getPool().query('SELECT 1');
+        databaseStatus = 'connected';
+      } catch (err) {
+        console.error('[Health] Database ping failed:', err);
+        databaseStatus = 'error';
+      }
+    }
+
+    const healthy = databaseStatus === 'connected';
     return Response.json(
       {
-        ok: true,
+        ok: healthy,
         service: 'ligent-machines-crm-erp',
         environment: env.VERCEL_ENV || env.NODE_ENV || 'development',
-        appEnv: env.VITE_APP_ENV || env.VERCEL_ENV || 'development',
         region: env.VERCEL_REGION || 'local',
-        deploymentUrl: env.VERCEL_URL || null,
+        database: databaseStatus,
         nodeVersion: process?.version || null,
         timestamp: new Date().toISOString(),
       },
       {
-        status: 200,
-        headers: {
-          'Cache-Control': 'no-cache, max-age=0, must-revalidate',
-        },
+        status: healthy ? 200 : 503,
+        headers: buildApiSecurityHeaders(),
       }
     );
   },

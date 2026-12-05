@@ -226,7 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <Sparkles size={14} color="#c2410c" aria-hidden="true" />
-          <span>Quick Guided Tour</span>
+          <span>Workspace Guide</span>
         </button>
         {isDrawer && onNavigateToHome && (
           <button

@@ -25,8 +25,7 @@ export type QuickActionId =
   | 'reports_center'
   | 'receive_grn'
   | 'log_expense'
-  | 'raise_pr'
-  | 'reset_demo';
+  | 'raise_pr';
 
 export interface RoleCapabilities {
   canViewFinancialMargins: boolean;
