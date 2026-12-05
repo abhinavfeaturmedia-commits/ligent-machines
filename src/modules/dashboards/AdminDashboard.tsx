@@ -59,10 +59,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToTab 
               type="button"
               className="btn-secondary"
               style={{ fontSize: '12px', padding: '6px 13px', borderRadius: '9999px' }}
-              onClick={() => onNavigateToTab({ tab: 'master-data', subTab: 'divisions' })}
+              onClick={() => onNavigateToTab('staff')}
             >
               <Users size={13} aria-hidden="true" />
-              <span>Team &amp; Divisions</span>
+              <span>Staff &amp; Logins</span>
             </button>
             <button
               type="button"

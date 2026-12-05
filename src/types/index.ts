@@ -1496,6 +1496,7 @@ export type NavigationTab =
   | 'reports'
   | 'briefing'
   | 'master-data'
+  | 'staff'
   | 'settings';
 
 export interface NavigationIntent {

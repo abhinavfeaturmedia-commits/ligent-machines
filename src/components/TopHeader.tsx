@@ -2,7 +2,7 @@
 // Apple macOS / iPadOS inspired top toolbar with unified spotlight search, role switcher, and corporate scope
 
 import React, { useState, useEffect, useRef, useId, useMemo } from 'react';
-import { Search, Bell, ChevronDown, Check, Sparkles, Globe, Building2, Lock, LogOut, Menu, KeyRound } from 'lucide-react';
+import { Search, Bell, ChevronDown, Check, Sparkles, Globe, Building2, Lock, LogOut, Menu, KeyRound, UserPlus } from 'lucide-react';
 import { UserRole, BusinessScope } from '../types';
 import { industrialStore } from '../services/store';
 import { filterNotificationsForRole } from '../services/rbac';
@@ -16,6 +16,7 @@ interface TopHeaderProps {
   onOpenNotifications: () => void;
   onOpenQuickAction: () => void;
   onOpenSearchPalette?: () => void;
+  onOpenStaffManagement?: () => void;
   onOpenChangePassword?: () => void;
   onNavigateToHome?: () => void;
   onLogout?: () => void;
@@ -30,6 +31,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenNotifications,
   onOpenQuickAction,
   onOpenSearchPalette,
+  onOpenStaffManagement,
   onOpenChangePassword,
   onNavigateToHome,
   onLogout,
@@ -365,6 +367,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </div>
             </div>
             <div style={{ height: '1px', background: 'rgba(94, 32, 4, 0.08)', margin: '4px 0' }} />
+            {onOpenStaffManagement && (currentUser.role === 'Director' || currentUser.role === 'Admin') && (
+              <button
+                type="button"
+                role="menuitem"
+                className="role-dropdown-item"
+                onClick={() => {
+                  setIsRoleDropdownOpen(false);
+                  onOpenStaffManagement();
+                }}
+                style={{ color: '#5e2004', fontWeight: 700, padding: '7px 8px', gap: '8px', justifyContent: 'flex-start' }}
+              >
+                <UserPlus size={13} aria-hidden="true" />
+                <span>Staff &amp; Logins</span>
+              </button>
+            )}
             {onOpenChangePassword && (
               <button
                 type="button"

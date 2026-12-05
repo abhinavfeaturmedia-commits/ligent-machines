@@ -51,6 +51,9 @@ const ReportsModule = lazy(() =>
 const MasterDataModule = lazy(() =>
   import('./modules/MasterDataModule').then(m => ({ default: m.MasterDataModule }))
 );
+const StaffManagementModule = lazy(() =>
+  import('./modules/StaffManagementModule').then(m => ({ default: m.StaffManagementModule }))
+);
 const SettingsModule = lazy(() =>
   import('./modules/SettingsModule').then(m => ({ default: m.SettingsModule }))
 );
@@ -333,6 +336,10 @@ export const App: React.FC = () => {
       title: 'Customers & Vendors',
       subtitle: 'Client contacts, approved suppliers, tax IDs, and team directory'
     },
+    staff: {
+      title: 'Staff & Logins',
+      subtitle: 'Add staff members, allocate login emails and passwords, and manage division access'
+    },
     settings: {
       title: 'Settings',
       subtitle: 'Company profile, approval limits, document numbering, and backups'
@@ -416,6 +423,7 @@ export const App: React.FC = () => {
             onOpenSearchPalette={() => setIsSearchPaletteOpen(true)}
             onOpenNotifications={() => handleNavigate('inbox')}
             onOpenQuickAction={() => setIsQuickActionOpen(true)}
+            onOpenStaffManagement={canAccessTab(currentRole, 'staff') ? () => handleNavigate('staff') : undefined}
             onOpenChangePassword={() => setIsChangePasswordOpen(true)}
             onNavigateToHome={() => navigateToView('landing')}
             onLogout={() => {
@@ -501,6 +509,9 @@ export const App: React.FC = () => {
                 onNavigateToTab={handleNavigate}
                 navIntent={navIntent?.tab === 'master-data' ? navIntent : null}
               />
+            )}
+            {activeTab === 'staff' && canAccessTab(currentRole, 'staff') && (
+              <StaffManagementModule />
             )}
             {activeTab === 'settings' && canAccessTab(currentRole, 'settings') && (
               <SettingsModule onNavigateToTab={handleNavigate} />

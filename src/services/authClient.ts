@@ -148,6 +148,7 @@ export async function createAdminUser(input: {
 export async function updateAdminUser(input: {
   userId: string;
   name?: string;
+  email?: string;
   role?: UserRole;
   assignedBusiness?: BusinessScope;
   designation?: string;
@@ -165,6 +166,19 @@ export async function updateAdminUser(input: {
     throw new Error(data.error || 'Unable to update staff account');
   }
   return data.user;
+}
+
+export async function deleteAdminUser(userId: string): Promise<void> {
+  const res = await fetch('/api/admin/users', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ userId }),
+  });
+  const data = await parseJsonSafe<{ ok?: boolean; error?: string }>(res);
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to remove staff account');
+  }
 }
 
 export async function submitPublicRfq(input: {

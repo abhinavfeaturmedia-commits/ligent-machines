@@ -12,7 +12,8 @@ import {
   ArrowRight,
   Trophy,
   FileSpreadsheet,
-  TrendingUp
+  TrendingUp,
+  UserPlus
 } from 'lucide-react';
 import { CashflowChart } from '../components/CashflowChart';
 import { ExpenseRings } from '../components/ExpenseRings';
@@ -126,6 +127,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const blockedProjects = projects.filter(p => Boolean(p.mainBlocker));
   const firstUrgentProject = blockedProjects[0] || atRiskProjects[0] || projects[0];
   const isDirector = industrialStore.isDirector();
+  const teamUsers = industrialStore.getUsers();
   const isConsolidated = isDirector && businessScope === 'ALL';
 
   const activeVerticalMetrics = !isConsolidated
@@ -193,6 +195,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               type="button"
               className="btn-secondary"
               style={{ fontSize: '12px', padding: '6px 13px', borderRadius: '9999px' }}
+              onClick={() => onNavigateToTab('staff')}
+            >
+              <UserPlus size={13} color="#c2410c" aria-hidden="true" />
+              <span>Staff &amp; Logins ({teamUsers.length})</span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ fontSize: '12px', padding: '6px 13px', borderRadius: '9999px' }}
               onClick={() => onNavigateToTab('reports')}
             >
               <FileSpreadsheet size={13} color="#059669" aria-hidden="true" />
@@ -248,6 +259,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           }
         ]}
       />
+
+      {teamUsers.length <= 1 && (
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #fffaf7 0%, #fff3eb 100%)',
+            border: '1px solid rgba(253, 103, 2, 0.28)',
+            borderRadius: '14px',
+            padding: '14px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 300px' }}>
+            <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#c2410c', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <UserPlus size={16} aria-hidden="true" />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#240d03' }}>
+                Add Your Staff Members &amp; Allocate Logins
+              </div>
+              <div style={{ fontSize: '12px', color: '#5c3a28', marginTop: '1px' }}>
+                Only your Director account is set up right now. Create separate login emails, passwords, and division permissions for your team.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ fontSize: '12.5px', padding: '8px 16px', whiteSpace: 'nowrap' }}
+            onClick={() => onNavigateToTab('staff')}
+          >
+            <UserPlus size={14} aria-hidden="true" />
+            <span>Open Staff &amp; Logins</span>
+          </button>
+        </div>
+      )}
 
       {/* ZONE 2: 4 Simple Company Numbers */}
       <KpiSummaryGrid

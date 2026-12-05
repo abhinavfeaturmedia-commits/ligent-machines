@@ -14,6 +14,19 @@ import {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function validateAllocatedPassword(password: string, label = 'Password'): string | null {
+  if (password.length < 8 || password.length > 128) {
+    return `${label} must be between 8 and 128 characters.`;
+  }
+  if (password.trim() !== password) {
+    return `${label} cannot begin or end with spaces.`;
+  }
+  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+    return `${label} must include at least 1 letter and 1 number.`;
+  }
+  return null;
+}
+
 async function handleGet(request: Request): Promise<Response> {
   const sessionCheck = await requireStaffSession(request, {
     allowedRoles: ['Director', 'Admin'],
@@ -83,11 +96,9 @@ async function handlePost(request: Request): Promise<Response> {
   if (!EMAIL_RE.test(email) || email.length > 180) {
     return jsonResponse({ error: 'Please provide a valid corporate email address.' }, 400);
   }
-  if (password.length < 8 || password.length > 128) {
-    return jsonResponse(
-      { error: 'Initial password must be between 8 and 128 characters.' },
-      400
-    );
+  const pwdError = validateAllocatedPassword(password, 'Initial password');
+  if (pwdError) {
+    return jsonResponse({ error: pwdError }, 400);
   }
   if (!VALID_ROLES.includes(body.role as (typeof VALID_ROLES)[number])) {
     return jsonResponse({ error: 'Invalid staff role selected.' }, 400);
@@ -184,6 +195,7 @@ async function handlePatch(request: Request): Promise<Response> {
   const body = await readJsonBody<{
     userId?: string;
     name?: string;
+    email?: string;
     role?: string;
     assignedBusiness?: string;
     designation?: string;
@@ -258,9 +270,27 @@ async function handlePatch(request: Request): Promise<Response> {
     body.name !== undefined ? body.name.trim() : target.name;
   const nextDesignation =
     body.designation !== undefined ? body.designation.trim() : target.designation;
+  const nextEmail =
+    body.email !== undefined ? body.email.trim().toLowerCase() : target.email;
 
   if (nextName.length < 2 || nextName.length > 100) {
     return jsonResponse({ error: 'Staff name must be at least 2 characters.' }, 400);
+  }
+  if (!EMAIL_RE.test(nextEmail) || nextEmail.length > 180) {
+    return jsonResponse({ error: 'Please provide a valid corporate email address.' }, 400);
+  }
+
+  if (nextEmail !== target.email) {
+    const dupRes = await pool.query<{ id: string }>(
+      `SELECT id FROM "user" WHERE LOWER(email) = $1 AND id <> $2 LIMIT 1`,
+      [nextEmail, target.id]
+    );
+    if (dupRes.rows.length > 0) {
+      return jsonResponse(
+        { error: 'Another staff account already uses that login email.' },
+        409
+      );
+    }
   }
 
   // Prevent locking out the last active Director/Admin
@@ -289,11 +319,11 @@ async function handlePatch(request: Request): Promise<Response> {
   }
 
   const newPassword = body.newPassword || '';
-  if (newPassword && (newPassword.length < 8 || newPassword.length > 128)) {
-    return jsonResponse(
-      { error: 'Reset password must be between 8 and 128 characters.' },
-      400
-    );
+  if (newPassword) {
+    const pwdError = validateAllocatedPassword(newPassword, 'Reset password');
+    if (pwdError) {
+      return jsonResponse({ error: pwdError }, 400);
+    }
   }
 
   try {
@@ -302,6 +332,7 @@ async function handlePatch(request: Request): Promise<Response> {
 
     await ctx.internalAdapter.updateUser(target.id, {
       name: nextName,
+      email: nextEmail,
       role: nextRole,
       assignedBusiness: nextDivision,
       designation: nextDesignation || 'Operations Staff',
@@ -314,9 +345,10 @@ async function handlePatch(request: Request): Promise<Response> {
       await ctx.internalAdapter.updatePassword(target.id, passwordHash);
     }
 
-    // Revoke user sessions whenever access changes or password is reset
+    // Revoke user sessions whenever login, access, or password changes
     if (
       !nextIsActive ||
+      nextEmail !== target.email ||
       nextRole !== target.role ||
       nextDivision !== target.assignedBusiness ||
       Boolean(newPassword)
@@ -331,7 +363,7 @@ async function handlePatch(request: Request): Promise<Response> {
       action: newPassword ? 'user_password_reset' : 'user_updated',
       details: {
         targetUserId: target.id,
-        targetEmail: target.email,
+        targetEmail: nextEmail,
         role: nextRole,
         assignedBusiness: nextDivision,
         isActive: nextIsActive,
@@ -343,7 +375,7 @@ async function handlePatch(request: Request): Promise<Response> {
       user: {
         id: target.id,
         name: nextName,
-        email: target.email,
+        email: nextEmail,
         role: nextRole,
         assignedBusiness: nextDivision,
         designation: nextDesignation || 'Operations Staff',
@@ -357,13 +389,91 @@ async function handlePatch(request: Request): Promise<Response> {
   }
 }
 
+async function handleDelete(request: Request): Promise<Response> {
+  const originError = verifySameOriginMutation(request);
+  if (originError) return originError;
+
+  const sessionCheck = await requireStaffSession(request, {
+    allowedRoles: ['Director', 'Admin'],
+  });
+  if ('errorResponse' in sessionCheck) return sessionCheck.errorResponse;
+
+  const url = new URL(request.url);
+  const body = await readJsonBody<{ userId?: string }>(request);
+  const userId = (body?.userId || url.searchParams.get('userId') || '').trim();
+
+  if (!userId) {
+    return jsonResponse({ error: 'userId is required.' }, 400);
+  }
+  if (userId === sessionCheck.user.id) {
+    return jsonResponse({ error: 'You cannot delete your own active account.' }, 400);
+  }
+
+  const pool = getPool();
+  const targetRes = await pool.query<{
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+  }>(`SELECT id, email, name, role FROM "user" WHERE id = $1 LIMIT 1`, [userId]);
+
+  const target = targetRes.rows[0];
+  if (!target) {
+    return jsonResponse({ error: 'Staff account not found.' }, 404);
+  }
+  if (target.role === 'Director' && sessionCheck.user.role !== 'Director') {
+    return jsonResponse(
+      { error: 'Only a Director can delete another Director account.' },
+      403
+    );
+  }
+
+  if (target.role === 'Director' || target.role === 'Admin') {
+    const privRes = await pool.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM "user"
+       WHERE "isActive" = TRUE AND role IN ('Director', 'Admin') AND id <> $1`,
+      [target.id]
+    );
+    if ((privRes.rows[0]?.cnt ?? 0) === 0) {
+      return jsonResponse(
+        { error: 'At least one active Director or Admin account must remain.' },
+        400
+      );
+    }
+  }
+
+  try {
+    await pool.query(`DELETE FROM "user" WHERE id = $1`, [target.id]);
+
+    await logAuditEvent({
+      actorId: sessionCheck.user.id,
+      actorEmail: sessionCheck.user.email,
+      actorRole: sessionCheck.user.role,
+      action: 'user_deleted',
+      details: {
+        deletedUserId: target.id,
+        deletedEmail: target.email,
+        deletedName: target.name,
+        deletedRole: target.role,
+      },
+      ipAddress: getSafeClientIp(request),
+    });
+
+    return jsonResponse({ ok: true, deletedUserId: target.id });
+  } catch (err) {
+    console.error('[Admin Users DELETE] Failed:', err);
+    return jsonResponse({ error: 'Unable to delete staff account.' }, 500);
+  }
+}
+
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET') return handleGet(request);
     if (request.method === 'POST') return handlePost(request);
     if (request.method === 'PATCH') return handlePatch(request);
+    if (request.method === 'DELETE') return handleDelete(request);
     return jsonResponse({ error: 'Method not allowed' }, 405, {
-      extraHeaders: { Allow: 'GET, POST, PATCH' },
+      extraHeaders: { Allow: 'GET, POST, PATCH, DELETE' },
     });
   },
 };

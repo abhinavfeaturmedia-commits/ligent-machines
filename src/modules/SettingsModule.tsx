@@ -15,7 +15,8 @@ import {
   AlertTriangle,
   Rocket,
   Truck,
-  Zap
+  Zap,
+  UserPlus
 } from 'lucide-react';
 import { KickoffGateGroup } from '../types';
 import { industrialStore } from '../services/store';
@@ -173,6 +174,19 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </button>
           </div>
         </div>
+        {onNavigateToTab && (
+          <div className="apple-toolbar-right">
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ fontSize: '12px', padding: '7px 14px', borderRadius: '9999px' }}
+              onClick={() => onNavigateToTab('staff')}
+            >
+              <UserPlus size={14} aria-hidden="true" />
+              <span>Add Staff &amp; Allocate Logins</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Grid of Settings Bento Cards */}

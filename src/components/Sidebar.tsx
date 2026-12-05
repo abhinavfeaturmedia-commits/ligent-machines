@@ -18,6 +18,7 @@ import {
   TrendingUp,
   FileSpreadsheet,
   Truck,
+  UserPlus,
   X
 } from 'lucide-react';
 import { industrialStore } from '../services/store';
@@ -43,6 +44,7 @@ export type NavTab =
   | 'reports'
   | 'briefing'
   | 'master-data'
+  | 'staff'
   | 'settings';
 
 interface SidebarProps {
@@ -133,6 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { id: 'analytics', label: 'Business Insights', icon: TrendingUp },
         { id: 'reports', label: 'Reports', icon: FileSpreadsheet },
+        { id: 'staff', label: 'Staff & Logins', icon: UserPlus },
         { id: 'settings', label: 'Settings', icon: Settings }
       ]
     }
