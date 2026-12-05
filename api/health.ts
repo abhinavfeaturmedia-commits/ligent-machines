@@ -1,5 +1,5 @@
-import { getPool } from '../server/db.ts';
-import { buildApiSecurityHeaders } from '../server/security.ts';
+import { getPool } from '../server/db.js';
+import { buildApiSecurityHeaders } from '../server/security.js';
 
 export default {
   async fetch(): Promise<Response> {

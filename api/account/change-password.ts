@@ -1,4 +1,4 @@
-import { getAuth } from '../../server/auth.ts';
+import { getAuth } from '../../server/auth.js';
 import {
   getSafeClientIp,
   jsonResponse,
@@ -6,7 +6,7 @@ import {
   readJsonBody,
   requireStaffSession,
   verifySameOriginMutation,
-} from '../../server/security.ts';
+} from '../../server/security.js';
 
 async function handlePost(request: Request): Promise<Response> {
   const originError = verifySameOriginMutation(request);

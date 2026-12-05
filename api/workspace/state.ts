@@ -1,5 +1,5 @@
 import { metric } from '@vercel/functions';
-import { ensureAppSchema, getPool } from '../../server/db.ts';
+import { ensureAppSchema, getPool } from '../../server/db.js';
 import {
   AuthenticatedStaffUser,
   buildAvatarInitials,
@@ -9,13 +9,13 @@ import {
   readJsonBody,
   requireStaffSession,
   verifySameOriginMutation,
-} from '../../server/security.ts';
+} from '../../server/security.js';
 import {
   createCleanWorkspaceSnapshot,
   PRODUCTION_EINVOICE_CONFIG,
   PUBLIC_MACHINE_CATALOG,
   type WorkspaceSnapshot,
-} from '../../server/workspaceDefaults.ts';
+} from '../../server/workspaceDefaults.js';
 
 function inferVerticalFromCode(code?: string): string | undefined {
   if (!code) return undefined;

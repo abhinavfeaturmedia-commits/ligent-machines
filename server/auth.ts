@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { waitUntil } from '@vercel/functions';
-import { getPool } from './db.ts';
+import { getPool } from './db.js';
 
 export const VALID_ROLES = [
   'Director',

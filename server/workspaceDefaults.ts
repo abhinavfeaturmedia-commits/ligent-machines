@@ -3,7 +3,7 @@ import type {
   KickoffGateGroup,
   MachineInventoryItem,
   SystemSettings,
-} from '../src/types/index.ts';
+} from '../src/types/index.js';
 
 export const PRODUCTION_SYSTEM_SETTINGS: SystemSettings = {
   marginFloor: 20,

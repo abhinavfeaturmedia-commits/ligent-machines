@@ -1,5 +1,5 @@
-import { getAuth, StaffDivision, StaffRole, VALID_DIVISIONS, VALID_ROLES } from './auth.ts';
-import { ensureAppSchema, getPool } from './db.ts';
+import { getAuth, StaffDivision, StaffRole, VALID_DIVISIONS, VALID_ROLES } from './auth.js';
+import { ensureAppSchema, getPool } from './db.js';
 
 export interface AuthenticatedStaffUser {
   id: string;

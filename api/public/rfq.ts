@@ -1,16 +1,16 @@
 import { metric } from '@vercel/functions';
-import { ensureAppSchema, getPool } from '../../server/db.ts';
+import { ensureAppSchema, getPool } from '../../server/db.js';
 import {
   getSafeClientIp,
   jsonResponse,
   logAuditEvent,
   readJsonBody,
   verifySameOriginMutation,
-} from '../../server/security.ts';
+} from '../../server/security.js';
 import {
   createCleanWorkspaceSnapshot,
   type WorkspaceSnapshot,
-} from '../../server/workspaceDefaults.ts';
+} from '../../server/workspaceDefaults.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

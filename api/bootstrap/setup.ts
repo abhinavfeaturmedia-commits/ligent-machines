@@ -1,4 +1,4 @@
-import { ensureAppSchema, getPool } from '../../server/db.ts';
+import { ensureAppSchema, getPool } from '../../server/db.js';
 import {
   buildAvatarInitials,
   jsonResponse,
@@ -6,9 +6,9 @@ import {
   getSafeClientIp,
   readJsonBody,
   verifySameOriginMutation,
-} from '../../server/security.ts';
-import { getAuth } from '../../server/auth.ts';
-import { createCleanWorkspaceSnapshot } from '../../server/workspaceDefaults.ts';
+} from '../../server/security.js';
+import { getAuth } from '../../server/auth.js';
+import { createCleanWorkspaceSnapshot } from '../../server/workspaceDefaults.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

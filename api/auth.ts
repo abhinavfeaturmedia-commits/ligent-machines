@@ -1,7 +1,7 @@
 import { metric } from '@vercel/functions';
-import { getAuth } from '../server/auth.ts';
-import { ensureAppSchema } from '../server/db.ts';
-import { buildApiSecurityHeaders } from '../server/security.ts';
+import { getAuth } from '../server/auth.js';
+import { ensureAppSchema } from '../server/db.js';
+import { buildApiSecurityHeaders } from '../server/security.js';
 
 async function handleAuthRequest(request: Request): Promise<Response> {
   const startedAt = performance.now();

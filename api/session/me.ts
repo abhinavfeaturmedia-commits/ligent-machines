@@ -1,11 +1,11 @@
-import { ensureAppSchema, getPool } from '../../server/db.ts';
-import { getAuth } from '../../server/auth.ts';
+import { ensureAppSchema, getPool } from '../../server/db.js';
+import { getAuth } from '../../server/auth.js';
 import {
   buildAvatarInitials,
   jsonResponse,
   normalizeDivision,
   normalizeRole,
-} from '../../server/security.ts';
+} from '../../server/security.js';
 
 async function handleGet(request: Request): Promise<Response> {
   try {

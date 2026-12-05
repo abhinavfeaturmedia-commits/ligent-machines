@@ -1,5 +1,5 @@
-import { getAuth, VALID_DIVISIONS, VALID_ROLES } from '../../server/auth.ts';
-import { getPool } from '../../server/db.ts';
+import { getAuth, VALID_DIVISIONS, VALID_ROLES } from '../../server/auth.js';
+import { getPool } from '../../server/db.js';
 import {
   buildAvatarInitials,
   getSafeClientIp,
@@ -10,7 +10,7 @@ import {
   readJsonBody,
   requireStaffSession,
   verifySameOriginMutation,
-} from '../../server/security.ts';
+} from '../../server/security.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
