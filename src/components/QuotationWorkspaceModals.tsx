@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Plus,
   Trash2,
@@ -12,8 +12,17 @@ import {
   FileText,
   ArrowRight,
   Edit3,
+  RotateCcw,
 } from 'lucide-react';
 import { NativeModalDialog } from './project-detail/NativeModalDialog';
+import { CrmDatePicker } from './ui/CrmDatePicker';
+import { AttachedFileMeta } from './FileAttachmentPicker';
+import { AiDocumentIntakePanel, AiStatusBadge } from './AiDocumentIntakePanel';
+import {
+  ExpandableFieldTarget,
+  ExpandableFieldWrap,
+  FieldTextEditorDialog,
+} from './ui/ExpandableFieldEditor';
 import {
   BusinessVertical,
   Lead,
@@ -21,6 +30,19 @@ import {
   QuotationLineItem,
 } from '../types';
 import { industrialStore } from '../services/store';
+import { AiSettingsStatusDto, fetchAiSettings } from '../services/authClient';
+import {
+  QuotationExtractionResult,
+  extractQuotationFromFileWithAi,
+  extractQuotationFromTextWithAi,
+} from '../services/documentExtractor';
+import {
+  computeDocumentTaxSummary,
+  formatDocumentDate,
+  formatMoney,
+  numberToIndianCurrencyWords,
+  resolveGstStateInfo
+} from '../utils/documentFormatting';
 
 export interface EditableQuotationModalProps {
   open: boolean;
@@ -37,16 +59,31 @@ const makeBlankRow = (idx: number): QuotationLineItem => ({
   id: `q-li-${Date.now()}-${idx}`,
   description: '',
   specifications: '',
-  hsnSac: '8466',
+  hsnSac: '995473',
   uom: 'Nos',
   qty: 1,
   unitCost: 0,
   unitPrice: 0,
+  discountPercent: 0,
   totalCost: 0,
   totalPrice: 0,
   marginPercent: 0,
   taxRate: 18,
 });
+
+const SAMPLE_QUOTATION_TEXT = `Customer: Kirloskar Pneumatic Co. Ltd.
+Contact Person: Vikram Deshmukh
+Email: vikram.deshmukh@kirloskarpneumatic.com
+Phone: +91 98220 44120
+GSTIN: 27AAACK7312L1Z5
+Address: Hadapsar Industrial Estate, Pune - 411013, Maharashtra
+Enquiry Ref: KPCL-ENQ-2026-308
+Lead Time: 5 Weeks
+Payment Terms: 30% Advance with PO, 60% against FAT, 10% after Commissioning
+
+BOQ Items:
+1. Heavy Acoustic Canopy & Base Skid Frame (IS 2062 E250) | 2 Sets | Rate: 385000 | HSN: 841490
+2. Dynamic Rotor Balancing & Dimensional CMM Report | 1 Lot | Rate: 95000 | HSN: 998346`;
 
 export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   open,
@@ -62,6 +99,16 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const marginFloor = sysSettings.marginFloor ?? 20;
   const maxDiscountAllowed = sysSettings.maxDiscountWithoutApproval ?? 10;
 
+  const customers = industrialStore.getCustomers();
+  const [attachedFile, setAttachedFile] = useState<AttachedFileMeta | null>(null);
+  const [rawPasteText, setRawPasteText] = useState('');
+  const [extracting, setExtracting] = useState(false);
+  const [extractStatusMsg, setExtractStatusMsg] = useState('');
+  const [clearedNotice, setClearedNotice] = useState('');
+  const [extractionMeta, setExtractionMeta] = useState<QuotationExtractionResult | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
+  const [expandedFieldTarget, setExpandedFieldTarget] = useState<ExpandableFieldTarget | null>(null);
+
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
   const [customerName, setCustomerName] = useState('');
   const [contactPerson, setContactPerson] = useState('');
@@ -69,23 +116,67 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerGstin, setCustomerGstin] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
+  const [customerStateCode, setCustomerStateCode] = useState('27');
+  const [rfqNumber, setRfqNumber] = useState('');
+  const [rfqDate, setRfqDate] = useState(new Date().toISOString().split('T')[0]);
+  const [deliveryBasis, setDeliveryBasis] = useState('Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
   const [vertical, setVertical] = useState<BusinessVertical>('Fabrication');
   const [leadTimeWeeks, setLeadTimeWeeks] = useState(6);
   const [validityDays, setValidityDays] = useState(30);
   const [paymentTerms, setPaymentTerms] = useState('30% Advance with PO, 60% against FAT, 10% on Delivery');
   const [termsAndConditions, setTermsAndConditions] = useState(
-    'GST 18% extra at actuals. Ex-works Peenya Bangalore unless specified. Inspection & test certificates included.'
+    'GST extra as applicable. Delivery Ex-Works Moi, Pune unless specified. Inspection & test certificates included.'
   );
   const [discountPercent, setDiscountPercent] = useState(0);
   const [revisionReason, setRevisionReason] = useState('');
   const [items, setItems] = useState<QuotationLineItem[]>([makeBlankRow(0)]);
   const [errors, setErrors] = useState<string[]>([]);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [touchedFields, setTouchedFields] = useState({
+    cust: false,
+    contact: false,
+    revReason: false,
+  });
+
+  const custInputRef = useRef<HTMLInputElement>(null);
+  const contactInputRef = useRef<HTMLInputElement>(null);
+  const revReasonRef = useRef<HTMLInputElement>(null);
+
+  const applyCustomerFromMaster = (company: string) => {
+    const cust = customers.find(c => c.companyName === company);
+    if (!cust) return;
+    setCustomerName(cust.companyName);
+    setContactPerson(cust.contactPerson || '');
+    setCustomerEmail(cust.email || '');
+    setCustomerPhone(cust.phone || '');
+    setCustomerGstin(cust.gstin || '');
+    setCustomerAddress(cust.address || '');
+    setCustomerStateCode(resolveGstStateInfo(cust.gstin, cust.stateCode, cust.stateName).code);
+    setVertical(cust.vertical);
+    if (cust.paymentTerms) setPaymentTerms(cust.paymentTerms);
+  };
 
   useEffect(() => {
     if (!open) return;
     setErrors([]);
     setSubmitAttempted(false);
+    setTouchedFields({ cust: false, contact: false, revReason: false });
+    setAttachedFile(null);
+    setRawPasteText('');
+    setExtracting(false);
+    setExtractStatusMsg('');
+    setClearedNotice('');
+    setExtractionMeta(null);
+    setExpandedFieldTarget(null);
+
+    let cancelled = false;
+    fetchAiSettings(false)
+      .then(({ settings }) => {
+        if (!cancelled) setAiStatus(settings);
+      })
+      .catch(() => {
+        // Non-blocking AI status check
+      });
 
     if ((mode === 'edit' || mode === 'revise') && existingQuote) {
       setLeadId(existingQuote.leadId);
@@ -95,11 +186,15 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerPhone(existingQuote.customerPhone || '');
       setCustomerGstin(existingQuote.customerGstin || '');
       setCustomerAddress(existingQuote.customerAddress || '');
+      setCustomerStateCode(resolveGstStateInfo(existingQuote.customerGstin, existingQuote.customerStateCode).code);
+      setRfqNumber(existingQuote.rfqNumber || '');
+      setRfqDate(existingQuote.rfqDate || existingQuote.date || new Date().toISOString().split('T')[0]);
+      setDeliveryBasis(existingQuote.deliveryBasis || 'Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
       setVertical(existingQuote.vertical || 'Fabrication');
       setLeadTimeWeeks(existingQuote.deliveryWeeks || 6);
       setValidityDays(existingQuote.validityDays || 30);
       setPaymentTerms(existingQuote.paymentTerms || 'Net 30 Days');
-      setTermsAndConditions(existingQuote.termsAndConditions || 'GST 18% extra. Ex-works Peenya Bangalore.');
+      setTermsAndConditions(existingQuote.termsAndConditions || 'GST extra as applicable. Delivery Ex-Works Moi, Pune.');
       setDiscountPercent(existingQuote.discountPercent || 0);
       setRevisionReason('');
       setItems(
@@ -107,7 +202,9 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           ? existingQuote.items.map(it => ({ ...it }))
           : [makeBlankRow(0)]
       );
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
     if (initialLead) {
@@ -118,6 +215,9 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerPhone(initialLead.phone || '');
       setCustomerGstin(initialLead.customerGstin || '');
       setCustomerAddress(initialLead.customerAddress || initialLead.location || '');
+      setCustomerStateCode(resolveGstStateInfo(initialLead.customerGstin).code);
+      setRfqNumber(initialLead.rfqNumber || '');
+      setRfqDate(new Date().toISOString().split('T')[0]);
       setVertical(initialLead.vertical || 'Fabrication');
       setPaymentTerms(initialPaymentTerms || '30% Advance with PO, 60% against Dispatch, 10% Commissioning');
       const seeded =
@@ -143,11 +243,117 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerPhone('');
       setCustomerGstin('');
       setCustomerAddress('');
+      setCustomerStateCode('27');
+      setRfqNumber('');
+      setRfqDate(new Date().toISOString().split('T')[0]);
       setVertical('Fabrication');
       setDiscountPercent(0);
       setItems([makeBlankRow(0)]);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [open, mode, existingQuote, initialLead, initialItems, initialPaymentTerms]);
+
+  const applyQuotationExtraction = (res: QuotationExtractionResult) => {
+    setClearedNotice('');
+    setExtractionMeta(res);
+    if (res.customerName) setCustomerName(res.customerName);
+    if (res.contactPerson) setContactPerson(res.contactPerson);
+    if (res.email) setCustomerEmail(res.email);
+    if (res.phone) setCustomerPhone(res.phone);
+    if (res.gstin) setCustomerGstin(res.gstin);
+    if (res.address) setCustomerAddress(res.address);
+    const resolvedState = resolveGstStateInfo(res.gstin, res.stateCode).code;
+    if (resolvedState) setCustomerStateCode(resolvedState);
+    if (res.rfqNumber) setRfqNumber(res.rfqNumber);
+    if (res.rfqDate) setRfqDate(res.rfqDate);
+    if (res.vertical) setVertical(res.vertical);
+    if (res.deliveryWeeks > 0) setLeadTimeWeeks(res.deliveryWeeks);
+    if (res.validityDays > 0) setValidityDays(res.validityDays);
+    if (res.deliveryBasis) setDeliveryBasis(res.deliveryBasis);
+    if (res.discountPercent > 0) setDiscountPercent(res.discountPercent);
+    if (res.paymentTerms) setPaymentTerms(res.paymentTerms);
+    if (res.termsAndConditions) setTermsAndConditions(res.termsAndConditions);
+    if (res.lineItems && res.lineItems.length > 0) {
+      setItems(res.lineItems.map(it => ({ ...it })));
+    }
+    if (mode === 'revise' && !revisionReason.trim() && res.documentUnderstanding) {
+      setRevisionReason(res.documentUnderstanding.slice(0, 180));
+    }
+    setErrors([]);
+  };
+
+  const handleQuotationFileSelected = async (meta: AttachedFileMeta) => {
+    setAttachedFile(meta);
+    if (!meta.rawFile) return;
+    setExtracting(true);
+    setExtractStatusMsg(`Reading ${meta.name}...`);
+    try {
+      const result = await extractQuotationFromFileWithAi(
+        meta.rawFile,
+        customers,
+        (msg) => setExtractStatusMsg(msg)
+      );
+      applyQuotationExtraction(result);
+    } finally {
+      setExtracting(false);
+      setExtractStatusMsg('');
+    }
+  };
+
+  const handleParseQuotationText = async (
+    textToParse: string,
+    label = 'Email_or_WhatsApp_Quote.txt'
+  ) => {
+    if (!textToParse.trim()) return;
+    setExtracting(true);
+    setExtractStatusMsg('Analyzing pasted document with OpenRouter AI...');
+    try {
+      const result = await extractQuotationFromTextWithAi(
+        textToParse,
+        label,
+        'WhatsApp / Email Text',
+        customers,
+        { onStatus: (msg) => setExtractStatusMsg(msg) }
+      );
+      applyQuotationExtraction(result);
+    } finally {
+      setExtracting(false);
+      setExtractStatusMsg('');
+    }
+  };
+
+  const handleResetAiAndBlankFields = () => {
+    setAttachedFile(null);
+    setRawPasteText('');
+    setExtractionMeta(null);
+    setExtractStatusMsg('');
+    setErrors([]);
+    setSubmitAttempted(false);
+    if (mode === 'create' && !initialLead) {
+      setCustomerName('');
+      setContactPerson('');
+      setCustomerEmail('');
+      setCustomerPhone('');
+      setCustomerGstin('');
+      setCustomerAddress('');
+      setCustomerStateCode('27');
+      setRfqNumber('');
+      setRfqDate(new Date().toISOString().split('T')[0]);
+      setVertical('Fabrication');
+      setLeadTimeWeeks(6);
+      setValidityDays(30);
+      setDiscountPercent(0);
+      setItems([makeBlankRow(0)]);
+    }
+    setClearedNotice(
+      mode === 'create' && !initialLead
+        ? 'All quotation fields cleared.'
+        : 'AI import banner cleared.'
+    );
+  };
 
   const updateRow = (idx: number, field: keyof QuotationLineItem, value: string | number) => {
     setItems(prev => {
@@ -156,8 +362,9 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       const qty = Number(row.qty) || 0;
       const unitCost = Number(row.unitCost) || 0;
       const unitPrice = Number(row.unitPrice) || 0;
+      const lineDisc = Math.max(0, Math.min(100, Number(row.discountPercent) || 0));
       row.totalCost = qty * unitCost;
-      row.totalPrice = qty * unitPrice;
+      row.totalPrice = Number((qty * unitPrice * (1 - lineDisc / 100)).toFixed(2));
       row.marginPercent = row.totalPrice > 0 ? ((row.totalPrice - row.totalCost) / row.totalPrice) * 100 : 0;
       next[idx] = row;
       return next;
@@ -170,14 +377,23 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setItems(prev => prev.filter((_, i) => i !== idx));
   };
 
-  const grossSubtotal = items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0), 0);
+  const sellerState = resolveGstStateInfo(sysSettings.companyGstin, sysSettings.stateCode, sysSettings.stateName, '27');
+  const partyState = resolveGstStateInfo(customerGstin, customerStateCode, undefined, sellerState.code);
+  const taxSummary = computeDocumentTaxSummary(
+    items.map(it => ({
+      qty: it.qty,
+      rate: it.unitPrice,
+      discountPercent: it.discountPercent,
+      taxRate: it.taxRate
+    })),
+    sellerState.code,
+    partyState.code,
+    discountPercent
+  );
   const totalCost = items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unitCost) || 0), 0);
-  const discountedSubtotal = grossSubtotal * (1 - discountPercent / 100);
-  const gstAmount = items.reduce((s, it) => {
-    const lineNet = (Number(it.qty) || 0) * (Number(it.unitPrice) || 0) * (1 - discountPercent / 100);
-    return s + lineNet * ((it.taxRate ?? 18) / 100);
-  }, 0);
-  const grandTotal = discountedSubtotal + gstAmount;
+  const discountedSubtotal = taxSummary.taxableSubtotal;
+  const gstAmount = taxSummary.totalTax;
+  const grandTotal = taxSummary.grandTotal;
   const grossMarginPct = discountedSubtotal > 0 ? ((discountedSubtotal - totalCost) / discountedSubtotal) * 100 : 0;
   const needsCommercialApproval = grossMarginPct < marginFloor || discountPercent > maxDiscountAllowed;
 
@@ -205,6 +421,9 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
 
     if (errs.length > 0) {
       setErrors(errs);
+      if (!customerName.trim()) custInputRef.current?.focus();
+      else if (!contactPerson.trim()) contactInputRef.current?.focus();
+      else if (mode === 'revise' && !revisionReason.trim()) revReasonRef.current?.focus();
       return;
     }
 
@@ -214,13 +433,15 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         const qty = Number(it.qty) || 0;
         const unitCost = Number(it.unitCost) || 0;
         const unitPrice = Number(it.unitPrice) || 0;
+        const lineDisc = Math.max(0, Math.min(100, Number(it.discountPercent) || 0));
         const totalC = qty * unitCost;
-        const totalP = qty * unitPrice;
+        const totalP = Number((qty * unitPrice * (1 - lineDisc / 100)).toFixed(2));
         return {
           ...it,
           qty,
           unitCost,
           unitPrice,
+          discountPercent: lineDisc,
           totalCost: totalC,
           totalPrice: totalP,
           marginPercent: totalP > 0 ? ((totalP - totalC) / totalP) * 100 : 0,
@@ -236,6 +457,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         customerPhone: customerPhone.trim(),
         customerGstin: customerGstin.trim(),
         customerAddress: customerAddress.trim(),
+        customerStateCode: partyState.code,
+        customerStateName: partyState.name,
+        rfqNumber: rfqNumber.trim() || undefined,
+        rfqDate: rfqDate || undefined,
+        deliveryBasis: deliveryBasis.trim() || undefined,
         vertical,
         items: cleanItems,
         subtotal: discountedSubtotal,
@@ -268,6 +494,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           customerPhone: customerPhone.trim(),
           customerGstin: customerGstin.trim(),
           customerAddress: customerAddress.trim(),
+          customerStateCode: partyState.code,
+          customerStateName: partyState.name,
+          rfqNumber: rfqNumber.trim() || undefined,
+          rfqDate: rfqDate || undefined,
+          deliveryBasis: deliveryBasis.trim() || undefined,
           vertical,
           items: cleanItems,
           discountPercent,
@@ -297,6 +528,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           customerPhone: customerPhone.trim(),
           customerGstin: customerGstin.trim(),
           customerAddress: customerAddress.trim(),
+          customerStateCode: partyState.code,
+          customerStateName: partyState.name,
+          rfqNumber: rfqNumber.trim() || undefined,
+          rfqDate: rfqDate || undefined,
+          deliveryBasis: deliveryBasis.trim() || undefined,
           vertical,
           items: cleanItems,
           discountPercent,
@@ -329,45 +565,158 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     }
   };
 
+  const showCustErr = (touchedFields.cust || submitAttempted) && !customerName.trim();
+  const showContactErr = (touchedFields.contact || submitAttempted) && !contactPerson.trim();
+  const showRevReasonErr = mode === 'revise' && (touchedFields.revReason || submitAttempted) && !revisionReason.trim();
+  const step1Done = Boolean(customerName.trim()) && Boolean(contactPerson.trim());
+  const step2Done = Boolean(paymentTerms.trim()) && Boolean(termsAndConditions.trim());
+
   return (
+    <>
     <NativeModalDialog
       open={open}
       onClose={onClose}
       ariaLabelledBy="editable-quote-title"
-      style={{ maxWidth: '1040px', width: '96vw', padding: 0 }}
+      className="pdm-subdialog po-init-dialog sales-modal-lg"
+      style={{ padding: 0 }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '92vh' }}>
-        <div
-          className="modal-header"
-          style={{ padding: '16px 22px', borderBottom: '1px solid var(--border-subtle)', background: '#fff' }}
-        >
-          <div>
-            <h2 id="editable-quote-title" className="modal-title" style={{ margin: 0, fontSize: '16px' }}>
-              {mode === 'create'
-                ? 'Prepare Commercial Quotation'
-                : mode === 'revise'
-                  ? `Create Non-Overwriting Revision (${existingQuote?.versionCode || existingQuote?.quotationNumber} → R${(existingQuote?.revisionNumber || 1) + 1})`
-                  : `Edit Quotation (${existingQuote?.versionCode || existingQuote?.quotationNumber})`}
-            </h2>
-            <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--text-muted)' }}>
-              {mode === 'revise'
-                ? 'Saves a new sub-version (-R2, -R3) while keeping every earlier revision in permanent audit history.'
-                : 'Sequential Quotation Serial Number is generated automatically on save. Costing for all items is mandatory before proceeding.'}
-            </p>
+      <div className="po-dialog-shell">
+        <div className="po-dialog-header">
+          <div className="po-header-lead">
+            <div className="po-header-icon">
+              <FileText size={18} aria-hidden="true" />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="po-header-title-row">
+                <h2 id="editable-quote-title" className="modal-title" style={{ margin: 0, fontSize: '16px', color: '#2b1408' }}>
+                  {mode === 'create'
+                    ? 'Prepare Commercial Quotation'
+                    : mode === 'revise'
+                      ? `Create Revision (${existingQuote?.versionCode || existingQuote?.quotationNumber} → R${(existingQuote?.revisionNumber || 1) + 1})`
+                      : `Edit Quotation (${existingQuote?.versionCode || existingQuote?.quotationNumber})`}
+                </h2>
+                <AiStatusBadge aiStatus={aiStatus} tone="porcelain" />
+              </div>
+              <p className="po-header-subtitle">
+                {mode === 'revise'
+                  ? 'Creates a new version (-R2, -R3) while keeping every earlier quote safely in audit history.'
+                  : 'Fill customer info, set commercial terms, and price each line item below. Quote serial numbers generate automatically on save.'}
+              </p>
+            </div>
           </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close quotation editor">
-            ✕
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleResetAiAndBlankFields}
+              disabled={extracting}
+              title={mode === 'create' && !initialLead ? 'Clear all quotation fields and AI import' : 'Clear AI import status'}
+              style={{
+                fontSize: '11.5px',
+                padding: '5px 11px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>{mode === 'create' && !initialLead ? 'Clear All' : 'Clear AI'}</span>
+            </button>
+            <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close quotation editor">
+              ✕
+            </button>
+          </div>
         </div>
 
-        <div style={{ padding: '18px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div className="po-step-bar" aria-label="Quotation preparation progress">
+          <span className={`po-step-chip ${step1Done ? 'is-done' : 'is-active'}`}>
+            <span className="po-step-dot">{step1Done ? '✓' : '1'}</span>
+            <span>Customer &amp; Tax *</span>
+          </span>
+          <span className="po-step-connector" aria-hidden="true" />
+          <span className={`po-step-chip ${step2Done ? 'is-done' : step1Done ? 'is-active' : ''}`}>
+            <span className="po-step-dot">{step2Done ? '✓' : '2'}</span>
+            <span>Commercial Terms</span>
+          </span>
+          <span className="po-step-connector" aria-hidden="true" />
+          <span className={`po-step-chip ${allRowsCosted ? 'is-done' : 'is-active'}`}>
+            <span className="po-step-dot">{allRowsCosted ? '✓' : '3'}</span>
+            <span>BOQ &amp; Costing ({items.length})</span>
+          </span>
+        </div>
+
+        <div className="po-dialog-body">
+          <AiDocumentIntakePanel
+            mode="compact-tabs"
+            accentTone="porcelain"
+            fileTabLabel="Upload RFQ / BOQ File"
+            pasteTabLabel="Paste Customer Text"
+            fileStepTitle="Upload RFQ / BOQ / Reference Quote"
+            dropzoneTitle="Drop RFQ, Excel BOQ, Word, PDF, or Image to auto-fill Quotation"
+            dropzoneDescription="PDF, Excel, Word, CSV, TXT, or Photo up to 25 MB"
+            pasteStepTitle="Paste Email / WhatsApp Scope or Revision Message"
+            pastePlaceholder="Paste customer inquiry, BOQ items, or revision email/WhatsApp text here..."
+            extractButtonLabel="Analyze & Fill Quotation with AI"
+            attachedFile={attachedFile}
+            onFileSelected={handleQuotationFileSelected}
+            onClearFile={() => setAttachedFile(null)}
+            rawPasteText={rawPasteText}
+            onPasteTextChange={setRawPasteText}
+            onExtractText={(text, sampleName) =>
+              void handleParseQuotationText(text, sampleName || 'Email_or_WhatsApp_Quote.txt')
+            }
+            samples={
+              mode === 'create'
+                ? [
+                    {
+                      label: 'Load a sample industrial BOQ inquiry to auto-fill this quotation',
+                      buttonLabel: 'Try Sample BOQ',
+                      text: SAMPLE_QUOTATION_TEXT,
+                    },
+                  ]
+                : []
+            }
+            extracting={extracting}
+            extractStatusMsg={extractStatusMsg}
+            progressAriaLabel="Analyzing document for quotation"
+            clearedNotice={clearedNotice}
+            collapsible={true}
+            defaultCollapsed={true}
+            collapsedButtonLabel={
+              mode === 'revise'
+                ? 'Optional: Import Customer Revision Email / BOQ with AI'
+                : 'Optional: Auto-Fill Quotation from File, Email, or WhatsApp'
+            }
+            collapsedSubLabel="Drop PDF, Excel BOQ, Word, Image, or paste customer text"
+            diagnostics={
+              extractionMeta
+                ? {
+                    sourceFormat: extractionMeta.sourceFormat,
+                    sourceFileName: extractionMeta.sourceFileName,
+                    extractionEngine: extractionMeta.extractionEngine,
+                    aiModelUsed: extractionMeta.aiModelUsed,
+                    routingCategory: extractionMeta.routingCategory,
+                    customerMatchedId: extractionMeta.customerMatchedId,
+                    extractedFieldsCount: extractionMeta.extractedFields.length,
+                    lineItemsCount: extractionMeta.lineItems.length,
+                    missingFields: extractionMeta.missingFields,
+                    understandingTitle: 'AI Quotation Understanding:',
+                    understandingText: extractionMeta.documentUnderstanding,
+                    clarificationsTitle: 'Costing & Commercial Notes:',
+                    clarificationQuestions: extractionMeta.clarificationQuestions,
+                    aiNotice: extractionMeta.aiNotice,
+                  }
+                : null
+            }
+          />
+
           {errors.length > 0 && (
             <div
               role="status"
               aria-live="polite"
               style={{
                 padding: '10px 14px',
-                borderRadius: '8px',
+                borderRadius: '10px',
                 background: '#fef2f2',
                 border: '1px solid #fecaca',
                 color: '#991b1b',
@@ -381,156 +730,389 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           )}
 
           {mode === 'revise' && (
-            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '12px', borderRadius: '10px' }}>
-              <label htmlFor="quote-rev-reason" className="form-label" style={{ color: '#92400e' }}>
-                Revision Change Summary * (What modifications did the customer request?)
-              </label>
-              <input
-                id="quote-rev-reason"
-                className="form-input"
-                type="text"
-                aria-invalid={submitAttempted && !revisionReason.trim() ? 'true' : 'false'}
-                value={revisionReason}
-                onChange={e => setRevisionReason(e.target.value)}
-                placeholder="e.g. Customer updated quantity from 2 to 3 sets and requested 4-week express delivery"
-              />
-            </div>
+            <section className="po-section-card" style={{ background: '#fffbeb', borderColor: '#fde68a' }}>
+              <div className="po-field">
+                <label htmlFor="quote-rev-reason" className="po-field-label" style={{ color: '#92400e' }}>
+                  Revision Change Summary <span className="po-required-star" aria-hidden="true">*</span>
+                  <span style={{ fontWeight: 400 }}>(What changes did the customer request?)</span>
+                </label>
+                <input
+                  ref={revReasonRef}
+                  id="quote-rev-reason"
+                  className="form-input"
+                  type="text"
+                  required
+                  aria-invalid={showRevReasonErr ? 'true' : 'false'}
+                  aria-describedby={showRevReasonErr ? 'quote-rev-reason-err' : undefined}
+                  value={revisionReason}
+                  onBlur={() => setTouchedFields(prev => ({ ...prev, revReason: true }))}
+                  onChange={e => setRevisionReason(e.target.value)}
+                  placeholder="e.g. Customer updated quantity from 2 to 3 sets and requested 4-week express delivery"
+                />
+                {showRevReasonErr && (
+                  <span id="quote-rev-reason-err" className="po-field-error">
+                    Enter a short note explaining why this revision was created.
+                  </span>
+                )}
+              </div>
+            </section>
           )}
 
-          {/* Customer & Terms */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-            <div>
-              <label htmlFor="qt-cust" className="form-label">Customer Company *</label>
-              <input
-                id="qt-cust"
-                className="form-input"
-                aria-invalid={submitAttempted && !customerName.trim() ? 'true' : 'false'}
-                value={customerName}
-                onChange={e => setCustomerName(e.target.value)}
-              />
+          <section className="po-section-card" aria-labelledby="qt-sec-customer">
+            <div className="po-section-header">
+              <div className="po-section-title-group">
+                <span className="po-section-num" aria-hidden="true">1</span>
+                <h3 id="qt-sec-customer" className="po-section-title">
+                  Customer, GST &amp; Enquiry Reference
+                </h3>
+              </div>
+              <p className="po-required-note">
+                Fields marked <span className="po-required-star" aria-hidden="true">*</span> are required.
+              </p>
             </div>
-            <div>
-              <label htmlFor="qt-contact" className="form-label">Contact Person *</label>
-              <input
-                id="qt-contact"
-                className="form-input"
-                aria-invalid={submitAttempted && !contactPerson.trim() ? 'true' : 'false'}
-                value={contactPerson}
-                onChange={e => setContactPerson(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="qt-email" className="form-label">Customer Email</label>
-              <input id="qt-email" className="form-input" type="email" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="qt-phone" className="form-label">WhatsApp / Phone</label>
-              <input id="qt-phone" className="form-input" type="tel" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="qt-vertical" className="form-label">Business Vertical</label>
-              <select id="qt-vertical" className="form-select" value={vertical} onChange={e => setVertical(e.target.value as BusinessVertical)}>
-                <option value="Fabrication">Fabrication</option>
-                <option value="Machine Shop">Machine Shop</option>
-                <option value="Civil Construction">Civil Construction</option>
-                <option value="Machine Repair & Selling">Machine Repair & Selling</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="qt-gstin" className="form-label">Customer GSTIN</label>
-              <input id="qt-gstin" className="form-input" value={customerGstin} onChange={e => setCustomerGstin(e.target.value.toUpperCase())} />
-            </div>
-            <div>
-              <label htmlFor="qt-weeks" className="form-label">Lead Time (Weeks)</label>
-              <input id="qt-weeks" className="form-input tabular-nums" type="number" min={1} value={leadTimeWeeks} onChange={e => setLeadTimeWeeks(Number(e.target.value))} />
-            </div>
-            <div>
-              <label htmlFor="qt-disc" className="form-label">Commercial Discount (%)</label>
-              <input id="qt-disc" className="form-input tabular-nums" type="number" min={0} max={50} step={0.5} value={discountPercent} onChange={e => setDiscountPercent(Number(e.target.value))} />
-            </div>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <div>
-              <label htmlFor="qt-payterms" className="form-label">Payment Terms</label>
-              <input id="qt-payterms" className="form-input" value={paymentTerms} onChange={e => setPaymentTerms(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="qt-terms" className="form-label">Commercial Terms & Conditions</label>
-              <input id="qt-terms" className="form-input" value={termsAndConditions} onChange={e => setTermsAndConditions(e.target.value)} />
-            </div>
-          </div>
-
-          {/* Editable Costing & Pricing Line Items Table */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>Bill of Quantities & Compulsory Costing Matrix</span>
-                <span
-                  style={{
-                    fontSize: '10.5px',
-                    padding: '2px 8px',
-                    borderRadius: '9999px',
-                    background: allRowsCosted ? '#dcfce7' : '#fef3c7',
-                    color: allRowsCosted ? '#166534' : '#92400e',
-                  }}
+            <div className="po-form-grid">
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-master-pick" className="po-field-label">Quick Pick Saved Customer</label>
+                <select
+                  id="qt-master-pick"
+                  className="form-select"
+                  value={customers.some(c => c.companyName === customerName) ? customerName : ''}
+                  onChange={e => { if (e.target.value) applyCustomerFromMaster(e.target.value); }}
                 >
-                  {allRowsCosted ? '✓ All Items Costed' : 'Costing Pending on Some Items'}
+                  <option value="">-- Optional: Select Registered Customer --</option>
+                  {customers.map(c => (
+                    <option key={c.id} value={c.companyName}>{c.companyName}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-cust" className="po-field-label">
+                  Customer Company <span className="po-required-star" aria-hidden="true">*</span>
+                </label>
+                <input
+                  ref={custInputRef}
+                  id="qt-cust"
+                  className="form-input"
+                  required
+                  aria-invalid={showCustErr ? 'true' : 'false'}
+                  aria-describedby={showCustErr ? 'qt-cust-err' : undefined}
+                  value={customerName}
+                  onBlur={() => setTouchedFields(prev => ({ ...prev, cust: true }))}
+                  onChange={e => setCustomerName(e.target.value)}
+                  placeholder="Enter client company name"
+                />
+                {showCustErr && (
+                  <span id="qt-cust-err" className="po-field-error">Enter customer company name.</span>
+                )}
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-contact" className="po-field-label">
+                  Contact Person <span className="po-required-star" aria-hidden="true">*</span>
+                </label>
+                <input
+                  ref={contactInputRef}
+                  id="qt-contact"
+                  className="form-input"
+                  required
+                  aria-invalid={showContactErr ? 'true' : 'false'}
+                  aria-describedby={showContactErr ? 'qt-contact-err' : undefined}
+                  value={contactPerson}
+                  onBlur={() => setTouchedFields(prev => ({ ...prev, contact: true }))}
+                  onChange={e => setContactPerson(e.target.value)}
+                  placeholder="Authorized buyer or engineer name"
+                />
+                {showContactErr && (
+                  <span id="qt-contact-err" className="po-field-error">Enter contact person name.</span>
+                )}
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-email" className="po-field-label">Customer Email</label>
+                <input id="qt-email" className="form-input" type="email" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)} placeholder="buyer@company.com" />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-phone" className="po-field-label">WhatsApp / Phone</label>
+                <input id="qt-phone" className="form-input" type="tel" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="+91 98..." />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-vertical" className="po-field-label">Business Vertical</label>
+                <select id="qt-vertical" className="form-select" value={vertical} onChange={e => setVertical(e.target.value as BusinessVertical)}>
+                  <option value="Fabrication">Fabrication</option>
+                  <option value="Machine Shop">Machine Shop</option>
+                  <option value="Civil Construction">Civil Construction</option>
+                  <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
+                </select>
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-gstin" className="po-field-label">Customer GSTIN</label>
+                <input
+                  id="qt-gstin"
+                  className="form-input"
+                  value={customerGstin}
+                  placeholder="27AAAAA0000A1Z5"
+                  onChange={e => {
+                    const v = e.target.value.toUpperCase();
+                    setCustomerGstin(v);
+                    if (/^\d{2}/.test(v)) setCustomerStateCode(v.slice(0, 2));
+                  }}
+                />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-state" className="po-field-label">State Code ({partyState.name})</label>
+                <input id="qt-state" className="form-input po-cell-num" value={customerStateCode} onChange={e => setCustomerStateCode(e.target.value)} />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-weeks" className="po-field-label">Lead Time (Weeks)</label>
+                <input id="qt-weeks" className="form-input po-cell-num" type="number" min={1} value={leadTimeWeeks} onChange={e => setLeadTimeWeeks(Number(e.target.value))} />
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-rfqno" className="po-field-label">Enquiry Ref. No.</label>
+                <input id="qt-rfqno" className="form-input" value={rfqNumber} onChange={e => setRfqNumber(e.target.value)} placeholder="e.g. ENQ-2026-14 or N/A" />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-rfqdt" className="po-field-label">Enquiry Date</label>
+                <CrmDatePicker id="qt-rfqdt" value={rfqDate} onChange={setRfqDate} />
+              </div>
+
+              <div className="po-field po-span-1">
+                <label htmlFor="qt-disc" className="po-field-label">Overall Discount (%)</label>
+                <input id="qt-disc" className="form-input po-cell-num" type="number" min={0} max={50} step={0.5} value={discountPercent} onChange={e => setDiscountPercent(Number(e.target.value))} />
+              </div>
+            </div>
+          </section>
+
+          <section className="po-section-card" aria-labelledby="qt-sec-terms">
+            <div className="po-section-header">
+              <div className="po-section-title-group">
+                <span className="po-section-num" aria-hidden="true">2</span>
+                <h3 id="qt-sec-terms" className="po-section-title">
+                  Site Address &amp; Commercial Terms
+                </h3>
+              </div>
+              <span className="po-section-hint">Auto-grows as you type so clauses never get cut off</span>
+            </div>
+
+            <div className="po-form-grid">
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-addr" className="po-field-label">Customer Registered / Site Address (Printed on PDF)</label>
+                <textarea
+                  id="qt-addr"
+                  rows={2}
+                  className="form-textarea rfq-autofit-textarea"
+                  value={customerAddress}
+                  onChange={e => setCustomerAddress(e.target.value)}
+                  placeholder="Plot / Gat No., Industrial Area, City - Pincode, State"
+                />
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-basis" className="po-field-label">Delivery Basis &amp; Validity ({validityDays} Days)</label>
+                <textarea
+                  id="qt-basis"
+                  rows={2}
+                  className="form-textarea rfq-autofit-textarea"
+                  value={deliveryBasis}
+                  onChange={e => setDeliveryBasis(e.target.value)}
+                />
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-payterms" className="po-field-label">Payment Terms</label>
+                <ExpandableFieldWrap
+                  value={paymentTerms}
+                  label="Payment Terms"
+                  minExpandLength={76}
+                  onOpenEditor={() =>
+                    setExpandedFieldTarget({
+                      id: 'qt-payterms',
+                      label: 'Payment Terms',
+                      subtitle: 'Edit commercial payment milestones and credit terms.',
+                      value: paymentTerms,
+                      placeholder: '30% Advance with PO, 60% against FAT, 10% on Delivery',
+                      multiline: true,
+                      onApply: setPaymentTerms,
+                    })
+                  }
+                >
+                  <textarea
+                    id="qt-payterms"
+                    rows={1}
+                    className="form-textarea rfq-autofit-textarea"
+                    value={paymentTerms}
+                    onChange={e => setPaymentTerms(e.target.value)}
+                  />
+                </ExpandableFieldWrap>
+              </div>
+
+              <div className="po-field po-span-2">
+                <label htmlFor="qt-terms" className="po-field-label">Commercial Terms &amp; Conditions</label>
+                <ExpandableFieldWrap
+                  value={termsAndConditions}
+                  label="Commercial Terms & Conditions"
+                  minExpandLength={96}
+                  onOpenEditor={() =>
+                    setExpandedFieldTarget({
+                      id: 'qt-terms',
+                      label: 'Commercial Terms & Conditions',
+                      subtitle: 'Edit GST, freight, inspection, warranty, and commercial clauses.',
+                      value: termsAndConditions,
+                      placeholder: 'GST extra as applicable...',
+                      multiline: true,
+                      onApply: setTermsAndConditions,
+                    })
+                  }
+                >
+                  <textarea
+                    id="qt-terms"
+                    rows={2}
+                    className="form-textarea rfq-autofit-textarea"
+                    value={termsAndConditions}
+                    onChange={e => setTermsAndConditions(e.target.value)}
+                  />
+                </ExpandableFieldWrap>
+              </div>
+            </div>
+          </section>
+
+          <section className="po-section-card" aria-labelledby="qt-sec-boq">
+            <div className="po-section-header">
+              <div className="po-section-title-group">
+                <span className="po-section-num" aria-hidden="true">3</span>
+                <h3 id="qt-sec-boq" className="po-section-title">
+                  Bill of Quantities &amp; Costing Matrix
+                </h3>
+                <span className={`po-variance-pill ${allRowsCosted ? 'is-match' : 'is-changed'}`}>
+                  {allRowsCosted ? 'All Items Costed' : 'Costing Pending'}
                 </span>
               </div>
-              <button type="button" className="btn-ghost" onClick={addRow} style={{ fontSize: '11.5px', padding: '4px 10px' }}>
-                <Plus size={13} />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={addRow}
+                style={{ fontSize: '11.5px', padding: '5px 11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <Plus size={13} aria-hidden="true" />
                 <span>Add Line Item</span>
               </button>
             </div>
 
-            <div className="responsive-table-region" tabIndex={0} role="region" aria-label="Quotation Costing Table">
-              <table className="data-table" style={{ fontSize: '11.5px' }}>
+            <div className="po-table-region" tabIndex={0} role="region" aria-label="Quotation Costing Table">
+              <table
+                className="po-line-table"
+                style={
+                  {
+                    '--label-2': "'Item Description & Specs'",
+                    '--label-3': "'HSN/SAC'",
+                    '--label-4': "'Qty *'",
+                    '--label-5': "'UOM'",
+                    '--label-6': "'Unit Cost (₹) *'",
+                    '--label-7': "'Selling Rate (₹) *'",
+                    '--label-8': "'Dis%'",
+                    '--label-9': "'GST %'",
+                    '--label-10': "'Line Total'",
+                  } as React.CSSProperties
+                }
+              >
                 <thead>
                   <tr>
-                    <th scope="col">#</th>
-                    <th scope="col">Item Description & Specs</th>
-                    <th scope="col" style={{ width: '75px' }}>HSN/SAC</th>
-                    <th scope="col" style={{ width: '68px' }}>Qty *</th>
-                    <th scope="col" style={{ width: '68px' }}>UOM</th>
-                    <th scope="col" style={{ width: '110px' }}>Unit Cost (₹) *</th>
-                    <th scope="col" style={{ width: '110px' }}>Selling Rate (₹) *</th>
-                    <th scope="col" style={{ width: '60px' }}>GST %</th>
-                    <th scope="col" style={{ width: '110px', textAlign: 'right' }}>Line Total</th>
-                    <th scope="col" style={{ width: '36px' }} aria-label="Remove"></th>
+                    <th scope="col" style={{ width: '34px' }}>#</th>
+                    <th scope="col">Item Description &amp; Specs</th>
+                    <th scope="col" style={{ width: '82px' }}>HSN/SAC</th>
+                    <th scope="col" style={{ width: '74px' }}>Qty *</th>
+                    <th scope="col" style={{ width: '74px' }}>UOM</th>
+                    <th scope="col" style={{ width: '114px' }}>Unit Cost (₹) *</th>
+                    <th scope="col" style={{ width: '116px' }}>Selling Rate (₹) *</th>
+                    <th scope="col" style={{ width: '72px' }}>Dis%</th>
+                    <th scope="col" style={{ width: '74px' }}>GST %</th>
+                    <th scope="col" style={{ width: '118px', textAlign: 'right' }}>Line Total</th>
+                    <th scope="col" style={{ width: '38px' }} aria-label="Remove"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((it, idx) => {
                     const rowCostOk = isRowCostingComplete(it);
+                    const rowBasicTotal =
+                      (Number(it.qty) || 0) * (Number(it.unitPrice) || 0) * (1 - (Number(it.discountPercent) || 0) / 100);
                     return (
                       <tr key={it.id} style={{ background: !rowCostOk && submitAttempted ? '#fef2f2' : undefined }}>
-                        <td className="tabular-nums">{idx + 1}</td>
+                        <th scope="row" className="po-cell-num" style={{ paddingTop: '14px', color: '#6f5243' }}>
+                          {idx + 1}
+                        </th>
                         <td>
-                          <input
-                            type="text"
-                            className="form-input"
-                            style={{ padding: '4px 6px', fontSize: '11.5px', marginBottom: '3px' }}
-                            value={it.description}
-                            onChange={e => updateRow(idx, 'description', e.target.value)}
-                            placeholder="Description *"
-                            aria-label={`Item ${idx + 1} Description`}
-                          />
-                          <input
-                            type="text"
-                            className="form-input"
-                            style={{ padding: '3px 6px', fontSize: '10.5px', color: '#475569' }}
-                            value={it.specifications || ''}
-                            onChange={e => updateRow(idx, 'specifications', e.target.value)}
-                            placeholder="Specs / Drawing Ref / Tolerance"
-                            aria-label={`Item ${idx + 1} Specs`}
-                          />
+                          <div className="po-spec-stack">
+                            <ExpandableFieldWrap
+                              value={it.description}
+                              label={`Item ${idx + 1} Description`}
+                              minExpandLength={70}
+                              onOpenEditor={() =>
+                                setExpandedFieldTarget({
+                                  id: `qt-line-${idx}-desc`,
+                                  label: `Quotation Line #${idx + 1} — Description`,
+                                  subtitle: `Edit the full commercial description for item #${idx + 1}.`,
+                                  value: it.description,
+                                  placeholder: 'Description *',
+                                  multiline: true,
+                                  onApply: val => updateRow(idx, 'description', val),
+                                  onDeleteRow: items.length > 1 ? () => removeRow(idx) : undefined,
+                                  deleteRowLabel: `Line #${idx + 1}`,
+                                })
+                              }
+                            >
+                              <textarea
+                                rows={1}
+                                className="form-input rfq-autofit-textarea"
+                                style={{ padding: '6px 8px', fontSize: '12px', fontWeight: 600 }}
+                                value={it.description}
+                                onChange={e => updateRow(idx, 'description', e.target.value)}
+                                placeholder="Description *"
+                                aria-label={`Item ${idx + 1} Description`}
+                              />
+                            </ExpandableFieldWrap>
+                            <ExpandableFieldWrap
+                              value={it.specifications || ''}
+                              label={`Item ${idx + 1} Specifications`}
+                              minExpandLength={76}
+                              onOpenEditor={() =>
+                                setExpandedFieldTarget({
+                                  id: `qt-line-${idx}-spec`,
+                                  label: `Quotation Line #${idx + 1} — Specifications`,
+                                  subtitle: `Edit tolerances, drawing refs, grade, or test standards for item #${idx + 1}.`,
+                                  value: it.specifications || '',
+                                  placeholder: 'Specs / Drawing Ref / Tolerance',
+                                  multiline: true,
+                                  onApply: val => updateRow(idx, 'specifications', val),
+                                  onDeleteRow: items.length > 1 ? () => removeRow(idx) : undefined,
+                                  deleteRowLabel: `Line #${idx + 1}`,
+                                })
+                              }
+                            >
+                              <textarea
+                                rows={1}
+                                className="form-input rfq-autofit-textarea po-spec-textarea"
+                                style={{ padding: '5px 8px' }}
+                                value={it.specifications || ''}
+                                onChange={e => updateRow(idx, 'specifications', e.target.value)}
+                                placeholder="Specs / Drawing Ref / Tolerance"
+                                aria-label={`Item ${idx + 1} Specs`}
+                              />
+                            </ExpandableFieldWrap>
+                          </div>
                         </td>
                         <td>
                           <input
                             type="text"
                             className="form-input"
-                            style={{ padding: '4px 6px', fontSize: '11.5px' }}
+                            style={{ padding: '6px 8px', fontSize: '12px' }}
                             value={it.hsnSac || ''}
                             onChange={e => updateRow(idx, 'hsnSac', e.target.value)}
                             aria-label={`Item ${idx + 1} HSN`}
@@ -541,9 +1123,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                             type="number"
                             min={0.01}
                             step="any"
-                            className="form-input tabular-nums"
+                            className="form-input po-table-num-input"
                             aria-invalid={submitAttempted && Number(it.qty) <= 0 ? 'true' : 'false'}
-                            style={{ padding: '4px 6px', fontSize: '11.5px' }}
                             value={it.qty}
                             onChange={e => updateRow(idx, 'qty', Number(e.target.value))}
                             aria-label={`Item ${idx + 1} Qty`}
@@ -553,7 +1134,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                           <input
                             type="text"
                             className="form-input"
-                            style={{ padding: '4px 6px', fontSize: '11.5px' }}
+                            style={{ padding: '6px 8px', fontSize: '12px' }}
                             value={it.uom}
                             onChange={e => updateRow(idx, 'uom', e.target.value)}
                             aria-label={`Item ${idx + 1} UOM`}
@@ -563,9 +1144,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                           <input
                             type="number"
                             min={0}
-                            className="form-input tabular-nums"
+                            className={`form-input po-table-num-input${Number(it.unitCost) <= 0 ? ' is-pending' : ''}`}
                             aria-invalid={submitAttempted && Number(it.unitCost) <= 0 ? 'true' : 'false'}
-                            style={{ padding: '4px 6px', fontSize: '11.5px', borderColor: Number(it.unitCost) <= 0 ? '#f59e0b' : undefined }}
                             value={it.unitCost}
                             onChange={e => updateRow(idx, 'unitCost', Number(e.target.value))}
                             aria-label={`Item ${idx + 1} Internal Unit Cost`}
@@ -575,9 +1155,9 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                           <input
                             type="number"
                             min={0}
-                            className="form-input tabular-nums"
+                            step="any"
+                            className={`form-input po-table-num-input${Number(it.unitPrice) <= 0 ? ' is-pending' : ''}`}
                             aria-invalid={submitAttempted && Number(it.unitPrice) <= 0 ? 'true' : 'false'}
-                            style={{ padding: '4px 6px', fontSize: '11.5px', borderColor: Number(it.unitPrice) <= 0 ? '#f59e0b' : undefined }}
                             value={it.unitPrice}
                             onChange={e => updateRow(idx, 'unitPrice', Number(e.target.value))}
                             aria-label={`Item ${idx + 1} Selling Unit Price`}
@@ -587,29 +1167,52 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                           <input
                             type="number"
                             min={0}
+                            max={100}
+                            step="any"
+                            className="form-input po-table-num-input"
+                            value={it.discountPercent ?? 0}
+                            onChange={e => updateRow(idx, 'discountPercent', Number(e.target.value))}
+                            aria-label={`Item ${idx + 1} Discount Percent`}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min={0}
                             max={28}
-                            className="form-input tabular-nums"
-                            style={{ padding: '4px 6px', fontSize: '11.5px' }}
+                            className="form-input po-table-num-input"
                             value={it.taxRate ?? 18}
                             onChange={e => updateRow(idx, 'taxRate', Number(e.target.value))}
                             aria-label={`Item ${idx + 1} GST Percent`}
                           />
                         </td>
-                        <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 600 }}>
-                          ₹{((Number(it.qty) || 0) * (Number(it.unitPrice) || 0)).toLocaleString('en-IN')}
-                          <div style={{ fontSize: '10px', color: (it.marginPercent || 0) >= marginFloor ? '#059669' : '#d97706' }}>
-                            Margin {((Number(it.unitPrice) || 0) > 0 ? (((Number(it.unitPrice) - Number(it.unitCost)) / Number(it.unitPrice)) * 100) : 0).toFixed(1)}%
+                        <td className="po-cell-num" style={{ textAlign: 'right', fontWeight: 700, color: '#2b1408', paddingTop: '12px' }}>
+                          {formatMoney(rowBasicTotal)}
+                          <div
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 600,
+                              color: (it.marginPercent || 0) >= marginFloor ? '#166534' : '#b45309',
+                              marginTop: '2px',
+                            }}
+                          >
+                            Margin {(it.marginPercent || 0).toFixed(1)}%
                           </div>
                         </td>
-                        <td>
+                        <td style={{ paddingTop: '10px', textAlign: 'center' }}>
                           <button
                             type="button"
+                            className="po-row-delete-btn"
                             onClick={() => removeRow(idx)}
                             disabled={items.length <= 1}
                             aria-label={`Delete item ${idx + 1}`}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: items.length <= 1 ? '#cbd5e1' : '#dc2626' }}
+                            title={items.length <= 1 ? 'At least one item is required' : `Remove item ${idx + 1}`}
+                            style={{
+                              opacity: items.length <= 1 ? 0.35 : 1,
+                              cursor: items.length <= 1 ? 'not-allowed' : 'pointer',
+                            }}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={15} aria-hidden="true" />
                           </button>
                         </td>
                       </tr>
@@ -618,100 +1221,84 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
 
-          {/* Summary Financial Strip */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '10px',
-              background: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: '10px',
-              padding: '12px 14px',
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>Internal Baseline Cost</div>
-              <div className="tabular-nums" style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
-                ₹{totalCost.toLocaleString('en-IN')}
+            <div className="po-summary-strip">
+              <div className="po-summary-card">
+                <span className="po-summary-label">Internal Baseline Cost</span>
+                <span className="po-summary-value">{formatMoney(totalCost)}</span>
+                <span className="po-summary-sub">Estimated internal cost</span>
+              </div>
+              <div className="po-summary-card">
+                <span className="po-summary-label">Net Basic Value</span>
+                <span className="po-summary-value">{formatMoney(discountedSubtotal)}</span>
+                <span className="po-summary-sub">After {discountPercent}% discount</span>
+              </div>
+              <div className={`po-summary-card ${grossMarginPct >= marginFloor ? 'is-healthy' : 'is-warning'}`}>
+                <span className="po-summary-label">Estimated Gross Margin</span>
+                <span className="po-summary-value">{grossMarginPct.toFixed(1)}%</span>
+                <span className="po-summary-sub">
+                  {grossMarginPct < marginFloor ? `Below ${marginFloor}% floor (Approval needed)` : `Meets ${marginFloor}% target`}
+                </span>
+              </div>
+              <div className="po-summary-card is-accent">
+                <span className="po-summary-label">Grand Total (Incl. GST)</span>
+                <span className="po-summary-value">{formatMoney(grandTotal)}</span>
+                <span className="po-summary-sub">GST {formatMoney(gstAmount)}</span>
               </div>
             </div>
-            <div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>Net Basic Value (After {discountPercent}% Disc.)</div>
-              <div className="tabular-nums" style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
-                ₹{discountedSubtotal.toLocaleString('en-IN')}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>Estimated Gross Margin</div>
-              <div
-                className="tabular-nums"
-                style={{ fontSize: '15px', fontWeight: 700, color: grossMarginPct >= marginFloor ? '#059669' : '#d97706' }}
-              >
-                {grossMarginPct.toFixed(1)}% {grossMarginPct < marginFloor ? `(Floor ${marginFloor}%)` : '✓ Healthy'}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>Grand Total (Incl. GST)</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: '#059669' }}>
-                ₹{grandTotal.toLocaleString('en-IN')}
-              </div>
-            </div>
-          </div>
 
-          {needsCommercialApproval && (
-            <div
-              style={{
-                padding: '9px 12px',
-                borderRadius: '8px',
-                background: '#fffbeb',
-                border: '1px solid #fde68a',
-                fontSize: '11.5px',
-                color: '#92400e',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <AlertTriangle size={15} color="#d97706" />
-              <span>
-                Margin is below {marginFloor}% or discount exceeds {maxDiscountAllowed}%. Saving & Proceeding will route this quote to the Director for commercial approval.
-              </span>
-            </div>
-          )}
+            {needsCommercialApproval && (
+              <div className="po-inline-notice">
+                <AlertTriangle size={15} color="#d97706" aria-hidden="true" style={{ flexShrink: 0, marginTop: '1px' }} />
+                <span>
+                  Margin is below {marginFloor}% or discount exceeds {maxDiscountAllowed}%. Saving &amp; Proceeding will route this quote to the Director for commercial approval.
+                </span>
+              </div>
+            )}
+          </section>
         </div>
 
-        <div
-          className="modal-footer"
-          style={{
-            padding: '12px 22px',
-            borderTop: '1px solid var(--border-subtle)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px',
-            background: '#fff',
-          }}
-        >
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div className="po-footer-bar">
+          <div className="po-footer-status" role="status" aria-live="polite">
+            {!step1Done
+              ? 'Enter Customer Company * and Contact Person * to save.'
+              : !allRowsCosted
+                ? 'Fill Unit Cost * & Selling Rate * on each item before sending.'
+                : 'Costing verified — ready to save or share with client.'}
+          </div>
+          <div className="po-footer-actions">
+            <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
             <button type="button" className="btn-secondary" onClick={() => handleSave(false, false)}>
               Save Draft
             </button>
-            <button type="button" className="btn-secondary" onClick={() => handleSave(true, false)}>
-              <CheckCircle2 size={14} />
-              <span>Save & Proceed to Next Stage</span>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => handleSave(true, false)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+            >
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>Save &amp; Proceed</span>
             </button>
-            <button type="button" className="btn-lime" onClick={() => handleSave(true, true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>Save & Share (Email / WhatsApp)</span>
-              <ArrowRight size={14} />
+            <button
+              type="button"
+              className="btn-lime"
+              onClick={() => handleSave(true, true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <span>Save &amp; Share (Email / WhatsApp)</span>
+              <ArrowRight size={14} aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
     </NativeModalDialog>
+
+    <FieldTextEditorDialog
+      target={expandedFieldTarget}
+      onClose={() => setExpandedFieldTarget(null)}
+    />
+    </>
   );
 };
 
@@ -880,16 +1467,110 @@ export const QuotationShareModal: React.FC<{
   if (!quotation) return null;
   const verLabel = quotation.versionCode || quotation.quotationNumber;
 
-  const handleDownloadFormattedQuote = () => {
-    const htmlContent = `<!doctype html><html><head><meta charset="utf-8"><title>${verLabel}</title>
-<style>body{font-family:Arial,sans-serif;padding:32px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;font-size:13px}th{background:#f1f5f9}</style></head>
-<body><h2>${sys.companyName} — Commercial Quotation ${verLabel}</h2>
-<p><strong>GSTIN:</strong> ${sys.companyGstin} | <strong>To:</strong> ${quotation.customerName} (Attn: ${quotation.contactPerson})</p>
-<table><thead><tr><th>#</th><th>Description</th><th>Specs</th><th>Qty</th><th>Rate (₹)</th><th>Total (₹)</th></tr></thead><tbody>
-${quotation.items.map((it, i) => `<tr><td>${i + 1}</td><td>${it.description}</td><td>${it.specifications || '-'}</td><td>${it.qty} ${it.uom}</td><td>${it.unitPrice.toLocaleString('en-IN')}</td><td>${it.totalPrice.toLocaleString('en-IN')}</td></tr>`).join('')}
-</tbody></table>
-<h3>Grand Total (Incl. GST): ₹${quotation.totalAmount.toLocaleString('en-IN')}</h3>
-<p><strong>Payment Terms:</strong> ${quotation.paymentTerms || 'Net 30 Days'}<br/><strong>Lead Time:</strong> ${quotation.deliveryWeeks} Weeks</p></body></html>`;
+  const handleDownloadFormattedQuote = async () => {
+    const seller = resolveGstStateInfo(sys.companyGstin, sys.stateCode, sys.stateName, '27');
+    const cust = industrialStore
+      .getCustomers()
+      .find(c => c.companyName.toLowerCase() === quotation.customerName.toLowerCase());
+    const custGstin = quotation.customerGstin || cust?.gstin || '';
+    const custAddress = quotation.customerAddress || cust?.address || '';
+    const party = resolveGstStateInfo(custGstin, quotation.customerStateCode || cust?.stateCode, undefined, seller.code);
+    const taxSum = computeDocumentTaxSummary(
+      quotation.items.map(it => ({
+        qty: it.qty,
+        rate: it.unitPrice,
+        discountPercent: it.discountPercent,
+        taxRate: it.taxRate
+      })),
+      seller.code,
+      party.code,
+      quotation.discountPercent || 0
+    );
+
+    let logoSrc = `${window.location.origin}/website_images/ligent-logo-full.png`;
+    try {
+      const r = await fetch('/website_images/ligent-logo-full.png');
+      if (r.ok) {
+        const b = await r.blob();
+        logoSrc = await new Promise<string>(resolve => {
+          const fr = new FileReader();
+          fr.onloadend = () => resolve(typeof fr.result === 'string' ? fr.result : logoSrc);
+          fr.readAsDataURL(b);
+        });
+      }
+    } catch {
+      // Fallback to origin URL
+    }
+
+    const rowsHtml = quotation.items
+      .map((it, i) => {
+        const effDisc = Number(it.discountPercent) || quotation.discountPercent || 0;
+        const lineNet = it.qty * it.unitPrice * (1 - effDisc / 100);
+        return `<tr>
+          <td style="text-align:center">${i + 1}</td>
+          <td><strong>${it.description}</strong>${it.specifications ? `<div style="font-size:10px;color:#5c3a28">${it.specifications}</div>` : ''}</td>
+          <td style="text-align:center;font-family:monospace">${it.hsnSac || ''}</td>
+          <td style="text-align:right">${formatMoney(it.taxRate ?? 18)}</td>
+          <td style="text-align:right">${formatMoney(it.qty)}</td>
+          <td style="text-align:center">${it.uom}</td>
+          <td style="text-align:right">${formatMoney(it.unitPrice)}</td>
+          <td style="text-align:right">${effDisc > 0 ? formatMoney(effDisc) : ''}</td>
+          <td style="text-align:right;font-weight:700">${formatMoney(lineNet)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const taxRowsHtml = taxSum.slabs
+      .map(s =>
+        taxSum.isLocal
+          ? `<tr><td colspan="7"></td><td style="text-align:right;font-weight:600">C-Gst ${s.rate / 2}%</td><td style="text-align:right">${formatMoney(s.cgstAmount)}</td></tr>
+             <tr><td colspan="7"></td><td style="text-align:right;font-weight:600">S-Gst ${s.rate / 2}%</td><td style="text-align:right">${formatMoney(s.sgstAmount)}</td></tr>`
+          : `<tr><td colspan="7"></td><td style="text-align:right;font-weight:600">I-Gst ${s.rate}%</td><td style="text-align:right">${formatMoney(s.igstAmount)}</td></tr>`
+      )
+      .join('');
+
+    const htmlContent = `<!doctype html><html><head><meta charset="utf-8"><title>${verLabel} - ${quotation.customerName}</title>
+<style>
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;padding:24px;background:#f8f5f2;color:#1c1008;font-size:11px}
+  .frame{max-width:794px;margin:0 auto;background:#fff;border:1.5px solid #5e2004}
+  .bar{height:4px;background:linear-gradient(90deg,#5e2004,#fd6702)}
+  .hdr{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#fdf9f6;border-bottom:1px solid #d6c3b8}
+  .stat{display:grid;grid-template-columns:1.2fr .85fr 1.15fr .9fr;padding:5px 12px;border-bottom:1px solid #5e2004;font-size:10px}
+  .title{background:#5e2004;color:#fff;text-align:center;padding:5px;font-weight:800;letter-spacing:.14em;border-bottom:2px solid #fd6702}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #5e2004}
+  .col{padding:8px 10px}.col+.col{border-left:1px solid #b8a397}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #d6c3b8;padding:5px 6px;font-size:10.5px}
+  thead th{background:#5e2004;color:#fff}
+  @media print{body{padding:0;background:#fff}}
+</style></head>
+<body>
+<div class="frame">
+  <div class="bar"></div>
+  <div class="hdr">
+    <img src="${logoSrc}" alt="${sys.companyName}" style="height:46px;width:auto" />
+    <div style="text-align:right">
+      <div style="font-size:17px;font-weight:800;color:#2c1003">${sys.companyName}</div>
+      <div style="font-size:10px;color:#4a3529">${sys.companyAddress}</div>
+      <div style="font-size:10px;font-weight:600">Ph. No. ${sys.companyPhone} | Email: ${sys.companyEmail}</div>
+    </div>
+  </div>
+  <div class="stat"><div><strong>GSTIN:</strong> ${sys.companyGstin}</div><div><strong>W.E.F.</strong> ${sys.gstWefDate || '01/07/2017'}</div><div><strong>State:</strong> ${seller.label}</div><div><strong>PAN:</strong> ${sys.companyPan}</div></div>
+  <div class="title">QUOTATION</div>
+  <div class="grid2">
+    <div class="col"><strong>M/S :- ${quotation.customerName}</strong><div style="white-space:pre-line;margin-top:3px">${custAddress}</div><div style="margin-top:6px"><strong>GST No.:</strong> ${custGstin || 'UNREGISTERED'}</div></div>
+    <div class="col"><div><strong>No :-</strong> ${verLabel}</div><div><strong>Date :-</strong> ${formatDocumentDate(quotation.date, 'dash-month')}</div><div><strong>Ref.No :-</strong> ${quotation.rfqNumber || 'N/A'}</div><div><strong>Date :-</strong> ${formatDocumentDate(quotation.rfqDate || quotation.date, 'dash-month')}</div><div><strong>State Code :-</strong> ${party.label} (${taxSum.isLocal ? 'SC-GST (Local)' : 'IGST (Interstate)'})</div></div>
+  </div>
+  <div style="padding:6px 10px;border-bottom:1px solid #5e2004">${sys.defaultQuotationIntro || 'We acknowledge with thanks the receipt of your above enquiry and have great pleasure in submitting our lowest quotation, subject to the conditions printed below.'}</div>
+  <table><thead><tr><th>S.N.</th><th>Description</th><th>Hsn/Sac</th><th>Tax%</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Dis%</th><th>Amount</th></tr></thead>
+  <tbody>${rowsHtml}<tr><td colspan="7"></td><td style="text-align:right;font-weight:700">Sub Total</td><td style="text-align:right;font-weight:700">${formatMoney(taxSum.taxableSubtotal)}</td></tr>${taxRowsHtml}<tr style="background:#fff4ec"><td colspan="7"><strong>Amount In Words Rs.:</strong> ${numberToIndianCurrencyWords(taxSum.grandTotal, { includeZeroPaise: true })}</td><td style="text-align:right;font-weight:800;color:#5e2004">Grand Total</td><td style="text-align:right;font-weight:800;color:#5e2004">${formatMoney(taxSum.grandTotal)}</td></tr></tbody></table>
+  <div style="padding:8px 10px;border-top:1px solid #5e2004;border-bottom:1px solid #b8a397"><strong>TERMS AND CONDITIONS :</strong><div style="margin-top:4px">${quotation.termsAndConditions || ''}</div><div><strong>Payment:</strong> ${quotation.paymentTerms || 'As agreed'} | <strong>Delivery:</strong> ${quotation.deliveryWeeks} Weeks</div></div>
+  <div class="grid2" style="border-bottom:none">
+    <div class="col"><strong>Bank Details :</strong><br/>Bank Name : ${sys.bankName || 'HDFC Bank'}<br/>Account Name : ${sys.bankAccountName || sys.companyName}<br/>Branch : ${sys.bankBranch || 'Dehu-Alandi Road, Chikhali.'}<br/>A/c No : ${sys.bankAccountNumber || '99999999036999'} ${sys.bankAccountType || 'CURRENT'}<br/>IFSC/Neft Code : ${sys.bankIfsc || 'HDFC0007692'}</div>
+    <div class="col" style="text-align:right;display:flex;flex-direction:column;justify-content:space-between"><div><em>We Thank you for your enquiry.</em><br/><strong style="color:#5e2004">For ${sys.companyName}</strong></div><div style="padding-top:28px"><strong>Authorised Signatory</strong></div></div>
+  </div>
+</div>
+<div style="text-align:center;font-size:9.5px;margin-top:6px;font-weight:700">As it is auto computer generated Quotation No Signature Is Required</div>
+</body></html>`;
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -897,7 +1578,7 @@ ${quotation.items.map((it, i) => `<tr><td>${i + 1}</td><td>${it.description}</td
     a.download = `${verLabel}_${quotation.customerName.replace(/[^a-zA-Z0-9]+/g, '_')}.html`;
     a.click();
     URL.revokeObjectURL(url);
-    setFeedback('Formatted quotation document downloaded for attachment.');
+    setFeedback('Branded Ligent quotation document downloaded for Email / WhatsApp attachment.');
   };
 
   const handleDispatch = (launchExternal: boolean) => {

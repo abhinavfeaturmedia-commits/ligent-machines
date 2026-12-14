@@ -72,11 +72,22 @@ export function positionPopoverFallback(
 }
 
 /** Safely open a native [popover] element (no-op if already open or unsupported). */
-export function safeShowPopover(panelEl: HTMLElement | null): void {
+export function safeShowPopover(panelEl: HTMLElement | null, sourceEl?: HTMLElement | null): void {
   if (!panelEl || !supportsNativePopover()) return;
   try {
     if (!panelEl.matches(':popover-open')) {
-      (panelEl as HTMLElement & { showPopover?: () => void }).showPopover?.();
+      const pop = panelEl as HTMLElement & {
+        showPopover?: (options?: { source?: HTMLElement }) => void;
+      };
+      if (sourceEl) {
+        try {
+          pop.showPopover?.({ source: sourceEl });
+          return;
+        } catch {
+          // Fallback for browsers where showPopover options object is unsupported
+        }
+      }
+      pop.showPopover?.();
     }
   } catch {
     // Ignore if detached during render transitions

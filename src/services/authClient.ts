@@ -249,3 +249,252 @@ export async function saveWorkspaceState(
     updatedBy: data.updatedBy || '',
   };
 }
+
+export interface AiModelOptionDto {
+  id: string;
+  name: string;
+  contextLength: number;
+  supportsVision: boolean;
+  supportsJson: boolean;
+  recommendedFor?: string;
+}
+
+export type AiRoutingModeDto = 'auto_by_file' | 'manual';
+
+export interface AiSettingsStatusDto {
+  configured: boolean;
+  maskedKey: string;
+  source: 'settings' | 'env' | 'none';
+  routingMode: AiRoutingModeDto;
+  selectedModel: string;
+  freeModelsOnly: boolean;
+  autoExtractEnabled: boolean;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface OpenRouterKeyTestResultDto {
+  ok: boolean;
+  valid: boolean;
+  label?: string;
+  isFreeTier?: boolean;
+  limit?: number | null;
+  limitRemaining?: number | null;
+  usage?: number;
+  rateLimit?: { requests?: number; interval?: string } | null;
+  error?: string;
+}
+
+export type AiDocumentKindDto = 'rfq' | 'po' | 'inquiry' | 'quotation';
+
+export interface AiDocumentExtractedPayloadDto {
+  customerName: string;
+  contactPerson: string;
+  email: string;
+  phone: string;
+  address: string;
+  gstin: string;
+  stateCode?: string;
+  rfqNumber: string;
+  rfqDate?: string;
+  poNumber?: string;
+  poDate?: string;
+  deliveryDeadline?: string;
+  deliveryWeeks?: number;
+  validityDays?: number;
+  deliveryBasis?: string;
+  discountPercent?: number;
+  estimatedValue?: number;
+  priority?: 'Critical' | 'High' | 'Medium' | 'Standard';
+  leadSource?: string;
+  projectTitle: string;
+  vertical: 'Civil Construction' | 'Machine Repair & Selling' | 'Fabrication' | 'Machine Shop';
+  technicalScope: string;
+  targetDeliveryDate: string;
+  paymentTerms: string;
+  termsAndConditions?: string;
+  notes: string;
+  rfqUnderstanding?: string;
+  documentUnderstanding?: string;
+  clarificationQuestions?: string[];
+  lineItems: Array<{
+    description: string;
+    specifications?: string;
+    hsnSac?: string;
+    uom: string;
+    qty: number;
+    unitCost?: number;
+    unitPrice: number;
+    discountPercent?: number;
+    taxRate: number;
+  }>;
+}
+
+export type AiRfqExtractedPayloadDto = AiDocumentExtractedPayloadDto;
+
+export interface AiDocumentExtractResponseDto {
+  ok: boolean;
+  documentType?: AiDocumentKindDto;
+  modelUsed?: string;
+  modelAttempted?: string;
+  routingCategory?: string;
+  routingRationale?: string;
+  reason?: string;
+  error?: string;
+  extracted?: AiDocumentExtractedPayloadDto;
+}
+
+export type AiRfqExtractResponseDto = AiDocumentExtractResponseDto;
+
+export interface AiQuotationContextHintDto {
+  quotationNumber?: string;
+  customerName?: string;
+  paymentTerms?: string;
+  deliveryWeeks?: number;
+  totalAmount?: number;
+  items?: Array<{
+    description?: string;
+    qty?: number;
+    uom?: string;
+    unitPrice?: number;
+  }>;
+}
+
+export async function fetchAiSettings(includeModels = false): Promise<{
+  settings: AiSettingsStatusDto;
+  models: AiModelOptionDto[];
+}> {
+  const res = await fetch(
+    `/api/ai/settings${includeModels ? '?includeModels=1' : ''}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    }
+  );
+  const data = await parseJsonSafe<{
+    settings?: AiSettingsStatusDto;
+    models?: AiModelOptionDto[];
+    error?: string;
+  }>(res);
+  if (!res.ok || !data.settings) {
+    throw new Error(data.error || 'Unable to load OpenRouter AI settings');
+  }
+  return {
+    settings: data.settings,
+    models: data.models || [],
+  };
+}
+
+export async function updateAiSettings(input: {
+  openrouterApiKey?: string;
+  clearApiKey?: boolean;
+  routingMode?: AiRoutingModeDto;
+  selectedModel?: string;
+  freeModelsOnly?: boolean;
+  autoExtractEnabled?: boolean;
+}): Promise<AiSettingsStatusDto> {
+  const res = await fetch('/api/ai/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = await parseJsonSafe<{
+    ok?: boolean;
+    settings?: AiSettingsStatusDto;
+    error?: string;
+  }>(res);
+  if (!res.ok || !data.settings) {
+    throw new Error(data.error || 'Unable to save OpenRouter AI settings');
+  }
+  return data.settings;
+}
+
+export async function testOpenRouterConnection(
+  openrouterApiKey?: string
+): Promise<OpenRouterKeyTestResultDto> {
+  const res = await fetch('/api/ai/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      action: 'test',
+      ...(openrouterApiKey ? { openrouterApiKey } : {}),
+    }),
+  });
+  const data = await parseJsonSafe<OpenRouterKeyTestResultDto>(res);
+  if (!res.ok) {
+    return {
+      ok: false,
+      valid: false,
+      error: data.error || 'Unable to test OpenRouter connection',
+    };
+  }
+  return data;
+}
+
+export async function refreshOpenRouterFreeModels(): Promise<AiModelOptionDto[]> {
+  const res = await fetch('/api/ai/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ action: 'models' }),
+  });
+  const data = await parseJsonSafe<{
+    ok?: boolean;
+    models?: AiModelOptionDto[];
+    error?: string;
+  }>(res);
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to fetch OpenRouter free models');
+  }
+  return data.models || [];
+}
+
+export async function extractDocumentWithOpenRouter(input: {
+  documentType: AiDocumentKindDto;
+  fileName: string;
+  formatLabel: string;
+  rawText: string;
+  images?: string[];
+  quotationContext?: AiQuotationContextHintDto;
+}): Promise<AiDocumentExtractResponseDto> {
+  const safeInput = {
+    ...input,
+    rawText: (input.rawText || '').slice(0, 55_000),
+  };
+  const res = await fetch('/api/ai/extract-document', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(safeInput),
+  });
+  const data = await parseJsonSafe<AiDocumentExtractResponseDto>(res);
+  if (!res.ok) {
+    const fallbackMsg =
+      res.status === 413
+        ? 'Document exceeds Vercel’s 4.5 MB API upload limit. Please try a smaller image or fewer scanned pages.'
+        : res.status === 504
+          ? 'AI extraction timed out while waiting for OpenRouter. Please retry or try another free model.'
+          : `AI extraction request failed (HTTP ${res.status})`;
+    return {
+      ok: false,
+      reason: res.status === 413 ? 'payload_too_large' : 'http_error',
+      error: data.error || fallbackMsg,
+    };
+  }
+  return data;
+}
+
+export async function extractRfqWithOpenRouter(input: {
+  fileName: string;
+  formatLabel: string;
+  rawText: string;
+  images?: string[];
+}): Promise<AiRfqExtractResponseDto> {
+  return extractDocumentWithOpenRouter({
+    ...input,
+    documentType: 'rfq',
+  });
+}

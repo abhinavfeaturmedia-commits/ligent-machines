@@ -1,4 +1,11 @@
-import { getAuth, StaffDivision, StaffRole, VALID_DIVISIONS, VALID_ROLES } from './auth.js';
+import {
+  getAuth,
+  isPrivateOrLoopbackHostname,
+  StaffDivision,
+  StaffRole,
+  VALID_DIVISIONS,
+  VALID_ROLES,
+} from './auth.js';
 import { ensureAppSchema, getPool } from './db.js';
 
 export interface AuthenticatedStaffUser {
@@ -93,12 +100,17 @@ function isAllowedOrigin(origin: string, requestUrl: URL): boolean {
       if (customOrigin && origin === customOrigin) return true;
     }
 
-    if (
-      !isHostedProd &&
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
-    ) {
-      return true;
+    if (!isHostedProd && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        return true;
+      }
+      const isLocalDev =
+        !process.env.VERCEL &&
+        process.env.NODE_ENV !== 'production' &&
+        process.env.VERCEL_ENV !== 'preview';
+      if (isLocalDev && isPrivateOrLoopbackHostname(parsed.hostname)) {
+        return true;
+      }
     }
   } catch {
     return false;

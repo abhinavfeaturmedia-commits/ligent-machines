@@ -68,6 +68,20 @@ import { CrmCalendarView, CrmCalendarEvent } from '../components/ui/CrmCalendarV
 import { CrmDatePicker } from '../components/ui/CrmDatePicker';
 import { CrmPopover } from '../components/ui/CrmPopover';
 import { anchorTriggerStyle, buildSafeAnchorName } from '../utils/popoverPosition';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
+import { QuotationRowActions, formatCompactInr, formatExactInr } from '../components/QuotationRowActions';
+import { AiDocumentIntakePanel, AiStatusBadge } from '../components/AiDocumentIntakePanel';
+import {
+  ExpandableFieldTarget,
+  ExpandableFieldWrap,
+  FieldTextEditorDialog,
+} from '../components/ui/ExpandableFieldEditor';
+import { AiSettingsStatusDto, fetchAiSettings } from '../services/authClient';
+import {
+  RfqExtractionResult,
+  extractInquiryFromFileWithAi,
+  extractInquiryFromTextWithAi,
+} from '../services/documentExtractor';
 
 const VERTICAL_PRESETS: Record<BusinessVertical, Array<{ description: string; uom: string; unitCost: number; unitPrice: number; qty: number }>> = {
   'Fabrication': [
@@ -118,6 +132,14 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const [stageFilter, setStageFilter] = useState<'All' | Lead['stage']>('All');
   const [verticalFilter, setVerticalFilter] = useState<'All' | BusinessVertical>('All');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('All');
+  const [quoteSearchQuery, setQuoteSearchQuery] = useState('');
+  const [quoteStatusFilter, setQuoteStatusFilter] = useState<'All' | Quotation['status']>('All');
+  const [quoteVerticalFilter, setQuoteVerticalFilter] = useState<'All' | BusinessVertical>('All');
+  const [showSupersededQuotes, setShowSupersededQuotes] = useState(false);
+  const [poSearchQuery, setPoSearchQuery] = useState('');
+  const [poMatchFilter, setPoMatchFilter] = useState<'All' | 'Matched' | 'Discrepancy'>('All');
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const salesTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const [bulkAssignMembers, setBulkAssignMembers] = useState<string[]>([]);
@@ -142,6 +164,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const [leadOwner, setLeadOwner] = useState('Anand Kumar (Commercial & BD Lead)');
   const [leadAssignedTo, setLeadAssignedTo] = useState<string[]>(['Anand Kumar (Commercial & BD Lead)']);
   const [leadNotes, setLeadNotes] = useState('');
+  // OpenRouter AI intake state for New Customer Inquiry modal
+  const [inquiryAiStatus, setInquiryAiStatus] = useState<AiSettingsStatusDto | null>(null);
+  const [inquiryAttachedFile, setInquiryAttachedFile] = useState<AttachedFileMeta | null>(null);
+  const [inquiryRawPasteText, setInquiryRawPasteText] = useState('');
+  const [inquiryExtracting, setInquiryExtracting] = useState(false);
+  const [inquiryExtractStatusMsg, setInquiryExtractStatusMsg] = useState('');
+  const [inquiryClearedNotice, setInquiryClearedNotice] = useState('');
+  const [inquiryExtractionMeta, setInquiryExtractionMeta] = useState<RfqExtractionResult | null>(null);
+  const [inquiryCustomerGstin, setInquiryCustomerGstin] = useState('');
+  const [inquiryCustomerAddress, setInquiryCustomerAddress] = useState('');
+  const [inquiryExtractedLineItems, setInquiryExtractedLineItems] = useState<QuotationLineItem[]>([]);
+  const [inquiryExpandedTarget, setInquiryExpandedTarget] = useState<ExpandableFieldTarget | null>(null);
+  const [inquirySubmitAttempted, setInquirySubmitAttempted] = useState(false);
+  const [inquiryTouched, setInquiryTouched] = useState({ company: false });
 
   // Comprehensive Lead Inspection & Management Modal State
   const [selectedLeadForManage, setSelectedLeadForManage] = useState<Lead | null>(null);
@@ -296,7 +332,12 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       }
     }
     if (navIntent.openCreateModal) {
-      setIsNewQuoteOpen(true);
+      setQuoteEditorState({
+        open: true,
+        mode: 'create',
+        existingQuote: null,
+        initialLead: null,
+      });
     }
     onClearIntent?.();
   }, [navIntent]);
@@ -313,8 +354,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const grossMarginPercent = discountedPrice > 0 ? ((discountedPrice - totalCost) / discountedPrice) * 100 : 0;
   const requiresCommercialApproval = grossMarginPercent < marginFloor || discountPercent > maxDiscountAllowed;
 
-  // Handler: Open Add Lead Modal
-  const handleOpenAddLead = () => {
+  const resetNewInquiryModalFields = (announceClear = false) => {
     setLeadCompanyName('');
     setLeadContactPerson('');
     setLeadEmail('');
@@ -329,10 +369,107 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     setLeadPriority('High');
     setLeadSource('Direct Enterprise Inbound');
     setLeadDrawingRef('');
+    setLeadDrawingAttachedFile(null);
     setLeadNotes('');
     setLeadOwner('Anand Kumar (Commercial & BD Lead)');
     setLeadAssignedTo(['Anand Kumar (Commercial & BD Lead)']);
+    setInquiryAttachedFile(null);
+    setInquiryRawPasteText('');
+    setInquiryExtracting(false);
+    setInquiryExtractStatusMsg('');
+    setInquiryExtractionMeta(null);
+    setInquiryCustomerGstin('');
+    setInquiryCustomerAddress('');
+    setInquiryExtractedLineItems([]);
+    setInquiryExpandedTarget(null);
+    setInquirySubmitAttempted(false);
+    setInquiryTouched({ company: false });
+    setInquiryClearedNotice(announceClear ? 'All inquiry fields cleared.' : '');
+  };
+
+  // Handler: Open Add Lead Modal
+  const handleOpenAddLead = () => {
+    resetNewInquiryModalFields(false);
     setIsNewLeadOpen(true);
+    fetchAiSettings(false)
+      .then(({ settings }) => setInquiryAiStatus(settings))
+      .catch(() => {
+        // Non-blocking AI status check
+      });
+  };
+
+  const applyInquiryExtraction = (res: RfqExtractionResult) => {
+    setInquiryClearedNotice('');
+    setInquiryExtractionMeta(res);
+    if (res.customerName) setLeadCompanyName(res.customerName);
+    if (res.contactPerson) setLeadContactPerson(res.contactPerson);
+    if (res.email) setLeadEmail(res.email);
+    if (res.phone) setLeadPhone(res.phone);
+    if (res.address) {
+      setLeadLocation(res.address);
+      setInquiryCustomerAddress(res.address);
+    }
+    if (res.gstin) setInquiryCustomerGstin(res.gstin);
+    if (res.vertical) setLeadVertical(res.vertical);
+    if (res.rfqNumber) setLeadRfqNumber(res.rfqNumber);
+    if (res.projectTitle) setLeadRfqTitle(res.projectTitle);
+    if (res.technicalScope) setLeadTechnicalScope(res.technicalScope);
+    if (res.targetDeliveryDate) setLeadTargetDeliveryDate(res.targetDeliveryDate);
+    if (res.priority) setLeadPriority(res.priority);
+    if (res.estimatedValue > 0) setLeadEstimatedValue(res.estimatedValue);
+    if (res.notes) setLeadNotes(res.notes);
+    if (res.lineItems && res.lineItems.length > 0) {
+      setInquiryExtractedLineItems(res.lineItems);
+    }
+    if (res.leadSource) {
+      setLeadSource(res.leadSource);
+    } else if (res.sourceFormat === 'WhatsApp / Email Text') {
+      setLeadSource('Direct Enterprise Inbound');
+    }
+  };
+
+  const handleInquiryFileSelected = async (meta: AttachedFileMeta) => {
+    setInquiryAttachedFile(meta);
+    if (!leadDrawingAttachedFile) {
+      setLeadDrawingAttachedFile(meta);
+      setLeadDrawingRef(meta.name);
+    }
+    if (!meta.rawFile) return;
+    setInquiryExtracting(true);
+    setInquiryExtractStatusMsg(`Reading ${meta.name}...`);
+    try {
+      const result = await extractInquiryFromFileWithAi(
+        meta.rawFile,
+        customers,
+        (msg) => setInquiryExtractStatusMsg(msg)
+      );
+      applyInquiryExtraction(result);
+    } finally {
+      setInquiryExtracting(false);
+      setInquiryExtractStatusMsg('');
+    }
+  };
+
+  const handleParseInquiryText = async (
+    textToParse: string,
+    label = 'Email_or_WhatsApp_Inquiry.txt'
+  ) => {
+    if (!textToParse.trim()) return;
+    setInquiryExtracting(true);
+    setInquiryExtractStatusMsg('Analyzing pasted customer inquiry with OpenRouter AI...');
+    try {
+      const result = await extractInquiryFromTextWithAi(
+        textToParse,
+        label,
+        'WhatsApp / Email Text',
+        customers,
+        { onStatus: (msg) => setInquiryExtractStatusMsg(msg) }
+      );
+      applyInquiryExtraction(result);
+    } finally {
+      setInquiryExtracting(false);
+      setInquiryExtractStatusMsg('');
+    }
   };
 
   // Dynamic list of assignable team members
@@ -561,17 +698,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   };
 
   // Handler: Save New Lead from Modal
-  const handleSaveLead = () => {
+  const handleSaveLead = (openQuoteAfter = false) => {
+    setInquirySubmitAttempted(true);
     if (!leadCompanyName.trim()) {
-      showToast('Please enter a company or client name.', 'warning');
+      showToast('Please enter a client or company name.', 'warning');
+      document.getElementById('new-inq-company')?.focus();
       return;
     }
 
     const cleanPrefix = leadCompanyName.slice(0, 4).toUpperCase().replace(/[^A-Z]/g, '') || 'IND';
     const finalRfqNumber = leadRfqNumber.trim() || `RFQ-${cleanPrefix}-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
     const finalDrawingRef = leadDrawingRef.trim() || `DRW-${cleanPrefix}-${finalRfqNumber.slice(-3)}.dwg`;
+    const primaryAttachment = leadDrawingAttachedFile || inquiryAttachedFile;
 
-    industrialStore.addLead({
+    const createdLead = industrialStore.addLead({
       companyName: leadCompanyName.trim(),
       contactPerson: leadContactPerson.trim() || 'Procurement In-Charge',
       email: leadEmail.trim() || `${cleanPrefix.toLowerCase()}@industrial-client.com`,
@@ -588,18 +728,28 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       technicalScope: leadTechnicalScope.trim() || 'Standard tolerances and certified raw materials per ASTM/IS specifications.',
       targetDeliveryDate: leadTargetDeliveryDate,
       priority: leadPriority,
-      leadSource,
-      drawingRef: leadDrawingAttachedFile ? leadDrawingAttachedFile.name : finalDrawingRef,
-      drawingData: leadDrawingAttachedFile?.dataUrl,
-      drawingSize: leadDrawingAttachedFile?.size,
-      drawingType: leadDrawingAttachedFile?.type,
+      leadSource: inquiryExtractionMeta?.extractionEngine === 'openrouter'
+        ? `${leadSource} · OpenRouter AI`
+        : leadSource,
+      drawingRef: primaryAttachment ? primaryAttachment.name : finalDrawingRef,
+      drawingData: primaryAttachment?.dataUrl,
+      drawingSize: primaryAttachment?.size,
+      drawingType: primaryAttachment?.type,
       location: leadLocation.trim() || 'Vadodara Heavy Plant',
+      customerGstin: inquiryCustomerGstin.trim() || undefined,
+      customerAddress: inquiryCustomerAddress.trim() || leadLocation.trim() || undefined,
+      rfqFileName: inquiryAttachedFile?.name,
+      rfqFileData: inquiryAttachedFile?.dataUrl,
+      rfqFileType: inquiryAttachedFile?.type,
+      extractedRfqSummary: inquiryExtractionMeta?.documentUnderstanding || inquiryExtractionMeta?.rawTextPreview?.slice(0, 500),
+      rfqLineItems: inquiryExtractedLineItems.length > 0 ? inquiryExtractedLineItems : undefined,
+      missingInfoFlags: inquiryExtractionMeta?.missingFields,
       activityLogs: [
         {
           id: `act-${Date.now()}`,
           timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
           user: leadOwner,
-          text: `Inquiry recorded with RFQ ${finalRfqNumber} via ${leadSource}.`,
+          text: `Inquiry recorded with RFQ ${finalRfqNumber} via ${leadSource}${inquiryExtractionMeta?.extractionEngine === 'openrouter' ? ' (Analyzed by OpenRouter AI)' : ''}.`,
           type: 'note'
         }
       ]
@@ -607,6 +757,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
     refresh();
     setIsNewLeadOpen(false);
+    if (openQuoteAfter) {
+      setQuoteEditorState({
+        open: true,
+        mode: 'create',
+        existingQuote: null,
+        initialLead: createdLead,
+        initialItems: inquiryExtractedLineItems.length > 0 ? inquiryExtractedLineItems : undefined,
+        initialPaymentTerms: inquiryExtractionMeta?.paymentTerms || undefined,
+      });
+    }
   };
 
   // Handler: Pre-populate Quote from Lead / RFQ
@@ -627,9 +787,17 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       return;
     }
 
+    const matchedCust = customers.find(c => c.companyName.toLowerCase() === customerName.toLowerCase());
+
     industrialStore.createQuotation({
       customerName,
-      contactPerson: contactPerson || 'Procurement Manager',
+      contactPerson: contactPerson || matchedCust?.contactPerson || 'Procurement Manager',
+      customerGstin: matchedCust?.gstin,
+      customerAddress: matchedCust?.address,
+      customerStateCode: matchedCust?.stateCode,
+      customerStateName: matchedCust?.stateName,
+      customerEmail: matchedCust?.email,
+      customerPhone: matchedCust?.phone,
       vertical,
       leadId: targetLeadId,
       status: requiresCommercialApproval ? 'Pending Approval' : 'Sent',
@@ -1043,32 +1211,41 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const renderStreamlinedLeadsList = (leadsList: Lead[]) => {
     if (leadsList.length === 0) {
       return (
-        <div style={{
-          background: '#ffffff',
-          borderRadius: 'var(--radius-md)',
-          padding: '48px 24px',
-          textAlign: 'center',
-          border: '1px dashed var(--border-subtle)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '12px'
-        }}>
-          <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>
+        <div className="sales-empty-state">
+          <div className="sales-empty-icon" aria-hidden="true">
             <Search size={20} />
           </div>
-          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-main)' }}>No matching leads or RFQs found</div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '360px' }}>
+          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--color-primary-dark)' }}>
+            No matching inquiries or RFQs found
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '380px' }}>
             Try adjusting your search query, vertical filter, or stage filter to find active inquiries.
           </div>
-          <button
-            className="btn-lime"
-            style={{ marginTop: '8px', borderRadius: '9999px', padding: '6px 16px', fontSize: '12px' }}
-            onClick={handleOpenAddLead}
-          >
-            <Plus size={13} />
-            <span>+ Add New Lead / RFQ</span>
-          </button>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {(searchQuery || verticalFilter !== 'All' || assigneeFilter !== 'All' || stageFilter !== 'All') && (
+              <button
+                type="button"
+                className="btn-secondary sales-pill-btn"
+                onClick={() => {
+                  setSearchQuery('');
+                  setVerticalFilter('All');
+                  setAssigneeFilter('All');
+                  setStageFilter('All');
+                }}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>Reset Filters</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-lime sales-pill-btn"
+              onClick={handleOpenAddLead}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>New Inquiry</span>
+            </button>
+          </div>
         </div>
       );
     }
@@ -1091,12 +1268,12 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             flexWrap: 'wrap',
             gap: '10px',
             boxShadow: 'var(--shadow-dropdown)',
-            border: '1px solid rgba(16, 185, 129, 0.35)',
+            border: '1px solid rgba(253, 103, 2, 0.38)',
             animation: 'fadeIn 0.2s ease'
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <span style={{
-                background: '#059669',
+                background: '#fd6702',
                 color: '#ffffff',
                 fontWeight: 700,
                 fontSize: '11px',
@@ -1105,8 +1282,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               }}>
                 {selectedLeadIds.length} {selectedLeadIds.length === 1 ? 'Inquiry' : 'Inquiries'} Selected
               </span>
-              <span style={{ fontSize: '12px', color: '#cbd5e1' }}>
-                Batch assign cross-functional team members to selected RFQs
+              <span style={{ fontSize: '12px', color: '#f5e6dc' }}>
+                Assign team members to all selected RFQs in one step
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1390,7 +1567,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="sales-workspace">
+      <div className="visually-hidden" role="status" aria-live="polite">
+        {liveAnnouncement}
+      </div>
+
       {/* Launched Project Success Toast */}
       {launchedProjectNotice && (
         <div style={{
@@ -1437,234 +1618,293 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       )}
 
       {/* Top Header & Single-Row Navigation Toolbar */}
-      <div className="apple-toolbar">
-        <div className="apple-toolbar-left">
-          <div className="apple-segmented-group" role="tablist" aria-label="Sales sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'pipeline'}
-              className={`apple-segmented-btn ${viewMode === 'pipeline' ? 'active' : ''}`}
-              onClick={() => setViewMode('pipeline')}
-              title="See every deal move from inquiry to confirmed order in one view"
-            >
-              <Workflow size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
-              <span>Pipeline</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'stages' && activeTab === 'leads'}
-              className={`apple-segmented-btn ${viewMode === 'stages' && activeTab === 'leads' ? 'active' : ''}`}
-              onClick={() => { setViewMode('stages'); setActiveTab('leads'); }}
-            >
-              <span>Inquiries ({leads.length})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'stages' && activeTab === 'quotes'}
-              className={`apple-segmented-btn ${viewMode === 'stages' && activeTab === 'quotes' ? 'active' : ''}`}
-              onClick={() => { setViewMode('stages'); setActiveTab('quotes'); }}
-            >
-              <span>Quotes ({quotations.length})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'stages' && activeTab === 'customer-pos'}
-              className={`apple-segmented-btn ${viewMode === 'stages' && activeTab === 'customer-pos' ? 'active' : ''}`}
-              onClick={() => { setViewMode('stages'); setActiveTab('customer-pos'); }}
-            >
-              <span>Customer Orders ({customerPOs.length})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'calendar'}
-              className={`apple-segmented-btn ${viewMode === 'calendar' ? 'active' : ''}`}
-              onClick={() => setViewMode('calendar')}
-              title="Upcoming follow-ups and target delivery dates"
-            >
-              <Calendar size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
-              <span>Calendar</span>
-            </button>
-          </div>
-        </div>
+      {(() => {
+        const currentSection =
+          viewMode === 'pipeline'
+            ? 'pipeline'
+            : viewMode === 'calendar'
+              ? 'calendar'
+              : activeTab;
+        const salesSections: Array<{
+          id: 'pipeline' | 'leads' | 'quotes' | 'customer-pos' | 'calendar';
+          label: string;
+          hint?: string;
+          icon?: 'workflow' | 'calendar';
+        }> = [
+          {
+            id: 'pipeline',
+            label: 'Pipeline',
+            hint: 'See every deal move from inquiry to confirmed order in one view',
+            icon: 'workflow',
+          },
+          { id: 'leads', label: `Inquiries (${leads.length})` },
+          { id: 'quotes', label: `Quotes (${quotations.length})` },
+          { id: 'customer-pos', label: `Customer Orders (${customerPOs.length})` },
+          {
+            id: 'calendar',
+            label: 'Calendar',
+            hint: 'Upcoming follow-ups and target delivery dates',
+            icon: 'calendar',
+          },
+        ];
 
-        {/* Global Action Buttons */}
-        <div className="apple-toolbar-right">
-          {onNavigateToTab && (
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ borderRadius: '9999px', padding: '6px 14px', fontSize: '12px', border: '1px solid rgba(15,23,42,0.1)', display: 'flex', alignItems: 'center', gap: '6px' }}
-              onClick={() => onNavigateToTab('reports')}
-              title="Open Sales Report in Reports"
-            >
-              <FileSpreadsheet size={13} color="#059669" />
-              <span>Sales Report</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ borderRadius: '9999px', padding: '6px 14px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px', background: '#ecfdf5', borderColor: '#a7f3d0', color: '#065f46', fontWeight: 600 }}
-            onClick={() => setIsRfqExtractorOpen(true)}
-            title="Upload any RFQ PDF, Excel, Word, CSV, TXT or Image to extract fields automatically"
-          >
-            <Sparkles size={13} />
-            <span>Upload Any RFQ</span>
-          </button>
-          <button
-            type="button"
-            className="btn-lime"
-            style={{ borderRadius: '9999px', padding: '6px 16px', fontSize: '12px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}
-            onClick={handleOpenAddLead}
-          >
-            <Plus size={14} />
-            <span>New Inquiry</span>
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ borderRadius: '9999px', padding: '6px 14px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}
-            onClick={() => {
-              setQuoteEditorState({
-                open: true,
-                mode: 'create',
-                existingQuote: null,
-                initialLead: null,
-              });
-            }}
-          >
-            <FileText size={13} />
-            <span>New Quote</span>
-          </button>
-        </div>
-      </div>
+        const selectSection = (id: typeof salesSections[number]['id']) => {
+          if (id === 'pipeline') {
+            setViewMode('pipeline');
+            setLiveAnnouncement('Showing Sales Pipeline view');
+          } else if (id === 'calendar') {
+            setViewMode('calendar');
+            setLiveAnnouncement('Showing Sales Follow-up Calendar');
+          } else {
+            setViewMode('stages');
+            setActiveTab(id);
+            const labelMap = {
+              leads: `Inquiries (${leads.length})`,
+              quotes: `Commercial Quotations (${quotations.length})`,
+              'customer-pos': `Customer Orders (${customerPOs.length})`,
+            };
+            setLiveAnnouncement(`Showing ${labelMap[id]}`);
+          }
+          requestAnimationFrame(() => {
+            salesTabRefs.current[id]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          });
+        };
+
+        const handleSectionKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+          let nextIdx: number | null = null;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % salesSections.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + salesSections.length) % salesSections.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = salesSections.length - 1;
+          if (nextIdx === null) return;
+          e.preventDefault();
+          const target = salesSections[nextIdx];
+          selectSection(target.id);
+          requestAnimationFrame(() => {
+            salesTabRefs.current[target.id]?.focus();
+          });
+        };
+
+        const isQuotesFocused = currentSection === 'quotes';
+
+        return (
+          <div className="apple-toolbar sales-toolbar">
+            <div className="apple-toolbar-left">
+              <div className="apple-segmented-group" role="tablist" aria-label="Sales sections">
+                {salesSections.map((sec, idx) => {
+                  const isSelected = currentSection === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      id={`sales-tab-${sec.id}`}
+                      ref={(el) => {
+                        salesTabRefs.current[sec.id] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      tabIndex={isSelected ? 0 : -1}
+                      className={`apple-segmented-btn ${isSelected ? 'active' : ''}`}
+                      onClick={() => selectSection(sec.id)}
+                      onKeyDown={(e) => handleSectionKeyDown(e, idx)}
+                      title={sec.hint}
+                    >
+                      {sec.icon === 'workflow' && <Workflow size={13} aria-hidden="true" />}
+                      {sec.icon === 'calendar' && <Calendar size={13} aria-hidden="true" />}
+                      <span>{sec.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Global Action Buttons — Unified Warm Porcelain Hierarchy */}
+            <div className="apple-toolbar-right sales-toolbar-actions" role="group" aria-label="Sales actions">
+              {onNavigateToTab && (
+                <button
+                  type="button"
+                  className="btn-ghost sales-pill-btn"
+                  style={{ border: '1px solid rgba(94, 32, 4, 0.12)' }}
+                  onClick={() => onNavigateToTab('reports')}
+                  title="Open Sales Report in Reports"
+                >
+                  <FileSpreadsheet size={13} color="#c2410c" aria-hidden="true" />
+                  <span>Sales Report</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="sales-rfq-btn"
+                onClick={() => setIsRfqExtractorOpen(true)}
+                title="Upload any RFQ PDF, Excel, Word, CSV, TXT or Image to extract fields automatically"
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>Upload Any RFQ</span>
+              </button>
+
+              <span className="sales-toolbar-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className={`${isQuotesFocused ? 'btn-secondary' : 'btn-lime'} sales-pill-btn`}
+                onClick={handleOpenAddLead}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>New Inquiry</span>
+              </button>
+
+              <button
+                type="button"
+                className={`${isQuotesFocused ? 'btn-lime' : 'btn-secondary'} sales-pill-btn`}
+                onClick={() => {
+                  setQuoteEditorState({
+                    open: true,
+                    mode: 'create',
+                    existingQuote: null,
+                    initialLead: null,
+                  });
+                }}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>New Quote</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* VIEW 1: GUIDED PIPELINE JOURNEY (Step-by-Step Integrated Mode) */}
       {viewMode === 'pipeline' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {/* Visual 3-Step Sales Guide */}
-          <div style={{
-            background: 'linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 18px',
-            boxShadow: '0 1px 4px rgba(0,0,0,0.02)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-              <div>
-                <h2 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-primary-dark)', margin: 0 }}>
-                  How Sales Flows (3 Simple Steps)
-                </h2>
-              </div>
+        <div role="tabpanel" aria-labelledby="sales-tab-pipeline" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Interactive 3-Step Sales Guide */}
+          <div className="sales-pipeline-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+              <h2 className="sales-ledger-title" style={{ fontSize: '15px' }}>
+                How Sales Flows (3 Simple Steps)
+              </h2>
               <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Click any inquiry card below to view details, create a quote, or record an order.
+                Click a step to open its ledger, or click any inquiry row below to manage it.
               </span>
             </div>
 
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gap: '12px',
-              position: 'relative'
-            }}>
-              {/* Step 1 */}
-              <div style={{
-                background: '#f0f9ff',
-                border: '1px solid #bae6fd',
-                borderRadius: 'var(--radius-sm)',
-                padding: '10px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px'
-              }}>
-                <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
+            <div className="sales-pipeline-steps">
+              <button
+                type="button"
+                className="sales-step-tile"
+                onClick={() => {
+                  setViewMode('stages');
+                  setActiveTab('leads');
+                  setLiveAnnouncement(`Showing Inquiries (${leads.length})`);
+                }}
+              >
+                <span className="sales-step-badge" style={{ background: '#fff4ec', color: '#c2410c', border: '1px solid rgba(253,103,2,0.28)' }}>
                   1
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                    Customer Inquiry
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    Record what the client needs ({leads.length})
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0369a1' }}>Customer Inquiry</div>
-                  <div style={{ fontSize: '11px', color: '#0284c7' }}>Record what the client needs</div>
-                </div>
-              </div>
+                <ChevronRight size={14} color="var(--text-light)" aria-hidden="true" />
+              </button>
 
-              {/* Step 2 */}
-              <div style={{
-                background: '#fffbeb',
-                border: '1px solid #fde68a',
-                borderRadius: 'var(--radius-sm)',
-                padding: '10px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px'
-              }}>
-                <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: '#d97706', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="sales-step-tile"
+                onClick={() => {
+                  setViewMode('stages');
+                  setActiveTab('quotes');
+                  setLiveAnnouncement(`Showing Commercial Quotations (${quotations.length})`);
+                }}
+              >
+                <span className="sales-step-badge" style={{ background: '#fffbeb', color: '#b45309', border: '1px solid rgba(245,158,11,0.3)' }}>
                   2
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                    Price Quote
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    Check profit margin &amp; send PDF ({quotations.length})
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#b45309' }}>Price Quote</div>
-                  <div style={{ fontSize: '11px', color: '#d97706' }}>Check profit margin & send PDF</div>
-                </div>
-              </div>
+                <ChevronRight size={14} color="var(--text-light)" aria-hidden="true" />
+              </button>
 
-              {/* Step 3 */}
-              <div style={{
-                background: '#f0fdf4',
-                border: '1px solid #bbf7d0',
-                borderRadius: 'var(--radius-sm)',
-                padding: '10px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px'
-              }}>
-                <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: '#16a34a', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="sales-step-tile"
+                onClick={() => {
+                  setViewMode('stages');
+                  setActiveTab('customer-pos');
+                  setLiveAnnouncement(`Showing Customer Orders (${customerPOs.length})`);
+                }}
+              >
+                <span className="sales-step-badge" style={{ background: '#f0fdf4', color: '#166534', border: '1px solid rgba(34,197,94,0.28)' }}>
                   3
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                    Customer Order &amp; Start
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    Confirm PO &amp; launch project ({customerPOs.length})
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#15803d' }}>Customer Order & Start</div>
-                  <div style={{ fontSize: '11px', color: '#16a34a' }}>Confirm PO & launch project</div>
-                </div>
-              </div>
+                <ChevronRight size={14} color="var(--text-light)" aria-hidden="true" />
+              </button>
             </div>
           </div>
 
           {/* Search & Filter Row */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: '260px' }}>
-              <div style={{ position: 'relative', width: '100%', maxWidth: '340px' }}>
-                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+          <div className="sales-card-controls">
+            <div className="sales-search-group" style={{ flex: 1 }}>
+              <div className="search-pill-container" style={{ width: '100%', maxWidth: '300px' }}>
+                <Search size={13} className="search-icon" aria-hidden="true" />
                 <input
-                  type="text"
-                  className="form-input"
-                  style={{ paddingLeft: '32px', fontSize: '12px', height: '34px' }}
-                  placeholder="Search by company, RFQ#, contact person..."
+                  type="search"
+                  className="search-input"
+                  aria-label="Search inquiries by company, RFQ number, or contact person"
+                  placeholder="Search company, RFQ#, contact..."
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Clear inquiry search"
+                    onClick={() => setSearchQuery('')}
+                    style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
               <select
                 className="form-select"
-                style={{ width: '180px', fontSize: '12px', height: '34px' }}
+                aria-label="Filter inquiries by vertical"
+                style={{ width: '175px', fontSize: '12px', padding: '6px 10px' }}
                 value={verticalFilter}
                 onChange={e => setVerticalFilter(e.target.value as any)}
               >
                 <option value="All">All Verticals</option>
                 <option value="Civil Construction">Civil Construction</option>
-                <option value="Machine Repair & Selling">Machine Repair & Selling</option>
+                <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
                 <option value="Fabrication">Fabrication</option>
                 <option value="Machine Shop">Machine Shop</option>
               </select>
 
               <select
                 className="form-select"
-                style={{ width: '185px', fontSize: '12px', height: '34px' }}
+                aria-label="Filter inquiries by assigned team member"
+                style={{ width: '185px', fontSize: '12px', padding: '6px 10px' }}
                 value={assigneeFilter}
                 onChange={e => setAssigneeFilter(e.target.value)}
-                title="Filter inquiries by assigned team member"
               >
                 <option value="All">All Assignees</option>
                 <option value="Me">Assigned to Me</option>
@@ -1676,8 +1916,27 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               </select>
             </div>
 
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              Showing <strong>{filteredLeads.length}</strong> active inquiries • <span style={{ color: 'var(--color-brand-emerald)', fontWeight: 500 }}>Click any row to inspect & manage</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                Showing <strong style={{ color: 'var(--text-main)' }}>{filteredLeads.length}</strong> inquiries ·{' '}
+                <span style={{ color: 'var(--color-brand-terracotta)', fontWeight: 500 }}>Click any row to manage</span>
+              </span>
+              {(searchQuery || verticalFilter !== 'All' || assigneeFilter !== 'All' || stageFilter !== 'All') && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setVerticalFilter('All');
+                    setAssigneeFilter('All');
+                    setStageFilter('All');
+                  }}
+                >
+                  <RotateCcw size={11} aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1697,7 +1956,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             category: 'follow-up' as const,
             statusLabel: l.stage,
             owner: l.owner?.split(' ')[0],
-            valueLabel: `₹${(l.estimatedValue / 100000).toFixed(1)}L`,
+            valueLabel: formatCompactInr(l.estimatedValue),
             urgency: (l.stage === 'Won' || l.stage === 'Lost') ? ('done' as const) : undefined,
             payload: { type: 'lead', lead: l }
           })),
@@ -1709,7 +1968,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             category: 'milestone' as const,
             statusLabel: l.stage,
             owner: l.owner?.split(' ')[0],
-            valueLabel: `₹${(l.estimatedValue / 100000).toFixed(1)}L`,
+            valueLabel: formatCompactInr(l.estimatedValue),
             urgency: (l.stage === 'Won' || l.stage === 'Lost') ? ('done' as const) : undefined,
             payload: { type: 'lead', lead: l }
           })),
@@ -1720,41 +1979,44 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             subtitle: `Rev ${q.revisionNumber} • ${q.vertical} (${q.grossMarginPercent.toFixed(1)}% Margin)`,
             category: 'quote' as const,
             statusLabel: q.status,
-            valueLabel: `₹${(q.totalAmount / 100000).toFixed(1)}L`,
+            valueLabel: formatCompactInr(q.totalAmount),
             urgency: q.status === 'Accepted' ? ('done' as const) : undefined,
             payload: { type: 'quote', quote: q }
           }))
         ];
 
         return (
-          <CrmCalendarView
-            title="Commercial Follow-Up & Quotation Calendar"
-            subtitle="Track client follow-ups, RFQ target delivery dates, and quotation milestones across all verticals"
-            events={crmEvents}
-            allowedCategories={['follow-up', 'quote', 'milestone']}
-            onSelectEvent={(ev) => {
-              if (ev.payload?.type === 'lead') {
-                handleOpenLeadManage(ev.payload.lead);
-              } else if (ev.payload?.type === 'quote') {
-                setViewMode('stages');
-                setActiveTab('quotes');
-              }
-            }}
-          />
+          <div role="tabpanel" aria-labelledby="sales-tab-calendar">
+            <CrmCalendarView
+              title="Commercial Follow-Up & Quotation Calendar"
+              subtitle="Track client follow-ups, RFQ target delivery dates, and quotation milestones across all verticals"
+              events={crmEvents}
+              allowedCategories={['follow-up', 'quote', 'milestone']}
+              onSelectEvent={(ev) => {
+                if (ev.payload?.type === 'lead') {
+                  handleOpenLeadManage(ev.payload.lead);
+                } else if (ev.payload?.type === 'quote') {
+                  setViewMode('stages');
+                  setActiveTab('quotes');
+                }
+              }}
+            />
+          </div>
         );
       })()}
 
       {/* VIEW 2: STAGE LEDGER VIEW (Traditional Tabbed Layout with Leads & RFQs First!) */}
       {viewMode === 'stages' && activeTab === 'leads' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div role="tabpanel" aria-labelledby="sales-tab-leads" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {/* Leads Stage Filter Bar */}
-          <div className="apple-toolbar" style={{ padding: '12px 16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <div className="sales-card-controls">
+            <div className="sales-filter-group" role="group" aria-label="Filter inquiries by stage">
               {(['All', 'New', 'Contacted', 'RFQ Received', 'Quotation Sent', 'Won', 'Lost'] as const).map(stg => (
                 <button
                   key={stg}
                   type="button"
                   className={`apple-filter-pill ${stageFilter === stg ? 'active' : ''}`}
+                  aria-pressed={stageFilter === stg}
                   onClick={() => setStageFilter(stg as any)}
                 >
                   {stg} {stg === 'All' ? `(${leads.length})` : `(${leads.filter(l => l.stage === stg).length})`}
@@ -1762,13 +2024,13 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               ))}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div className="sales-search-group">
               <select
                 className="form-select"
-                style={{ width: '180px', fontSize: '11.5px', height: '32px' }}
+                aria-label="Filter inquiries by assigned team member"
+                style={{ width: '180px', fontSize: '12px', padding: '6px 10px' }}
                 value={assigneeFilter}
                 onChange={e => setAssigneeFilter(e.target.value)}
-                title="Filter inquiries by assigned team member"
               >
                 <option value="All">All Assignees</option>
                 <option value="Me">Assigned to Me</option>
@@ -1779,16 +2041,26 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                 </optgroup>
               </select>
 
-              <div style={{ position: 'relative', width: '220px' }}>
-                <Search size={13} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <div className="search-pill-container" style={{ width: '225px' }}>
+                <Search size={13} className="search-icon" aria-hidden="true" />
                 <input
-                  type="text"
-                  className="form-input"
-                  style={{ paddingLeft: '30px', fontSize: '11.5px', height: '32px' }}
+                  type="search"
+                  className="search-input"
+                  aria-label="Search leads and RFQs"
                   placeholder="Search leads & RFQs..."
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Clear inquiry search"
+                    onClick={() => setSearchQuery('')}
+                    style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1799,541 +2071,1132 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       )}
 
       {/* VIEW 2: COMMERCIAL QUOTATIONS TAB */}
-      {viewMode === 'stages' && activeTab === 'quotes' && (
-        <div className="bento-card col-12" style={{ padding: '20px 22px' }}>
-          <div className="card-header-row" style={{ marginBottom: '14px' }}>
-            <div>
-              <h2 className="card-title">Commercial Quotations</h2>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Step 2 of sales pipeline: Immutable revision history, margin protection, and client outcome logging.
-              </div>
-            </div>
-          </div>
+      {viewMode === 'stages' && activeTab === 'quotes' && (() => {
+        const activeQuotesPool = quotations.filter(q => q.isCurrent !== false);
+        const summarySource = activeQuotesPool.length > 0 ? activeQuotesPool : quotations;
+        const totalQuotedValue = summarySource.reduce((sum, q) => sum + (Number(q.totalAmount) || 0), 0);
+        const pendingApprovalCount = summarySource.filter(q => q.status === 'Pending Approval').length;
+        const sentOrAcceptedCount = summarySource.filter(q => q.status === 'Sent' || q.status === 'Approved' || q.status === 'Accepted').length;
+        const acceptedCount = summarySource.filter(q => q.status === 'Accepted').length;
+        const avgMargin = summarySource.length > 0
+          ? summarySource.reduce((sum, q) => sum + (Number(q.grossMarginPercent) || 0), 0) / summarySource.length
+          : 0;
+        const isAvgMarginHealthy = avgMargin >= marginFloor;
+        const supersededCount = quotations.filter(q => q.isCurrent === false).length;
+        const quoteBaseList = showSupersededQuotes || supersededCount === 0
+          ? quotations
+          : activeQuotesPool;
+        const statusCandidates: Array<Quotation['status']> = [
+          'Pending Approval',
+          'Approved',
+          'Sent',
+          'Accepted',
+          'Draft',
+          'Rejected',
+          'Lost',
+        ];
+        const visibleQuoteStatuses = statusCandidates.filter(
+          (st) => st === quoteStatusFilter || quoteBaseList.some((q) => q.status === st)
+        );
+        const filteredQuotations = quoteBaseList.filter((q) => {
+          if (quoteStatusFilter !== 'All' && q.status !== quoteStatusFilter) return false;
+          if (quoteVerticalFilter !== 'All' && q.vertical !== quoteVerticalFilter) return false;
+          if (quoteSearchQuery.trim()) {
+            const needle = quoteSearchQuery.trim().toLowerCase();
+            const haystack = [
+              q.versionCode || '',
+              q.quotationNumber || '',
+              q.customerName || '',
+              q.contactPerson || '',
+              q.vertical || '',
+              q.rfqNumber || '',
+              q.projectTitle || '',
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!haystack.includes(needle)) return false;
+          }
+          return true;
+        });
+        const hasActiveQuoteFilters =
+          quoteStatusFilter !== 'All' ||
+          quoteVerticalFilter !== 'All' ||
+          quoteSearchQuery.trim().length > 0 ||
+          showSupersededQuotes;
+        const resetQuoteFilters = () => {
+          setQuoteStatusFilter('All');
+          setQuoteVerticalFilter('All');
+          setQuoteSearchQuery('');
+          setShowSupersededQuotes(false);
+          setLiveAnnouncement('Cleared all quotation filters');
+        };
 
-          <div className="table-container">
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th>Quotation No & Rev</th>
-                  <th>Customer & Contact</th>
-                  <th>Vertical</th>
-                  <th style={{ textAlign: 'right' }}>Total Amount</th>
-                  <th>Gross Margin</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {quotations.map((q) => (
-                  <tr key={q.id}>
-                    <td>
-                      <div style={{ fontWeight: 600, fontFamily: 'var(--font-family-mono)', color: 'var(--color-primary-dark)' }}>
-                        {q.versionCode || q.quotationNumber}
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
-                        Rev {q.revisionNumber} {q.isCurrent ? '(Active)' : '(Superseded)'}
-                        {q.costingVerified === false && (
-                          <span style={{ color: '#b45309', marginLeft: '5px', fontWeight: 600 }}>• Costing Incomplete</span>
-                        )}
-                      </div>
-                      {q.communications && q.communications.length > 0 && (
-                        <div style={{ fontSize: '10px', color: '#059669' }}>
-                          ✓ Shared {q.communications.length}× ({q.communications[0].channel})
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{q.customerName}</div>
-                      <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>{q.contactPerson}</div>
-                    </td>
-                    <td>
-                      <span className="status-pill info">{q.vertical}</span>
-                    </td>
-                    <td className="cell-amount">
-                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>₹{(q.totalAmount / 100000).toFixed(2)} Lakh</div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>incl. 18% GST</div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: q.grossMarginPercent < 20 ? '#dc2626' : '#059669', fontFamily: 'var(--font-family-number)' }}>
-                        {q.grossMarginPercent.toFixed(1)}%
-                      </div>
-                      {q.discountPercent > 0 && (
-                        <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                          {q.discountPercent}% Discount
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`status-pill ${
-                        q.status === 'Accepted' ? 'completed' :
-                        q.status === 'Pending Approval' ? 'alert' : 'pending'
-                      }`}>
-                        {q.status}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="Edit Quotation Items & Costing"
-                          onClick={() =>
-                            setQuoteEditorState({
-                              open: true,
-                              mode: 'edit',
-                              existingQuote: q,
-                            })
-                          }
-                        >
-                          <Edit3 size={12} />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="Share via Email or WhatsApp & Log Communication"
-                          onClick={() => setQuoteShareTarget(q)}
-                        >
-                          <Share2 size={12} />
-                          <span>Share</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="Print Branded PDF Quotation"
-                          onClick={() => {
-                            setSelectedQuoteForPrint(q);
-                            setIsPrintOpen(true);
-                          }}
-                        >
-                          <Printer size={12} />
-                          <span>PDF</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={q.status === 'Accepted' ? 'btn-primary' : 'btn-lime'}
-                          style={{ padding: '4px 10px', fontSize: '11px', borderRadius: 'var(--radius-sm)' }}
-                          onClick={() => handleOpenKickoff(q)}
-                          title="Upload Customer PO PDF & Initiate Project"
-                        >
-                          <Rocket size={12} />
-                          <span>{q.status === 'Accepted' ? 'Initiate Project' : 'Upload PO & Start'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="Record Won / Lost Outcome"
-                          onClick={() => handleOpenOutcome(q)}
-                        >
-                          <ThumbsUp size={12} />
-                          <span>Outcome</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="Create Non-Overwriting Revision (-R2, -R3)"
-                          onClick={() =>
-                            setQuoteEditorState({
-                              open: true,
-                              mode: 'revise',
-                              existingQuote: q,
-                            })
-                          }
-                        >
-                          <History size={12} />
-                          <span>Revise</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: '4px 8px', fontSize: '11px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: 'var(--radius-sm)' }}
-                          title="View Version History"
-                          onClick={() => setQuoteHistoryTarget(q)}
-                        >
-                          <span>Versions</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* VIEW 3: CUSTOMER PO REGISTRY TAB */}
-      {viewMode === 'stages' && activeTab === 'customer-pos' && (
-        <div className="bento-card col-12" style={{ padding: '20px 22px' }}>
-          <div className="card-header-row" style={{ marginBottom: '14px' }}>
-            <div>
-              <h2 className="card-title">Customer Purchase Orders & Rate Comparison</h2>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Step 3 of sales pipeline: Audited PO ledger verifies client purchase orders against quotation pricing before releasing to production.
-              </div>
-            </div>
-          </div>
-
-          <div className="table-container">
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th>Customer PO Number</th>
-                  <th>Customer & Vertical</th>
-                  <th>Quotation Ref</th>
-                  <th style={{ textAlign: 'right' }}>Order Value</th>
-                  <th>PO Date & Timeline</th>
-                  <th>Payment Terms</th>
-                  <th>Discrepancy Check</th>
-                  <th>Execution Project</th>
-                </tr>
-              </thead>
-              <tbody>
-                {customerPOs.map(po => (
-                  <tr key={po.id}>
-                    <td>
-                      <div style={{ fontWeight: 600, fontFamily: 'var(--font-family-mono)', color: 'var(--color-primary-dark)' }}>
-                        {po.poNumber}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{po.customerName}</div>
-                      <span className="status-pill info" style={{ fontSize: '9.5px' }}>{po.vertical}</span>
-                    </td>
-                    <td>
-                      <span style={{ fontFamily: 'var(--font-family-mono)', fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                        {po.quotationNumber}
-                      </span>
-                    </td>
-                    <td className="cell-amount">
-                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>₹{(po.orderValue / 100000).toFixed(2)} Lakh</div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Gross incl. GST</div>
-                    </td>
-                    <td>
-                      <div>{po.poDate}</div>
-                      <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Due: {po.deliveryDeadline}</div>
-                    </td>
-                    <td>
-                      <div style={{ fontSize: '11px', maxWidth: '170px', color: 'var(--text-secondary)' }}>{po.paymentTerms}</div>
-                    </td>
-                    <td>
-                      {po.differenceFlags && po.differenceFlags.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                          {po.differenceFlags.map((flag, idx) => (
-                            <span key={idx} className="status-pill alert" style={{ fontSize: '9.5px', whiteSpace: 'normal', maxWidth: '180px' }}>
-                              ⚠️ {flag}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="status-pill completed" style={{ fontSize: '9.5px' }}>
-                          ✓ 100% Matched
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {po.convertedProjectCode ? (
-                        <button
-                          className="btn-primary"
-                          style={{
-                            fontSize: '11px',
-                            padding: '4px 10px',
-                            borderRadius: 'var(--radius-sm)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px'
-                          }}
-                          onClick={() => onNavigateToTab?.({ tab: 'projects', projectCode: po.convertedProjectCode })}
-                          title="Open in Projects Execution"
-                        >
-                          <Rocket size={11} />
-                          <span>{po.convertedProjectCode} ↗</span>
-                        </button>
-                      ) : (
-                        <span className="status-pill pending" style={{ fontSize: '10px' }}>
-                          {po.status}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: BULK ASSIGN TEAM MEMBERS */}
-      {isBulkAssignOpen && (
-        <div className="modal-backdrop" onClick={() => setIsBulkAssignOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '560px', width: '92%' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Users size={16} style={{ color: 'var(--accent-lime)' }} />
-                  Bulk Assign Collaborative Team
-                </h3>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  Assign team members to {selectedLeadIds.length} selected {selectedLeadIds.length === 1 ? 'inquiry' : 'inquiries'}
-                </span>
-              </div>
+        return (
+          <div role="tabpanel" aria-labelledby="sales-tab-quotes" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* 4-Card Balanced Porcelain Summary Strip */}
+            <div className="sales-kpi-strip" role="group" aria-label="Quotation summary metrics">
               <button
-                className="btn-ghost"
-                style={{ padding: '4px 8px', fontSize: '16px', lineHeight: 1 }}
-                onClick={() => setIsBulkAssignOpen(false)}
+                type="button"
+                className={`sales-kpi-card ${quoteStatusFilter === 'All' ? 'is-active' : ''}`}
+                aria-pressed={quoteStatusFilter === 'All'}
+                onClick={() => {
+                  setQuoteStatusFilter('All');
+                  setLiveAnnouncement('Showing all commercial quotations');
+                }}
               >
-                ×
+                <div className="sales-kpi-top">
+                  <span className="eyebrow-pill">Active Quotes</span>
+                  <span className="sales-kpi-icon" style={{ background: '#fff4ec', color: '#c2410c' }} aria-hidden="true">
+                    <FileText size={14} />
+                  </span>
+                </div>
+                <div className="sales-kpi-value">{summarySource.length}</div>
+                <div className="sales-kpi-sub">
+                  Total value: <strong style={{ color: 'var(--text-main)' }}>{formatCompactInr(totalQuotedValue)}</strong>
+                </div>
               </button>
+
+              <button
+                type="button"
+                className={`sales-kpi-card ${quoteStatusFilter === 'Pending Approval' ? 'is-active' : ''}`}
+                aria-pressed={quoteStatusFilter === 'Pending Approval'}
+                onClick={() => {
+                  const next = quoteStatusFilter === 'Pending Approval' ? 'All' : 'Pending Approval';
+                  setQuoteStatusFilter(next);
+                  setLiveAnnouncement(next === 'Pending Approval' ? 'Filtered to quotes pending approval' : 'Showing all commercial quotations');
+                }}
+              >
+                <div className="sales-kpi-top">
+                  <span className="eyebrow-pill">Needs Approval</span>
+                  <span
+                    className="sales-kpi-icon"
+                    style={{
+                      background: pendingApprovalCount > 0 ? '#fef2f2' : '#f0fdf4',
+                      color: pendingApprovalCount > 0 ? '#b91c1c' : '#166534'
+                    }}
+                    aria-hidden="true"
+                  >
+                    {pendingApprovalCount > 0 ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+                  </span>
+                </div>
+                <div
+                  className="sales-kpi-value"
+                  style={{ color: pendingApprovalCount > 0 ? '#b91c1c' : 'var(--color-primary-dark)' }}
+                >
+                  {pendingApprovalCount}
+                </div>
+                <div className="sales-kpi-sub">
+                  {pendingApprovalCount > 0 ? 'Click to filter approval queue' : 'No quotes waiting on sign-off'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className={`sales-kpi-card ${quoteStatusFilter === 'Accepted' ? 'is-active' : ''}`}
+                aria-pressed={quoteStatusFilter === 'Accepted'}
+                onClick={() => {
+                  const next = quoteStatusFilter === 'Accepted' ? 'All' : 'Accepted';
+                  setQuoteStatusFilter(next);
+                  setLiveAnnouncement(next === 'Accepted' ? 'Filtered to accepted quotes' : 'Showing all commercial quotations');
+                }}
+              >
+                <div className="sales-kpi-top">
+                  <span className="eyebrow-pill">Sent &amp; Won</span>
+                  <span className="sales-kpi-icon" style={{ background: '#f0fdf4', color: '#166534' }} aria-hidden="true">
+                    <CheckCircle size={14} />
+                  </span>
+                </div>
+                <div className="sales-kpi-value">{sentOrAcceptedCount}</div>
+                <div className="sales-kpi-sub">
+                  {acceptedCount} accepted · ready for PO kickoff
+                </div>
+              </button>
+
+              <div className="sales-kpi-card" style={{ cursor: 'default' }}>
+                <div className="sales-kpi-top">
+                  <span className="eyebrow-pill">Avg. Gross Margin</span>
+                  <span
+                    className="sales-kpi-icon"
+                    style={{
+                      background: isAvgMarginHealthy ? '#f0fdf4' : '#fffbeb',
+                      color: isAvgMarginHealthy ? '#166534' : '#92400e'
+                    }}
+                    aria-hidden="true"
+                  >
+                    <PieChart size={14} />
+                  </span>
+                </div>
+                <div
+                  className="sales-kpi-value"
+                  style={{ color: isAvgMarginHealthy ? '#166534' : '#b45309' }}
+                >
+                  {avgMargin.toFixed(1)}%
+                </div>
+                <div className="sales-kpi-sub">
+                  {isAvgMarginHealthy ? `Healthy vs ≥${marginFloor}% target` : `Below ${marginFloor}% company target`}
+                </div>
+              </div>
             </div>
 
-            <div className="modal-body" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{
-                background: 'rgba(59, 130, 246, 0.08)',
-                border: '1px solid rgba(59, 130, 246, 0.2)',
-                borderRadius: '8px',
-                padding: '10px 14px',
-                fontSize: '11.5px',
-                color: '#93c5fd',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px'
-              }}>
-                <span>ℹ️</span>
-                <span>
-                  Selected colleagues will be added as collaborative assignees across all {selectedLeadIds.length} inquiries without replacing existing primary owners.
-                </span>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <label className="form-label" style={{ margin: 0, fontWeight: 600 }}>
-                    Select Team Members to Assign ({bulkAssignMembers.length} selected)
-                  </label>
-                  <div style={{ display: 'flex', gap: '10px', fontSize: '11px' }}>
-                    <button
-                      type="button"
-                      style={{ background: 'none', border: 'none', color: 'var(--accent-lime)', cursor: 'pointer', padding: 0 }}
-                      onClick={() => setBulkAssignMembers(assigneeOptions)}
-                    >
-                      Select All
-                    </button>
-                    <span style={{ color: 'var(--text-muted)' }}>|</span>
-                    <button
-                      type="button"
-                      style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
-                      onClick={() => setBulkAssignMembers([])}
-                    >
-                      Clear
-                    </button>
-                  </div>
+            <div className="bento-card col-12 sales-ledger-card">
+              <div className="sales-ledger-head">
+                <div>
+                  <h2 id="commercial-quotations-heading" className="sales-ledger-title">Commercial Quotations</h2>
+                  <p className="sales-ledger-subtitle">
+                    Step 2 of 3 · Prepare price quotes, protect profit margins, and launch projects once a client PO arrives.
+                  </p>
                 </div>
 
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(1, 1fr)',
-                  gap: '6px',
-                  maxHeight: '260px',
-                  overflowY: 'auto',
-                  padding: '4px 2px'
-                }}>
-                  {assigneeOptions.map(person => {
-                    const isSelected = bulkAssignMembers.includes(person);
-                    const initials = person.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase();
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Showing <strong style={{ color: 'var(--text-main)' }}>{filteredQuotations.length}</strong> of {quoteBaseList.length}
+                  </span>
+                  {hasActiveQuoteFilters && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
+                      onClick={resetQuoteFilters}
+                    >
+                      <RotateCcw size={11} aria-hidden="true" />
+                      <span>Reset Filters</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Search, Status Pills & Vertical Filter Bar */}
+              <div className="sales-card-controls">
+                <div className="sales-filter-group" role="group" aria-label="Filter quotations by status">
+                  <button
+                    type="button"
+                    className={`apple-filter-pill ${quoteStatusFilter === 'All' ? 'active' : ''}`}
+                    aria-pressed={quoteStatusFilter === 'All'}
+                    onClick={() => setQuoteStatusFilter('All')}
+                  >
+                    All ({quoteBaseList.length})
+                  </button>
+                  {visibleQuoteStatuses.map((st) => {
+                    const count = quoteBaseList.filter((q) => q.status === st).length;
                     return (
-                      <div
-                        key={person}
-                        onClick={() => {
-                          if (isSelected) {
-                            setBulkAssignMembers(bulkAssignMembers.filter(p => p !== person));
-                          } else {
-                            setBulkAssignMembers([...bulkAssignMembers, person]);
-                          }
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          borderRadius: '6px',
-                          background: isSelected ? 'rgba(163, 230, 53, 0.08)' : 'rgba(255, 255, 255, 0.02)',
-                          border: isSelected ? '1px solid var(--accent-lime)' : '1px solid rgba(255, 255, 255, 0.07)',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease'
-                        }}
+                      <button
+                        key={st}
+                        type="button"
+                        className={`apple-filter-pill ${quoteStatusFilter === st ? 'active' : ''}`}
+                        aria-pressed={quoteStatusFilter === st}
+                        onClick={() => setQuoteStatusFilter(st)}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span style={{
-                            width: '26px',
-                            height: '26px',
-                            borderRadius: '50%',
-                            background: '#334155',
-                            color: '#e2e8f0',
-                            fontSize: '10.5px',
-                            fontWeight: 700,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                          }}>
-                            {initials}
-                          </span>
-                          <span style={{ fontSize: '12px', color: isSelected ? '#fff' : 'var(--text-secondary)' }}>
-                            {person}
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => {}} // handled by parent div
-                          style={{ cursor: 'pointer', accentColor: 'var(--accent-lime)' }}
-                        />
-                      </div>
+                        {st} ({count})
+                      </button>
                     );
                   })}
                 </div>
+
+                <div className="sales-search-group">
+                  <div className="search-pill-container" style={{ width: '235px' }}>
+                    <Search size={13} className="search-icon" aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="search-input"
+                      aria-label="Search quotations by number, customer, or contact"
+                      placeholder="Search quote #, client..."
+                      value={quoteSearchQuery}
+                      onChange={(e) => setQuoteSearchQuery(e.target.value)}
+                    />
+                    {quoteSearchQuery && (
+                      <button
+                        type="button"
+                        aria-label="Clear quotation search"
+                        onClick={() => setQuoteSearchQuery('')}
+                        style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    className="form-select"
+                    aria-label="Filter quotations by vertical"
+                    style={{ width: '175px', fontSize: '12px', padding: '6px 10px' }}
+                    value={quoteVerticalFilter}
+                    onChange={(e) => setQuoteVerticalFilter(e.target.value as 'All' | BusinessVertical)}
+                  >
+                    <option value="All">All Verticals</option>
+                    <option value="Civil Construction">Civil Construction</option>
+                    <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
+                    <option value="Fabrication">Fabrication</option>
+                    <option value="Machine Shop">Machine Shop</option>
+                  </select>
+
+                  {supersededCount > 0 && (
+                    <button
+                      type="button"
+                      className={`apple-filter-pill ${showSupersededQuotes ? 'active' : ''}`}
+                      aria-pressed={showSupersededQuotes}
+                      onClick={() => setShowSupersededQuotes((prev) => !prev)}
+                      title="Include older superseded quotation revisions"
+                    >
+                      <History size={12} aria-hidden="true" />
+                      <span>Old Revisions ({supersededCount})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {filteredQuotations.length === 0 ? (
+                <div className="sales-empty-state">
+                  <div className="sales-empty-icon" aria-hidden="true">
+                    <FileText size={20} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--color-primary-dark)' }}>
+                    {quotations.length === 0 ? 'No commercial quotations created yet' : 'No quotes match your current filters'}
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '380px' }}>
+                    {quotations.length === 0
+                      ? 'Prepare your first price quote from an inquiry or start a fresh quotation with live margin protection.'
+                      : 'Try clearing your search text or switching back to All statuses to view your quotations.'}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {hasActiveQuoteFilters && (
+                      <button type="button" className="btn-secondary sales-pill-btn" onClick={resetQuoteFilters}>
+                        <RotateCcw size={13} aria-hidden="true" />
+                        <span>Reset Filters</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-lime sales-pill-btn"
+                      onClick={() => {
+                        setQuoteEditorState({
+                          open: true,
+                          mode: 'create',
+                          existingQuote: null,
+                          initialLead: null,
+                        });
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>New Quote</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="commercial-quotations-heading"
+                className="table-container responsive-table-region"
+              >
+                <table className="modern-table sales-responsive-table">
+                  <caption className="visually-hidden">
+                    Commercial Quotations ledger showing quote numbers, customers, verticals, total amounts, gross margins, status, and actions
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Quotation No &amp; Rev</th>
+                      <th scope="col">Customer &amp; Contact</th>
+                      <th scope="col">Vertical</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Total Amount</th>
+                      <th scope="col">Gross Margin</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredQuotations.map((q) => {
+                      const quoteLabel = q.versionCode || q.quotationNumber;
+                      const isLowMargin = q.grossMarginPercent < marginFloor;
+                      const statusTone =
+                        q.status === 'Accepted' || q.status === 'Approved'
+                          ? 'completed'
+                          : q.status === 'Pending Approval' || q.status === 'Rejected' || q.status === 'Lost'
+                            ? 'alert'
+                            : q.status === 'Draft'
+                              ? 'neutral'
+                              : 'pending';
+
+                      return (
+                        <tr key={q.id}>
+                          <th scope="row">
+                            <button
+                              type="button"
+                              className="quote-code-btn"
+                              onClick={() =>
+                                setQuoteEditorState({
+                                  open: true,
+                                  mode: 'edit',
+                                  existingQuote: q,
+                                })
+                              }
+                              title="Click to edit quotation items & costing"
+                            >
+                              {quoteLabel}
+                            </button>
+                            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              Rev {q.revisionNumber} · {q.isCurrent !== false ? 'Active' : 'Superseded'}
+                              {q.costingVerified === false && (
+                                <span style={{ color: '#b45309', marginLeft: '5px', fontWeight: 600 }}>
+                                  · Costing Incomplete
+                                </span>
+                              )}
+                            </div>
+                            {q.communications && q.communications.length > 0 && (
+                              <div style={{ fontSize: '10.5px', color: '#166534', marginTop: '2px', fontWeight: 500 }}>
+                                Shared {q.communications.length}× ({q.communications[0].channel})
+                              </div>
+                            )}
+                          </th>
+
+                          <td>
+                            <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{q.customerName}</div>
+                            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {q.contactPerson}
+                            </div>
+                          </td>
+
+                          <td>
+                            <span className="status-pill info">{q.vertical}</span>
+                          </td>
+
+                          <td className="cell-amount">
+                            <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                              {formatCompactInr(q.totalAmount)}
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {q.totalAmount >= 100000
+                                ? `${formatExactInr(q.totalAmount)} · incl. 18% GST`
+                                : 'incl. 18% GST'}
+                            </div>
+                          </td>
+
+                          <td>
+                            <div
+                              className="kpi-number"
+                              style={{
+                                fontWeight: 700,
+                                color: isLowMargin ? '#b91c1c' : '#166534',
+                              }}
+                            >
+                              {q.grossMarginPercent.toFixed(1)}%
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: isLowMargin ? '#b91c1c' : 'var(--text-muted)', marginTop: '2px' }}>
+                              {isLowMargin
+                                ? `Below ${marginFloor}% floor`
+                                : q.discountPercent > 0
+                                  ? `${q.discountPercent}% discount`
+                                  : 'On target'}
+                            </div>
+                          </td>
+
+                          <td>
+                            <span className={`status-pill ${statusTone}`}>
+                              <span className="sales-status-dot" aria-hidden="true" />
+                              <span>{q.status}</span>
+                            </span>
+                          </td>
+
+                          <td style={{ textAlign: 'right' }}>
+                            <QuotationRowActions
+                              quotation={q}
+                              onEdit={(target) =>
+                                setQuoteEditorState({
+                                  open: true,
+                                  mode: 'edit',
+                                  existingQuote: target,
+                                })
+                              }
+                              onShare={(target) => setQuoteShareTarget(target)}
+                              onPrint={(target) => {
+                                setSelectedQuoteForPrint(target);
+                                setIsPrintOpen(true);
+                              }}
+                              onUploadPo={(target) => handleOpenKickoff(target)}
+                              onOutcome={(target) => handleOpenOutcome(target)}
+                              onRevise={(target) =>
+                                setQuoteEditorState({
+                                  open: true,
+                                  mode: 'revise',
+                                  existingQuote: target,
+                                })
+                              }
+                              onViewVersions={(target) => setQuoteHistoryTarget(target)}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* VIEW 3: CUSTOMER PO REGISTRY TAB */}
+      {viewMode === 'stages' && activeTab === 'customer-pos' && (() => {
+        const matchedCount = customerPOs.filter(po => !po.differenceFlags || po.differenceFlags.length === 0).length;
+        const discrepancyCount = customerPOs.length - matchedCount;
+        const filteredCustomerPOs = customerPOs.filter(po => {
+          const hasDiff = Boolean(po.differenceFlags && po.differenceFlags.length > 0);
+          if (poMatchFilter === 'Matched' && hasDiff) return false;
+          if (poMatchFilter === 'Discrepancy' && !hasDiff) return false;
+          if (poSearchQuery.trim()) {
+            const needle = poSearchQuery.trim().toLowerCase();
+            const haystack = [
+              po.poNumber || '',
+              po.customerName || '',
+              po.quotationNumber || '',
+              po.vertical || '',
+              po.convertedProjectCode || '',
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!haystack.includes(needle)) return false;
+          }
+          return true;
+        });
+        const hasPoFilters = poMatchFilter !== 'All' || poSearchQuery.trim().length > 0;
+
+        return (
+          <div role="tabpanel" aria-labelledby="sales-tab-customer-pos" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div className="bento-card col-12 sales-ledger-card">
+              <div className="sales-ledger-head">
+                <div>
+                  <h2 id="customer-pos-heading" className="sales-ledger-title">
+                    Customer Purchase Orders &amp; Rate Comparison
+                  </h2>
+                  <p className="sales-ledger-subtitle">
+                    Step 3 of 3 · Verify incoming client POs against quoted rates before releasing projects to production.
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Showing <strong style={{ color: 'var(--text-main)' }}>{filteredCustomerPOs.length}</strong> of {customerPOs.length}
+                  </span>
+                  {hasPoFilters && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
+                      onClick={() => {
+                        setPoMatchFilter('All');
+                        setPoSearchQuery('');
+                      }}
+                    >
+                      <RotateCcw size={11} aria-hidden="true" />
+                      <span>Reset Filters</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="sales-card-controls">
+                <div className="sales-filter-group" role="group" aria-label="Filter customer orders by rate match">
+                  <button
+                    type="button"
+                    className={`apple-filter-pill ${poMatchFilter === 'All' ? 'active' : ''}`}
+                    aria-pressed={poMatchFilter === 'All'}
+                    onClick={() => setPoMatchFilter('All')}
+                  >
+                    All Orders ({customerPOs.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`apple-filter-pill ${poMatchFilter === 'Matched' ? 'active' : ''}`}
+                    aria-pressed={poMatchFilter === 'Matched'}
+                    onClick={() => setPoMatchFilter('Matched')}
+                  >
+                    100% Matched ({matchedCount})
+                  </button>
+                  <button
+                    type="button"
+                    className={`apple-filter-pill ${poMatchFilter === 'Discrepancy' ? 'active' : ''}`}
+                    aria-pressed={poMatchFilter === 'Discrepancy'}
+                    onClick={() => setPoMatchFilter('Discrepancy')}
+                  >
+                    Needs Review ({discrepancyCount})
+                  </button>
+                </div>
+
+                <div className="sales-search-group">
+                  <div className="search-pill-container" style={{ width: '240px' }}>
+                    <Search size={13} className="search-icon" aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="search-input"
+                      aria-label="Search customer purchase orders"
+                      placeholder="Search PO #, customer, project..."
+                      value={poSearchQuery}
+                      onChange={(e) => setPoSearchQuery(e.target.value)}
+                    />
+                    {poSearchQuery && (
+                      <button
+                        type="button"
+                        aria-label="Clear purchase order search"
+                        onClick={() => setPoSearchQuery('')}
+                        style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {filteredCustomerPOs.length === 0 ? (
+                <div className="sales-empty-state">
+                  <div className="sales-empty-icon" aria-hidden="true">
+                    <Rocket size={20} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--color-primary-dark)' }}>
+                    {customerPOs.length === 0 ? 'No customer purchase orders recorded yet' : 'No purchase orders match your filters'}
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '380px' }}>
+                    {customerPOs.length === 0
+                      ? 'Open any quotation in the Quotes tab and click "Upload PO & Start" to verify a client order and launch a project.'
+                      : 'Reset your search or status filter to view all recorded customer purchase orders.'}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {hasPoFilters && (
+                      <button
+                        type="button"
+                        className="btn-secondary sales-pill-btn"
+                        onClick={() => {
+                          setPoMatchFilter('All');
+                          setPoSearchQuery('');
+                        }}
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                        <span>Reset Filters</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-lime sales-pill-btn"
+                      onClick={() => {
+                        setViewMode('stages');
+                        setActiveTab('quotes');
+                      }}
+                    >
+                      <FileText size={13} aria-hidden="true" />
+                      <span>Go to Quotes</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="customer-pos-heading"
+                  className="table-container responsive-table-region"
+                >
+                  <table className="modern-table sales-po-responsive-table">
+                    <caption className="visually-hidden">
+                      Customer purchase orders ledger comparing order value, timelines, payment terms, discrepancies, and execution project codes
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Customer PO Number</th>
+                        <th scope="col">Customer &amp; Vertical</th>
+                        <th scope="col">Quotation Ref</th>
+                        <th scope="col" style={{ textAlign: 'right' }}>Order Value</th>
+                        <th scope="col">PO Date &amp; Timeline</th>
+                        <th scope="col">Payment Terms</th>
+                        <th scope="col">Discrepancy Check</th>
+                        <th scope="col">Execution Project</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredCustomerPOs.map(po => (
+                        <tr key={po.id}>
+                          <th scope="row">
+                            <span className="quote-code-nowrap">{po.poNumber}</span>
+                          </th>
+                          <td>
+                            <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{po.customerName}</div>
+                            <span className="status-pill info" style={{ fontSize: '10px', marginTop: '3px' }}>
+                              {po.vertical}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="quote-code-nowrap" style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                              {po.quotationNumber}
+                            </span>
+                          </td>
+                          <td className="cell-amount">
+                            <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                              {formatCompactInr(po.orderValue)}
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                              {po.orderValue >= 100000 ? `${formatExactInr(po.orderValue)} · incl. GST` : 'Gross incl. GST'}
+                            </div>
+                          </td>
+                          <td>
+                            <div>{po.poDate}</div>
+                            <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Due: {po.deliveryDeadline}</div>
+                          </td>
+                          <td>
+                            <div style={{ fontSize: '11.5px', maxWidth: '175px', color: 'var(--text-secondary)' }}>
+                              {po.paymentTerms}
+                            </div>
+                          </td>
+                          <td>
+                            {po.differenceFlags && po.differenceFlags.length > 0 ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                {po.differenceFlags.map((flag, idx) => (
+                                  <span key={idx} className="status-pill alert" style={{ fontSize: '10px', whiteSpace: 'normal', maxWidth: '185px' }}>
+                                    <span className="sales-status-dot" aria-hidden="true" />
+                                    <span>{flag}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="status-pill completed" style={{ fontSize: '10px' }}>
+                                <span className="sales-status-dot" aria-hidden="true" />
+                                <span>100% Matched</span>
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {po.convertedProjectCode ? (
+                              <button
+                                type="button"
+                                className="btn-primary sales-row-primary-btn"
+                                onClick={() => onNavigateToTab?.({ tab: 'projects', projectCode: po.convertedProjectCode })}
+                                title="Open in Projects Execution"
+                              >
+                                <Rocket size={11} aria-hidden="true" />
+                                <span>{po.convertedProjectCode} ↗</span>
+                              </button>
+                            ) : (
+                              <span className="status-pill pending" style={{ fontSize: '10.5px' }}>
+                                <span className="sales-status-dot" aria-hidden="true" />
+                                <span>{po.status}</span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL: BULK ASSIGN TEAM MEMBERS (Native <dialog> + Porcelain Light Contrast) */}
+      <NativeModalDialog
+        open={isBulkAssignOpen}
+        onClose={() => {
+          setIsBulkAssignOpen(false);
+          setBulkAssignMembers([]);
+        }}
+        ariaLabelledBy="bulk-assign-modal-title"
+        style={{ '--pdm-sub-width': '540px' } as React.CSSProperties}
+      >
+        <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <h3 id="bulk-assign-modal-title" style={{ margin: 0, fontSize: '16px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Users size={16} color="#c2410c" aria-hidden="true" />
+              <span>Bulk Assign Collaborative Team</span>
+            </h3>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+              Add team members to {selectedLeadIds.length} selected {selectedLeadIds.length === 1 ? 'inquiry' : 'inquiries'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="modal-close-btn"
+            aria-label="Close bulk assign dialog"
+            onClick={() => {
+              setIsBulkAssignOpen(false);
+              setBulkAssignMembers([]);
+            }}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ padding: '16px 22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="explain-banner">
+            <Users size={15} color="#c2410c" style={{ flexShrink: 0 }} aria-hidden="true" />
+            <span>
+              Selected colleagues will be added as collaborators across all {selectedLeadIds.length} inquiries without replacing existing primary owners.
+            </span>
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <span className="form-label" style={{ margin: 0, fontWeight: 600 }}>
+                Select Team Members ({bulkAssignMembers.length} selected)
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px' }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ color: '#c2410c', fontWeight: 600, padding: '2px 6px', fontSize: '11.5px' }}
+                  onClick={() => setBulkAssignMembers(assigneeOptions)}
+                >
+                  Select All
+                </button>
+                <span style={{ color: 'var(--text-light)' }} aria-hidden="true">|</span>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ color: 'var(--text-muted)', padding: '2px 6px', fontSize: '11.5px' }}
+                  onClick={() => setBulkAssignMembers([])}
+                >
+                  Clear
+                </button>
               </div>
             </div>
 
-            <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '12px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-              <button
-                className="btn-ghost"
-                onClick={() => {
-                  setIsBulkAssignOpen(false);
-                  setBulkAssignMembers([]);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                disabled={bulkAssignMembers.length === 0}
-                onClick={handleExecuteBulkAssign}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  opacity: bulkAssignMembers.length === 0 ? 0.5 : 1
-                }}
-              >
-                <Users size={14} />
-                <span>
-                  Apply to {selectedLeadIds.length} {selectedLeadIds.length === 1 ? 'Inquiry' : 'Inquiries'}
-                </span>
-              </button>
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr',
+              gap: '6px',
+              maxHeight: '260px',
+              overflowY: 'auto',
+              padding: '2px'
+            }}>
+              {assigneeOptions.map(person => {
+                const isSelected = bulkAssignMembers.includes(person);
+                const initials = person.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase();
+                return (
+                  <label
+                    key={person}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: isSelected ? '#fff4ec' : 'var(--bg-card-subtle)',
+                      border: isSelected ? '1px solid rgba(253, 103, 2, 0.38)' : '1px solid rgba(94, 32, 4, 0.08)',
+                      cursor: 'pointer',
+                      transition: 'background-color var(--transition-fast), border-color var(--transition-fast)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <span style={{
+                        width: '26px',
+                        height: '26px',
+                        borderRadius: '50%',
+                        background: isSelected ? '#c2410c' : '#f1e7e0',
+                        color: isSelected ? '#ffffff' : '#5e2004',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}>
+                        {initials}
+                      </span>
+                      <span style={{
+                        fontSize: '12.5px',
+                        fontWeight: isSelected ? 600 : 500,
+                        color: isSelected ? '#5e2004' : 'var(--text-main)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}>
+                        {person}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => {
+                        if (isSelected) {
+                          setBulkAssignMembers(bulkAssignMembers.filter(p => p !== person));
+                        } else {
+                          setBulkAssignMembers([...bulkAssignMembers, person]);
+                        }
+                      }}
+                      style={{ cursor: 'pointer', accentColor: '#c2410c', width: '15px', height: '15px', flexShrink: 0 }}
+                    />
+                  </label>
+                );
+              })}
             </div>
           </div>
         </div>
-      )}
 
-      {/* MODAL 1: ADD LEAD & RFQ SPECIFICATIONS */}
-      {isNewLeadOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewLeadOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>New Customer Inquiry</h3>
-                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Enter who the client is and what work they are asking for (* required)
-                </span>
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setIsBulkAssignOpen(false);
+              setBulkAssignMembers([]);
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-lime"
+            disabled={bulkAssignMembers.length === 0}
+            onClick={handleExecuteBulkAssign}
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>
+              Apply to {selectedLeadIds.length} {selectedLeadIds.length === 1 ? 'Inquiry' : 'Inquiries'}
+            </span>
+          </button>
+        </div>
+      </NativeModalDialog>
+
+      {/* MODAL 1: ADD LEAD & RFQ SPECIFICATIONS (Native <dialog>) */}
+      <NativeModalDialog
+        open={isNewLeadOpen}
+        onClose={() => setIsNewLeadOpen(false)}
+        ariaLabelledBy="new-inquiry-modal-title"
+        className="pdm-subdialog po-init-dialog sales-modal-md"
+        style={{ padding: 0 }}
+      >
+        <form
+          className="po-dialog-shell"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSaveLead(false);
+          }}
+        >
+          <div className="po-dialog-header">
+            <div className="po-header-lead">
+              <div className="po-header-icon">
+                <Sparkles size={18} aria-hidden="true" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div className="po-header-title-row">
+                  <h3
+                    id="new-inquiry-modal-title"
+                    className="modal-title"
+                    style={{ margin: 0, fontSize: '16px', color: '#2b1408' }}
+                  >
+                    New Customer Inquiry
+                  </h3>
+                  <AiStatusBadge aiStatus={inquiryAiStatus} tone="porcelain" />
+                </div>
+                <p className="po-header-subtitle">
+                  Enter client and requirement details below, or use Auto-Fill to extract from an RFQ file, email, or WhatsApp text.
+                </p>
               </div>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => resetNewInquiryModalFields(true)}
+                disabled={inquiryExtracting}
+                title="Clear uploaded file, pasted text, and all inquiry fields"
+                style={{
+                  fontSize: '11.5px',
+                  padding: '5px 11px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>Clear All</span>
+              </button>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close new inquiry dialog"
+                onClick={() => setIsNewLeadOpen(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
 
-            <div className="modal-body">
-              {leadCompanyName.trim() && leads.some(l => l.companyName.toLowerCase() === leadCompanyName.trim().toLowerCase()) && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', padding: '8px 12px', borderRadius: '8px', fontSize: '11.5px', marginBottom: '12px' }}>
-                  <AlertTriangle size={15} color="#d97706" style={{ flexShrink: 0 }} />
-                  <span>An active lead/RFQ already exists for <strong>{leadCompanyName.trim()}</strong>. Verify before creating a duplicate record.</span>
-                </div>
-              )}
-              {/* Row 1: Client & Vertical */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">Client / Company Name *</label>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <select
-                      className="form-select"
-                      style={{ maxWidth: '130px', fontSize: '11.5px' }}
-                      value={customers.some(c => c.companyName === leadCompanyName) ? leadCompanyName : ''}
-                      onChange={e => {
-                        const sel = customers.find(c => c.companyName === e.target.value);
-                        if (sel) {
-                          setLeadCompanyName(sel.companyName);
-                          setLeadContactPerson(sel.contactPerson);
-                          setLeadPhone(sel.phone);
-                          setLeadEmail(sel.email);
-                          setLeadVertical(sel.vertical);
-                        }
-                      }}
-                    >
-                      <option value="">-- Preset --</option>
-                      {customers.map(c => (
-                        <option key={c.id} value={c.companyName}>{c.companyName}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g. Larsen & Toubro Heavy..."
-                      value={leadCompanyName}
-                      onChange={e => setLeadCompanyName(e.target.value)}
-                    />
-                  </div>
-                </div>
+          <div className="po-dialog-body">
+            <AiDocumentIntakePanel
+              mode="compact-tabs"
+              accentTone="porcelain"
+              collapsible={true}
+              defaultCollapsed={true}
+              collapsedButtonLabel="Optional: Auto-Fill from Inquiry File, Email, or WhatsApp"
+              collapsedSubLabel="Drop a PDF/Excel/Image RFQ or paste customer text to pre-fill boxes below"
+              fileTabLabel="Upload Inquiry File"
+              pasteTabLabel="Paste Email / WhatsApp"
+              fileStepTitle="Upload Customer Inquiry / RFQ File"
+              dropzoneTitle="Drop inquiry file here, or browse from computer"
+              dropzoneDescription="PDF, Excel, Word, CSV, TXT, or Photo up to 25 MB"
+              pasteStepTitle="Paste Email or WhatsApp Inquiry Text"
+              pastePlaceholder="Paste customer email, WhatsApp inquiry, or BOQ snippet here..."
+              extractButtonLabel="Analyze Inquiry with AI"
+              attachedFile={inquiryAttachedFile}
+              onFileSelected={handleInquiryFileSelected}
+              onClearFile={() => setInquiryAttachedFile(null)}
+              rawPasteText={inquiryRawPasteText}
+              onPasteTextChange={setInquiryRawPasteText}
+              onExtractText={(text, sampleName) =>
+                void handleParseInquiryText(text, sampleName || 'Email_or_WhatsApp_Inquiry.txt')
+              }
+              samples={[
+                {
+                  label: 'Try extracting a sample informal WhatsApp inquiry',
+                  buttonLabel: 'Try WhatsApp Sample',
+                  text: `Hi team, this is Ramesh from Kirloskar Chakan Plant (+91 98220 55410, ramesh@kirloskar.in).\nNeed urgent quote for 2 Nos Heavy 5T EOT Crane Box Girder Fabrication (IS 2062 E250BR) + End Carriage CNC Boring.\nApprox budget 18.5L, target delivery 2026-12-20. Ref: KIR-ENQ-2026-88.`,
+                },
+              ]}
+              extracting={inquiryExtracting}
+              extractStatusMsg={inquiryExtractStatusMsg}
+              progressAriaLabel="Analyzing Customer Inquiry"
+              clearedNotice={inquiryClearedNotice}
+              diagnostics={
+                inquiryExtractionMeta
+                  ? {
+                      sourceFormat: inquiryExtractionMeta.sourceFormat,
+                      sourceFileName: inquiryExtractionMeta.sourceFileName,
+                      extractionEngine: inquiryExtractionMeta.extractionEngine,
+                      aiModelUsed: inquiryExtractionMeta.aiModelUsed,
+                      routingCategory: inquiryExtractionMeta.routingCategory,
+                      customerMatchedId: inquiryExtractionMeta.customerMatchedId,
+                      extractedFieldsCount: inquiryExtractionMeta.extractedFields.length,
+                      lineItemsCount: inquiryExtractionMeta.lineItems.length,
+                      missingFields: inquiryExtractionMeta.missingFields,
+                      understandingTitle: 'AI Inquiry Understanding:',
+                      understandingText:
+                        inquiryExtractionMeta.documentUnderstanding ||
+                        inquiryExtractionMeta.rfqUnderstanding,
+                      clarificationsTitle: 'Suggested Clarifications:',
+                      clarificationQuestions: inquiryExtractionMeta.clarificationQuestions,
+                      aiNotice: inquiryExtractionMeta.aiNotice,
+                    }
+                  : null
+              }
+            />
 
-                <div className="form-group">
-                  <label className="form-label">Business Vertical *</label>
+            {inquiryExtractedLineItems.length > 0 && (
+              <div className="po-inline-notice is-info">
+                <FileText size={15} color="#c2410c" aria-hidden="true" style={{ flexShrink: 0, marginTop: '1px' }} />
+                <div>
+                  <strong>
+                    {inquiryExtractedLineItems.length} BOQ Line Item(s) Ready for Quotation:
+                  </strong>{' '}
+                  {inquiryExtractedLineItems
+                    .slice(0, 4)
+                    .map((it) => `${it.description} (${it.qty} ${it.uom})`)
+                    .join(' · ')}
+                  {inquiryExtractedLineItems.length > 4
+                    ? ` · +${inquiryExtractedLineItems.length - 4} more`
+                    : ''}
+                </div>
+              </div>
+            )}
+
+            {leadCompanyName.trim() && leads.some(l => l.companyName.toLowerCase() === leadCompanyName.trim().toLowerCase()) && (
+              <div className="po-inline-notice">
+                <AlertTriangle size={15} color="#d97706" aria-hidden="true" style={{ flexShrink: 0, marginTop: '1px' }} />
+                <span>
+                  An active inquiry already exists for <strong>{leadCompanyName.trim()}</strong>. Check before creating a duplicate record.
+                </span>
+              </div>
+            )}
+
+            <section className="po-section-card" aria-labelledby="inq-sec-customer">
+              <div className="po-section-header">
+                <div className="po-section-title-group">
+                  <span className="po-section-num" aria-hidden="true">1</span>
+                  <h4 id="inq-sec-customer" className="po-section-title">
+                    Customer &amp; Contact Information
+                  </h4>
+                </div>
+                <p className="po-required-note">
+                  Fields marked <span className="po-required-star" aria-hidden="true">*</span> are required.
+                </p>
+              </div>
+
+              <div className="po-form-grid">
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-preset" className="po-field-label">
+                    Quick Pick Existing Customer
+                  </label>
                   <select
+                    id="new-inq-preset"
+                    className="form-select"
+                    value={customers.some(c => c.companyName === leadCompanyName) ? leadCompanyName : ''}
+                    onChange={e => {
+                      const sel = customers.find(c => c.companyName === e.target.value);
+                      if (sel) {
+                        setLeadCompanyName(sel.companyName);
+                        setLeadContactPerson(sel.contactPerson);
+                        setLeadPhone(sel.phone);
+                        setLeadEmail(sel.email);
+                        setLeadVertical(sel.vertical);
+                        if (sel.address) {
+                          setLeadLocation(sel.address);
+                          setInquiryCustomerAddress(sel.address);
+                        }
+                        if (sel.gstin) setInquiryCustomerGstin(sel.gstin);
+                      }
+                    }}
+                  >
+                    <option value="">-- Optional: Select Saved Customer --</option>
+                    {customers.map(c => (
+                      <option key={c.id} value={c.companyName}>{c.companyName}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-company" className="po-field-label">
+                    Client / Company Name <span className="po-required-star" aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="new-inq-company"
+                    type="text"
+                    required
+                    className="form-input"
+                    aria-invalid={(inquiryTouched.company || inquirySubmitAttempted) && !leadCompanyName.trim() ? 'true' : 'false'}
+                    aria-describedby={(inquiryTouched.company || inquirySubmitAttempted) && !leadCompanyName.trim() ? 'new-inq-company-err' : undefined}
+                    placeholder="e.g. Larsen & Toubro Heavy Engineering"
+                    value={leadCompanyName}
+                    onBlur={() => setInquiryTouched((prev) => ({ ...prev, company: true }))}
+                    onChange={e => setLeadCompanyName(e.target.value)}
+                  />
+                  {(inquiryTouched.company || inquirySubmitAttempted) && !leadCompanyName.trim() && (
+                    <span id="new-inq-company-err" className="po-field-error">
+                      Enter a client or company name to save this inquiry.
+                    </span>
+                  )}
+                </div>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-vertical" className="po-field-label">
+                    Business Vertical <span className="po-required-star" aria-hidden="true">*</span>
+                  </label>
+                  <select
+                    id="new-inq-vertical"
                     className="form-select"
                     value={leadVertical}
                     onChange={e => setLeadVertical(e.target.value as any)}
                   >
                     <option value="Civil Construction">Civil Construction</option>
-                    <option value="Machine Repair & Selling">Machine Repair & Selling</option>
+                    <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
                     <option value="Fabrication">Fabrication</option>
                     <option value="Machine Shop">Machine Shop</option>
                   </select>
                 </div>
-              </div>
 
-              {/* Row 2: Contact Person, Phone, Email, Plant Location */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">Contact Person</label>
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-location" className="po-field-label">
+                    Plant / Location
+                  </label>
                   <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. K. Rajasekaran"
-                    value={leadContactPerson}
-                    onChange={e => setLeadContactPerson(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Direct Phone</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="+91 98450 12890"
-                    value={leadPhone}
-                    onChange={e => setLeadPhone(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Official Email</label>
-                  <input
-                    type="email"
-                    className="form-input"
-                    placeholder="procurement@client.com"
-                    value={leadEmail}
-                    onChange={e => setLeadEmail(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Plant / Location</label>
-                  <input
+                    id="new-inq-location"
                     type="text"
                     className="form-input"
                     placeholder="e.g. Vadodara Heavy Plant"
@@ -2341,13 +3204,99 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     onChange={e => setLeadLocation(e.target.value)}
                   />
                 </div>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-contact" className="po-field-label">
+                    Contact Person
+                  </label>
+                  <input
+                    id="new-inq-contact"
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. K. Rajasekaran"
+                    value={leadContactPerson}
+                    onChange={e => setLeadContactPerson(e.target.value)}
+                  />
+                </div>
+
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-phone" className="po-field-label">
+                    Direct Phone
+                  </label>
+                  <input
+                    id="new-inq-phone"
+                    type="tel"
+                    className="form-input"
+                    placeholder="+91 98450 12890"
+                    value={leadPhone}
+                    onChange={e => setLeadPhone(e.target.value)}
+                  />
+                </div>
+
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-email" className="po-field-label">
+                    Official Email
+                  </label>
+                  <input
+                    id="new-inq-email"
+                    type="email"
+                    className="form-input"
+                    placeholder="procurement@client.com"
+                    value={leadEmail}
+                    onChange={e => setLeadEmail(e.target.value)}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="po-section-card" aria-labelledby="inq-sec-scope">
+              <div className="po-section-header">
+                <div className="po-section-title-group">
+                  <span className="po-section-num" aria-hidden="true">2</span>
+                  <h4 id="inq-sec-scope" className="po-section-title">
+                    Requirement, Value &amp; Assignment
+                  </h4>
+                </div>
+                <span className="po-section-hint">Technical scope, estimated deal value, and team owner</span>
               </div>
 
-              {/* Row 3: RFQ No, Title & Priority */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr 1fr', gap: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">RFQ / Tender Number</label>
+              <div className="po-form-grid">
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-title" className="po-field-label">
+                    RFQ Project Title
+                  </label>
+                  <ExpandableFieldWrap
+                    value={leadRfqTitle}
+                    label="RFQ Project Title"
+                    minExpandLength={44}
+                    onOpenEditor={() =>
+                      setInquiryExpandedTarget({
+                        id: 'new-inq-title',
+                        label: 'RFQ Project Title',
+                        subtitle: 'Review or edit the full project title for this customer inquiry.',
+                        value: leadRfqTitle,
+                        placeholder: 'e.g. 40mm Boiler Shell Rolling & Submerged Arc Welding',
+                        onApply: setLeadRfqTitle,
+                      })
+                    }
+                  >
+                    <input
+                      id="new-inq-title"
+                      type="text"
+                      className="form-input"
+                      placeholder="e.g. 40mm Boiler Shell Rolling & Submerged Arc Welding"
+                      value={leadRfqTitle}
+                      onChange={e => setLeadRfqTitle(e.target.value)}
+                    />
+                  </ExpandableFieldWrap>
+                </div>
+
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-rfq" className="po-field-label">
+                    RFQ / Tender No.
+                  </label>
                   <input
+                    id="new-inq-rfq"
                     type="text"
                     className="form-input"
                     placeholder="e.g. RFQ-LNT-2026-049"
@@ -2355,19 +3304,13 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     onChange={e => setLeadRfqNumber(e.target.value)}
                   />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">RFQ Project Title *</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. 40mm Boiler Shell Rolling & Submerged Arc Welding"
-                    value={leadRfqTitle}
-                    onChange={e => setLeadRfqTitle(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Priority Level</label>
+
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-priority" className="po-field-label">
+                    Priority Level
+                  </label>
                   <select
+                    id="new-inq-priority"
                     className="form-select"
                     value={leadPriority}
                     onChange={e => setLeadPriority(e.target.value as any)}
@@ -2378,42 +3321,73 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     <option value="Standard">Standard</option>
                   </select>
                 </div>
-              </div>
 
-              {/* Row 4: Technical Scope & Tolerance Specifications */}
-              <div className="form-group">
-                <label className="form-label">Detailed Technical Scope & Engineering Standards</label>
-                <textarea
-                  className="form-textarea"
-                  rows={3}
-                  placeholder="e.g. SA-516 Gr 70 boiler plate rolling, ultrasonic testing per ASME Sec VIII Div 1, dynamic bench testing..."
-                  value={leadTechnicalScope}
-                  onChange={e => setLeadTechnicalScope(e.target.value)}
-                />
-              </div>
+                <div className="po-field po-span-4">
+                  <label htmlFor="new-inq-scope" className="po-field-label">
+                    Detailed Technical Scope &amp; Engineering Standards
+                  </label>
+                  <ExpandableFieldWrap
+                    value={leadTechnicalScope}
+                    label="Detailed Technical Scope & Engineering Standards"
+                    multiline
+                    minExpandLength={90}
+                    onOpenEditor={() =>
+                      setInquiryExpandedTarget({
+                        id: 'new-inq-scope',
+                        label: 'Detailed Technical Scope & Engineering Standards',
+                        subtitle: 'Expand to read, split into bullets, or edit complete specifications and standards.',
+                        value: leadTechnicalScope,
+                        placeholder: 'e.g. SA-516 Gr 70 boiler plate rolling, ultrasonic testing per ASME Sec VIII Div 1...',
+                        multiline: true,
+                        onApply: setLeadTechnicalScope,
+                      })
+                    }
+                  >
+                    <textarea
+                      id="new-inq-scope"
+                      className="form-textarea rfq-autofit-textarea"
+                      rows={2}
+                      placeholder="e.g. SA-516 Gr 70 boiler plate rolling, ultrasonic testing per ASME Sec VIII Div 1, dynamic bench testing..."
+                      value={leadTechnicalScope}
+                      onChange={e => setLeadTechnicalScope(e.target.value)}
+                    />
+                  </ExpandableFieldWrap>
+                </div>
 
-              {/* Row 5: Essential Budget, Deadline & Person in Charge */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">Estimated Value (₹)</label>
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-value" className="po-field-label">
+                    Estimated Value (₹)
+                  </label>
                   <input
+                    id="new-inq-value"
                     type="number"
-                    className="form-input"
+                    className="form-input po-cell-num"
                     value={leadEstimatedValue}
                     onChange={e => setLeadEstimatedValue(Number(e.target.value))}
                   />
+                  <span className="po-field-hint tabular-nums">
+                    {formatExactInr(Number(leadEstimatedValue) || 0)}
+                  </span>
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Target Delivery Date</label>
+
+                <div className="po-field po-span-1">
+                  <label htmlFor="new-inq-delivery" className="po-field-label">
+                    Target Delivery Date
+                  </label>
                   <CrmDatePicker
+                    id="new-inq-delivery"
                     aria-label="Target Delivery Date"
                     value={leadTargetDeliveryDate}
                     onChange={setLeadTargetDeliveryDate}
                   />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Person in Charge *</label>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-owner" className="po-field-label">
+                    Person in Charge <span className="po-required-star" aria-hidden="true">*</span>
+                  </label>
                   <select
+                    id="new-inq-owner"
                     className="form-select"
                     value={leadOwner}
                     onChange={e => {
@@ -2431,14 +3405,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                 </div>
               </div>
 
-              {/* Optional Extras tucked neatly via progressive disclosure */}
               <details className="apple-inline-details">
-                <summary>Add source, drawing file &amp; extra team members (Optional)</summary>
+                <summary>Add inquiry source, drawing file &amp; extra team members (Optional)</summary>
                 <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">How did they reach us?</label>
+                  <div className="po-form-grid">
+                    <div className="po-field po-span-2">
+                      <label htmlFor="new-inq-source" className="po-field-label">
+                        How did they reach us?
+                      </label>
                       <select
+                        id="new-inq-source"
                         className="form-select"
                         value={leadSource}
                         onChange={e => setLeadSource(e.target.value)}
@@ -2450,8 +3426,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                         <option value="Strategic Partner Referral">Partner Referral</option>
                       </select>
                     </div>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">Drawing / Spec File</label>
+                    <div className="po-field po-span-2">
+                      <span className="po-field-label">Drawing / Spec File</span>
                       <FileAttachmentPicker
                         value={leadDrawingAttachedFile}
                         onChange={(meta) => {
@@ -2465,63 +3441,75 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     </div>
                   </div>
 
-                  {/* Team Assignment */}
-                  <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <label className="form-label" style={{ margin: 0, fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Users size={13} color="#059669" />
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      background: '#fdfaf8',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(94, 32, 4, 0.09)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: '8px',
+                        flexWrap: 'wrap',
+                        gap: '6px',
+                      }}
+                    >
+                      <span className="po-field-label" style={{ margin: 0 }}>
+                        <Users size={13} color="#c2410c" aria-hidden="true" />
                         <span>Team Members Involved ({leadAssignedTo.length})</span>
-                      </label>
-                      <span style={{ fontSize: '11px', color: '#64748b' }}>In charge: <strong style={{ color: '#15803d' }}>{leadOwner}</strong></span>
+                      </span>
+                      <span style={{ fontSize: '11px', color: '#6f5243' }}>
+                        In charge: <strong style={{ color: '#5e2004' }}>{leadOwner}</strong>
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px' }}>
                       {assigneeOptions.map(person => {
                         const isSelected = leadAssignedTo.includes(person);
                         const isPrimary = leadOwner === person;
                         return (
-                          <div
-                            key={person}
-                            onClick={() => {
-                              let updated: string[];
-                              if (isSelected) {
-                                if (leadAssignedTo.length === 1) return;
-                                updated = leadAssignedTo.filter(p => p !== person);
-                              } else {
-                                updated = [...leadAssignedTo, person];
-                              }
-                              setLeadAssignedTo(updated);
-                              if (!updated.includes(leadOwner)) {
-                                setLeadOwner(updated[0] || 'Unassigned');
-                              }
-                            }}
-                            style={{
-                              padding: '3px 10px',
-                              borderRadius: '9999px',
-                              fontSize: '11px',
-                              fontWeight: isPrimary ? 700 : 500,
-                              background: isSelected ? (isPrimary ? '#dcfce7' : '#f0fdf4') : '#ffffff',
-                              color: isSelected ? (isPrimary ? '#14532d' : '#15803d') : '#64748b',
-                              border: isSelected ? (isPrimary ? '1.5px solid #16a34a' : '1px solid #86efac') : '1px solid #cbd5e1',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              transition: 'all 0.15s ease'
-                            }}
-                          >
-                            {isPrimary && <span>★</span>}
-                            <span>{person}</span>
+                          <div key={person} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <button
+                              type="button"
+                              className={`po-team-chip${isPrimary ? ' is-lead' : ''}`}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                let updated: string[];
+                                if (isSelected) {
+                                  if (leadAssignedTo.length === 1) return;
+                                  updated = leadAssignedTo.filter(p => p !== person);
+                                } else {
+                                  updated = [...leadAssignedTo, person];
+                                }
+                                setLeadAssignedTo(updated);
+                                if (!updated.includes(leadOwner)) {
+                                  setLeadOwner(updated[0] || 'Unassigned');
+                                }
+                              }}
+                            >
+                              {isPrimary && <span aria-hidden="true">★</span>}
+                              <span>{person}</span>
+                            </button>
                             {isSelected && !isPrimary && (
-                              <span
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setLeadOwner(person);
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                onClick={() => setLeadOwner(person)}
+                                title={`Make ${person} the lead owner`}
+                                style={{
+                                  fontSize: '10.5px',
+                                  padding: '3px 7px',
+                                  color: '#9a3412',
+                                  border: '1px solid rgba(194, 65, 12, 0.22)',
+                                  borderRadius: '999px',
                                 }}
-                                title="Make Lead"
-                                style={{ color: '#0284c7', fontSize: '9.5px', textDecoration: 'underline', marginLeft: '4px' }}
                               >
-                                Set Lead
-                              </span>
+                                Make Lead
+                              </button>
                             )}
                           </div>
                         );
@@ -2530,20 +3518,41 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                   </div>
                 </div>
               </details>
-            </div>
+            </section>
+          </div>
 
-            <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsNewLeadOpen(false)}>
+          <div className="po-footer-bar">
+            <div className="po-footer-status" role="status" aria-live="polite">
+              {!leadCompanyName.trim()
+                ? 'Enter Client / Company Name * to save this inquiry.'
+                : 'Ready to save inquiry or jump straight to pricing quote.'}
+            </div>
+            <div className="po-footer-actions">
+              <button type="button" className="btn-secondary" onClick={() => setIsNewLeadOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-lime" onClick={handleSaveLead}>
-                <Plus size={14} />
+              <button type="submit" className="btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                <Plus size={14} aria-hidden="true" />
                 <span>Save Inquiry</span>
+              </button>
+              <button
+                type="button"
+                className="btn-lime"
+                onClick={() => handleSaveLead(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <span>Save &amp; Prepare Quote</span>
+                <ArrowRight size={14} aria-hidden="true" />
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </form>
+      </NativeModalDialog>
+
+      <FieldTextEditorDialog
+        target={inquiryExpandedTarget}
+        onClose={() => setInquiryExpandedTarget(null)}
+      />
 
       {/* MODAL 2: COMPREHENSIVE LEAD INSPECTION & MANAGEMENT POPUP */}
       {selectedLeadForManage && (() => {
@@ -5189,21 +6198,35 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
         );
       })()}
 
-      {/* MODAL 5: CREATE REVISION */}
-      {isRevisionOpen && selectedQuoteForRev && (
-        <div className="modal-backdrop" onClick={() => setIsRevisionOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '500px' }} onClick={e => e.stopPropagation()}>
+      {/* MODAL 5: CREATE REVISION (Native <dialog>) */}
+      <NativeModalDialog
+        open={Boolean(isRevisionOpen && selectedQuoteForRev)}
+        onClose={() => setIsRevisionOpen(false)}
+        ariaLabelledBy="create-revision-modal-title"
+        style={{ '--pdm-sub-width': '500px' } as React.CSSProperties}
+      >
+        {selectedQuoteForRev && (
+          <>
             <div className="modal-header">
-              <h3>Create Revision for {selectedQuoteForRev.quotationNumber}</h3>
+              <h3 id="create-revision-modal-title">Create Revision for {selectedQuoteForRev.quotationNumber}</h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close revision dialog"
+                onClick={() => setIsRevisionOpen(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
             <div className="modal-body">
               <div className="explain-banner">
-                <span>Creating Rev {selectedQuoteForRev.revisionNumber + 1}. The previous version will be preserved permanently in the immutable audit trail.</span>
+                <span>Creating Rev {selectedQuoteForRev.revisionNumber + 1}. The previous version stays saved in version history.</span>
               </div>
 
               <div className="form-group">
-                <label className="form-label">Revision Reason / Change Note</label>
+                <label htmlFor="sales-rev-note" className="form-label">Revision Reason / Change Note</label>
                 <textarea
+                  id="sales-rev-note"
                   className="form-textarea"
                   rows={3}
                   placeholder="e.g. Revised pricing by -₹50,000 following client negotiation on payment terms"
@@ -5213,8 +6236,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               </div>
 
               <div className="form-group">
-                <label className="form-label">Price Adjustment (₹, positive or negative)</label>
+                <label htmlFor="sales-rev-adj" className="form-label">Price Adjustment (₹, positive or negative)</label>
                 <input
+                  id="sales-rev-adj"
                   type="number"
                   className="form-input"
                   value={revPriceAdjustment}
@@ -5223,16 +6247,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsRevisionOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsRevisionOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-lime" onClick={handleCreateRevision}>
+              <button type="button" className="btn-lime" onClick={handleCreateRevision}>
                 Publish Revision
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </NativeModalDialog>
 
       {/* Print PDF Quotation Modal */}
       <PrintQuotationModal
@@ -5322,51 +6346,69 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
         }}
       />
 
-      {/* MODAL 6: QUOTATION OUTCOME TRACKING */}
-      {isOutcomeModalOpen && selectedQuoteForOutcome && (
-        <div className="modal-backdrop" onClick={() => setIsOutcomeModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+      {/* MODAL 6: QUOTATION OUTCOME TRACKING (Native <dialog>) */}
+      <NativeModalDialog
+        open={Boolean(isOutcomeModalOpen && selectedQuoteForOutcome)}
+        onClose={() => setIsOutcomeModalOpen(false)}
+        ariaLabelledBy="outcome-modal-title"
+        style={{ '--pdm-sub-width': '500px' } as React.CSSProperties}
+      >
+        {selectedQuoteForOutcome && (
+          <>
             <div className="modal-header">
               <div>
-                <h3>Record Commercial Outcome: {selectedQuoteForOutcome.quotationNumber}</h3>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {selectedQuoteForOutcome.customerName} • ₹{(selectedQuoteForOutcome.totalAmount / 100000).toFixed(2)} Lakh
+                <h3 id="outcome-modal-title">Record Outcome: {selectedQuoteForOutcome.versionCode || selectedQuoteForOutcome.quotationNumber}</h3>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {selectedQuoteForOutcome.customerName} · {formatCompactInr(selectedQuoteForOutcome.totalAmount)}
                 </span>
               </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close outcome dialog"
+                onClick={() => setIsOutcomeModalOpen(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
 
             <div className="modal-body">
               <div className="form-group">
-                <label className="form-label">Deal Outcome</label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <span className="form-label">Deal Outcome</span>
+                <div style={{ display: 'flex', gap: '8px' }} role="group" aria-label="Choose deal outcome">
                   <button
                     type="button"
-                    className={`btn-secondary ${outcomeStatus === 'Accepted' ? 'btn-primary' : ''}`}
-                    style={{ flex: 1, padding: '7px', justifyContent: 'center' }}
+                    aria-pressed={outcomeStatus === 'Accepted'}
+                    className={outcomeStatus === 'Accepted' ? 'btn-primary' : 'btn-secondary'}
+                    style={{ flex: 1, padding: '8px', justifyContent: 'center' }}
                     onClick={() => {
                       setOutcomeStatus('Accepted');
                       setOutcomeReason('Superior technical engineering proposal & Bilz vibration isolation guarantee');
                     }}
                   >
-                    <ThumbsUp size={13} /> Won / Accepted
+                    <ThumbsUp size={13} aria-hidden="true" />
+                    <span>Won / Accepted</span>
                   </button>
                   <button
                     type="button"
-                    className={`btn-secondary ${outcomeStatus === 'Lost' ? 'btn-danger' : ''}`}
-                    style={{ flex: 1, padding: '7px', justifyContent: 'center' }}
+                    aria-pressed={outcomeStatus === 'Lost'}
+                    className={outcomeStatus === 'Lost' ? 'btn-danger' : 'btn-secondary'}
+                    style={{ flex: 1, padding: '8px', justifyContent: 'center' }}
                     onClick={() => {
                       setOutcomeStatus('Lost');
                       setOutcomeReason('Customer opted for competitor with lower quote');
                     }}
                   >
-                    <ThumbsDown size={13} /> Lost / Shelved
+                    <ThumbsDown size={13} aria-hidden="true" />
+                    <span>Lost / Shelved</span>
                   </button>
                 </div>
               </div>
 
               <div className="form-group">
-                <label className="form-label">Audit Reason & Justification</label>
+                <label htmlFor="sales-outcome-preset" className="form-label">Reason &amp; Notes</label>
                 <select
+                  id="sales-outcome-preset"
                   className="form-select"
                   style={{ marginBottom: '6px' }}
                   value={outcomeReason}
@@ -5375,7 +6417,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                   {outcomeStatus === 'Accepted' ? (
                     <>
                       <option value="Superior technical engineering proposal & Bilz vibration isolation guarantee">
-                        Superior technical engineering proposal & Bilz vibration isolation guarantee
+                        Superior technical engineering proposal &amp; Bilz vibration isolation guarantee
                       </option>
                       <option value="Turnkey capability (Civil + Heavy Machining + Shifting)">
                         Turnkey capability (Civil + Heavy Machining + Shifting)
@@ -5400,6 +6442,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                 </select>
 
                 <textarea
+                  aria-label="Outcome details and notes"
                   className="form-textarea"
                   rows={2}
                   value={outcomeReason}
@@ -5410,50 +6453,17 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             </div>
 
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsOutcomeModalOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsOutcomeModalOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-lime" onClick={handleSaveOutcome}>
+              <button type="button" className="btn-lime" onClick={handleSaveOutcome}>
                 {outcomeStatus === 'Accepted' ? 'Save & Open Customer PO Gate →' : 'Save Deal Outcome'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </NativeModalDialog>
 
-      {/* Floating Quick Add Lead Button (Inspired by Shrawello CRM FAB) */}
-      <button
-        style={{
-          position: 'fixed',
-          bottom: '28px',
-          right: '28px',
-          width: '46px',
-          height: '46px',
-          borderRadius: '16px',
-          background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
-          color: '#ffffff',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxShadow: '0 8px 24px rgba(124, 58, 237, 0.35)',
-          border: 'none',
-          cursor: 'pointer',
-          zIndex: 90,
-          transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
-        }}
-        onClick={handleOpenAddLead}
-        title="Quick Add Lead / RFQ"
-        onMouseEnter={e => {
-          e.currentTarget.style.transform = 'scale(1.08)';
-          e.currentTarget.style.boxShadow = '0 10px 28px rgba(124, 58, 237, 0.45)';
-        }}
-        onMouseLeave={e => {
-          e.currentTarget.style.transform = 'scale(1)';
-          e.currentTarget.style.boxShadow = '0 8px 24px rgba(124, 58, 237, 0.35)';
-        }}
-      >
-        <Plus size={22} strokeWidth={2.5} />
-      </button>
       {/* Universal File & Lightbox Preview Modal */}
       <FilePreviewModal
         file={viewingFilePreview}

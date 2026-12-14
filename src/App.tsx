@@ -6,6 +6,7 @@ import { Sidebar, NavTab } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { LandingPage } from './modules/LandingPage';
 import { ToastProvider } from './components/ui/ToastContext';
+import { LigentLoader } from './components/ui/LigentLoader';
 import { industrialStore } from './services/store';
 import { canAccessTab, getRolePolicy } from './services/rbac';
 import { fetchSessionStatus, fetchWorkspaceState, signOutStaff } from './services/authClient';
@@ -93,23 +94,12 @@ function resolveViewFromLocation(): AppView {
   return 'landing';
 }
 
-const WorkspaceFallback: React.FC<{ label?: string }> = ({ label = 'Loading workspace...' }) => (
-  <div
-    role="status"
-    aria-live="polite"
-    style={{
-      minHeight: '50dvh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      color: '#475569',
-      fontSize: '0.9rem',
-      fontWeight: 500,
-      background: '#f6f8fa',
-    }}
-  >
-    {label}
-  </div>
+const WorkspaceFallback: React.FC<{
+  label?: string;
+  variant?: 'fullscreen' | 'panel';
+  showBrandTitle?: boolean;
+}> = ({ label = 'Loading workspace...', variant = 'fullscreen', showBrandTitle }) => (
+  <LigentLoader label={label} variant={variant} showBrandTitle={showBrandTitle} />
 );
 
 export const App: React.FC = () => {
@@ -388,7 +378,36 @@ export const App: React.FC = () => {
           Skip to main content
         </a>
 
-        {/* Sidebar Navigation + Mobile Drawer */}
+        {/* Unified Top Navigation Bar (Brand + 4 Big Folders + Tools) */}
+        <TopHeader
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            handleNavigate(tab);
+            setIsMobileMenuOpen(false);
+          }}
+          onOpenDemoTour={() => {
+            setIsMobileMenuOpen(false);
+            setIsDemoTourOpen(true);
+          }}
+          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+          isMobileMenuOpen={isMobileMenuOpen}
+          onSearch={(query) => {
+            if (query.trim().length > 0 && activeTab === 'dashboard') {
+              handleNavigate('inventory');
+            }
+          }}
+          onOpenSearchPalette={() => setIsSearchPaletteOpen(true)}
+          onOpenNotifications={() => handleNavigate('inbox')}
+          onOpenQuickAction={() => setIsQuickActionOpen(true)}
+          onOpenStaffManagement={canAccessTab(currentRole, 'staff') ? () => handleNavigate('staff') : undefined}
+          onOpenChangePassword={() => setIsChangePasswordOpen(true)}
+          onNavigateToHome={() => navigateToView('landing')}
+          onLogout={() => {
+            void handleLogout();
+          }}
+        />
+
+        {/* Accessible Mobile Navigation Drawer (<dialog>) */}
         <Sidebar
           activeTab={activeTab}
           onSelectTab={(tab) => {
@@ -409,30 +428,16 @@ export const App: React.FC = () => {
 
         {/* Main Content Workspace */}
         <main id="main-workspace" className="main-content" tabIndex={-1}>
-          {/* Top Header with Search and Authenticated Profile Menu */}
-          <TopHeader
-            pageTitle={currentMeta.title}
-            pageSubtitle={currentMeta.subtitle}
-            onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-            isMobileMenuOpen={isMobileMenuOpen}
-            onSearch={(query) => {
-              if (query.trim().length > 0 && activeTab === 'dashboard') {
-                handleNavigate('inventory');
-              }
-            }}
-            onOpenSearchPalette={() => setIsSearchPaletteOpen(true)}
-            onOpenNotifications={() => handleNavigate('inbox')}
-            onOpenQuickAction={() => setIsQuickActionOpen(true)}
-            onOpenStaffManagement={canAccessTab(currentRole, 'staff') ? () => handleNavigate('staff') : undefined}
-            onOpenChangePassword={() => setIsChangePasswordOpen(true)}
-            onNavigateToHome={() => navigateToView('landing')}
-            onLogout={() => {
-              void handleLogout();
-            }}
-          />
+          {/* Page Title & Subtitle Strip */}
+          <div className="workspace-page-header">
+            <div className="page-heading-group">
+              <h1 className="page-title">{currentMeta.title}</h1>
+              <span className="page-subheading">{currentMeta.subtitle}</span>
+            </div>
+          </div>
 
           {/* Dynamic View Display (Strictly Guarded by Role Policy & Lazy-Loaded) */}
-          <Suspense fallback={<WorkspaceFallback label="Loading module..." />}>
+          <Suspense fallback={<WorkspaceFallback label="Loading module..." variant="panel" showBrandTitle={false} />}>
             {(activeTab === 'dashboard' || !canAccessTab(currentRole, activeTab as NavigationTab)) && (
               <DashboardView
                 onOpenDirectorBriefing={() => {

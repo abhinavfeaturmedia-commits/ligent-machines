@@ -4,6 +4,7 @@ import { NativeModalDialog } from './project-detail/NativeModalDialog';
 import { CrmDatePicker } from './ui/CrmDatePicker';
 import { CustomerInvoice, CustomerPaymentRecord, InvoiceLineItem, Project } from '../types';
 import { industrialStore } from '../services/store';
+import { computeDocumentTaxSummary, resolveGstStateInfo } from '../utils/documentFormatting';
 
 export const CustomerInvoiceBuilderModal: React.FC<{
   open: boolean;
@@ -18,13 +19,32 @@ export const CustomerInvoiceBuilderModal: React.FC<{
   const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState(new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0]);
   const [paymentTerms, setPaymentTerms] = useState('');
+  const [poNumber, setPoNumber] = useState('');
+  const [poDate, setPoDate] = useState('');
   const [challanNo, setChallanNo] = useState('');
+  const [challanDate, setChallanDate] = useState('');
+  const [deliveryDetails, setDeliveryDetails] = useState('');
+  const [kindAttn, setKindAttn] = useState('');
+  const [copyLabel, setCopyLabel] = useState<'ORIGINAL FOR RECIPIENT' | 'DUPLICATE FOR TRANSPORTER' | 'TRIPLICATE FOR SUPPLIER'>('ORIGINAL FOR RECIPIENT');
+  const [sameAsBuyer, setSameAsBuyer] = useState(true);
+  const [consigneeName, setConsigneeName] = useState('');
+  const [consigneeAddress, setConsigneeAddress] = useState('');
+  const [consigneeGstin, setConsigneeGstin] = useState('');
+  const [consigneeStateCode, setConsigneeStateCode] = useState('27');
   const [adjustmentsAmount, setAdjustmentsAmount] = useState(0);
   const [adjustmentNote, setAdjustmentNote] = useState('');
   const [lines, setLines] = useState<Array<Omit<InvoiceLineItem, 'id' | 'taxableAmount' | 'taxAmount' | 'totalAmount'>>>([]);
   const [error, setError] = useState('');
 
   const targetProj: Project | undefined = projects.find(p => p.code === selectedProjCode || p.id === selectedProjCode);
+  const sysSettings = industrialStore.getSystemSettings();
+  const customers = industrialStore.getCustomers();
+  const matchedCustomer = targetProj
+    ? customers.find(
+        c => c.companyName.toLowerCase() === targetProj.customerName.toLowerCase() ||
+          targetProj.customerName.toLowerCase().includes(c.companyName.toLowerCase())
+      )
+    : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -36,7 +56,15 @@ export const CustomerInvoiceBuilderModal: React.FC<{
   useEffect(() => {
     if (!open || !targetProj) return;
     const po = industrialStore.getCustomerPOs().find(p => p.id === targetProj.customerPoId || p.poNumber === targetProj.poNumber);
-    setPaymentTerms(po?.paymentTerms || 'Net 30 Days');
+    setPaymentTerms(po?.paymentTerms || matchedCustomer?.paymentTerms || 'Net 30 Days');
+    setPoNumber(targetProj.poNumber || po?.poNumber || '');
+    setPoDate(po?.poDate || '');
+    setKindAttn(matchedCustomer?.contactPerson || po?.contactPerson || '');
+    setConsigneeName(targetProj.customerName);
+    setConsigneeAddress(matchedCustomer?.shippingAddress || matchedCustomer?.address || po?.customerAddress || '');
+    setConsigneeGstin(matchedCustomer?.gstin || po?.customerGstin || '');
+    setConsigneeStateCode(resolveGstStateInfo(matchedCustomer?.gstin || po?.customerGstin, matchedCustomer?.stateCode).code);
+    setSameAsBuyer(!matchedCustomer?.shippingAddress);
     if (invoiceType === 'Final Invoice') {
       const priorPaid = industrialStore
         .getAllInvoices()
@@ -55,15 +83,21 @@ export const CustomerInvoiceBuilderModal: React.FC<{
       setAdjustmentNote('');
     }
 
+    const defaultHsn =
+      targetProj.vertical === 'Civil Construction' ? '995413' :
+      targetProj.vertical === 'Machine Repair & Selling' ? '998717' :
+      targetProj.vertical === 'Fabrication' ? '998898' : '998719';
+
     if (targetProj.poLineItems && targetProj.poLineItems.length > 0) {
       setLines(
         targetProj.poLineItems.map(li => ({
           poLineItemId: li.id,
           description: li.description,
-          hsnSac: '8466',
+          hsnSac: defaultHsn,
           uom: li.uom,
           qty: li.qty,
           rate: li.contractRate,
+          discountPercent: 0,
           taxRate: 18,
         }))
       );
@@ -71,19 +105,29 @@ export const CustomerInvoiceBuilderModal: React.FC<{
       setLines([
         {
           description: `${targetProj.name} — Billing Milestone`,
-          hsnSac: '8466',
+          hsnSac: defaultHsn,
           uom: 'Lot',
           qty: 1,
           rate: Math.round((targetProj.poValue || targetProj.budgetApproved) / 1.18),
+          discountPercent: 0,
           taxRate: 18,
         },
       ]);
     }
   }, [open, targetProj?.id, invoiceType]);
 
-  const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
-  const taxTotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0) * ((Number(l.taxRate) || 0) / 100), 0);
-  const netPayable = Math.max(0, subtotal + taxTotal + (Number(adjustmentsAmount) || 0));
+  const sellerState = resolveGstStateInfo(sysSettings.companyGstin, sysSettings.stateCode, sysSettings.stateName, '27');
+  const buyerState = resolveGstStateInfo(matchedCustomer?.gstin, matchedCustomer?.stateCode, matchedCustomer?.stateName, sellerState.code);
+  const taxSummary = computeDocumentTaxSummary(
+    lines.map(l => ({ qty: l.qty, rate: l.rate, discountPercent: l.discountPercent, taxRate: l.taxRate })),
+    sellerState.code,
+    buyerState.code,
+    0,
+    adjustmentsAmount
+  );
+  const subtotal = taxSummary.taxableSubtotal;
+  const taxTotal = taxSummary.totalTax;
+  const netPayable = taxSummary.grandTotal;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,6 +138,7 @@ export const CustomerInvoiceBuilderModal: React.FC<{
     const res = industrialStore.createCustomerInvoice({
       projectIdOrCode: targetProj.id,
       invoiceType,
+      copyLabel,
       milestoneTitle: milestoneTitle.trim() || 'Milestone Invoice',
       lineItems: lines.filter(l => l.description.trim() && l.qty > 0),
       issueDate,
@@ -101,7 +146,20 @@ export const CustomerInvoiceBuilderModal: React.FC<{
       adjustmentsAmount: Number(adjustmentsAmount) || 0,
       adjustmentNote: adjustmentNote.trim() || undefined,
       paymentTerms: paymentTerms.trim(),
+      poNumber: poNumber.trim() || undefined,
+      poDate: poDate || undefined,
       challanNo: challanNo.trim() || undefined,
+      challanDate: challanDate || undefined,
+      deliveryDetails: deliveryDetails.trim() || undefined,
+      kindAttn: kindAttn.trim() || undefined,
+      ...(sameAsBuyer
+        ? {}
+        : {
+            consigneeName: consigneeName.trim() || targetProj.customerName,
+            consigneeAddress: consigneeAddress.trim(),
+            consigneeGstin: consigneeGstin.trim(),
+            consigneeStateCode: consigneeStateCode.trim()
+          })
     });
     if (!res.success || !res.invoice) {
       setError(res.message);
@@ -167,9 +225,60 @@ export const CustomerInvoiceBuilderModal: React.FC<{
               <input id="cib-terms" className="form-input" value={paymentTerms} onChange={e => setPaymentTerms(e.target.value)} />
             </div>
             <div>
-              <label htmlFor="cib-dc" className="form-label">Delivery Challan Ref</label>
-              <input id="cib-dc" className="form-input" value={challanNo} onChange={e => setChallanNo(e.target.value)} placeholder="DC-2026-..." />
+              <label htmlFor="cib-copy" className="form-label">Copy Designation</label>
+              <select id="cib-copy" className="form-select" value={copyLabel} onChange={e => setCopyLabel(e.target.value as any)}>
+                <option value="ORIGINAL FOR RECIPIENT">ORIGINAL FOR RECIPIENT</option>
+                <option value="DUPLICATE FOR TRANSPORTER">DUPLICATE FOR TRANSPORTER</option>
+                <option value="TRIPLICATE FOR SUPPLIER">TRIPLICATE FOR SUPPLIER</option>
+              </select>
             </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+            <div>
+              <label htmlFor="cib-po" className="form-label">Customer P.O. No.</label>
+              <input id="cib-po" className="form-input" value={poNumber} onChange={e => setPoNumber(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="cib-podate" className="form-label">P.O. Date</label>
+              <CrmDatePicker id="cib-podate" value={poDate} onChange={setPoDate} />
+            </div>
+            <div>
+              <label htmlFor="cib-attn" className="form-label">Kind Attn.</label>
+              <input id="cib-attn" className="form-input" value={kindAttn} onChange={e => setKindAttn(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="cib-dc" className="form-label">Challan No.</label>
+              <input id="cib-dc" className="form-input" value={challanNo} onChange={e => setChallanNo(e.target.value)} placeholder="172" />
+            </div>
+            <div>
+              <label htmlFor="cib-dcdate" className="form-label">Challan Date</label>
+              <CrmDatePicker id="cib-dcdate" value={challanDate} onChange={setChallanDate} />
+            </div>
+            <div>
+              <label htmlFor="cib-deliv" className="form-label">Delivery / Transport Ref</label>
+              <input id="cib-deliv" className="form-input" value={deliveryDetails} onChange={e => setDeliveryDetails(e.target.value)} placeholder="By Road / Vehicle No." />
+            </div>
+          </div>
+
+          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
+                Consignee (Ship-To) Details · {taxSummary.isLocal ? 'SC-GST (Local)' : 'IGST (Interstate)'}
+              </span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={sameAsBuyer} onChange={e => setSameAsBuyer(e.target.checked)} />
+                <span>Consignee same as Buyer ({targetProj?.customerName})</span>
+              </label>
+            </div>
+            {!sameAsBuyer && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.6fr 1.6fr', gap: '8px', marginTop: '8px' }}>
+                <input className="form-input" placeholder="Consignee Company" value={consigneeName} onChange={e => setConsigneeName(e.target.value)} />
+                <input className="form-input" placeholder="Consignee GSTIN" value={consigneeGstin} onChange={e => setConsigneeGstin(e.target.value.toUpperCase())} />
+                <input className="form-input" placeholder="State Code" value={consigneeStateCode} onChange={e => setConsigneeStateCode(e.target.value)} />
+                <input className="form-input" placeholder="Ship-To Site Address" value={consigneeAddress} onChange={e => setConsigneeAddress(e.target.value)} />
+              </div>
+            )}
           </div>
 
           {/* Line Items */}
@@ -180,7 +289,7 @@ export const CustomerInvoiceBuilderModal: React.FC<{
                 type="button"
                 className="btn-ghost"
                 style={{ fontSize: '11.5px', padding: '4px 10px' }}
-                onClick={() => setLines(prev => [...prev, { description: '', hsnSac: '8466', uom: 'Nos', qty: 1, rate: 0, taxRate: 18 }])}
+                onClick={() => setLines(prev => [...prev, { description: '', hsnSac: '998717', uom: 'NOS', qty: 1, rate: 0, discountPercent: 0, taxRate: 18 }])}
               >
                 <Plus size={13} /> Add Line
               </button>
@@ -188,11 +297,11 @@ export const CustomerInvoiceBuilderModal: React.FC<{
             <div className="responsive-table-region" tabIndex={0} role="region" aria-label="Invoice Line Items">
               <table className="data-table" style={{ fontSize: '11.5px' }}>
                 <thead>
-                  <tr><th>Description</th><th style={{ width: '80px' }}>HSN/SAC</th><th style={{ width: '68px' }}>Qty</th><th style={{ width: '65px' }}>UOM</th><th style={{ width: '110px' }}>Rate (₹)</th><th style={{ width: '65px' }}>GST %</th><th style={{ width: '110px', textAlign: 'right' }}>Total</th><th style={{ width: '32px' }}></th></tr>
+                  <tr><th>Description</th><th style={{ width: '76px' }}>HSN/SAC</th><th style={{ width: '64px' }}>Qty</th><th style={{ width: '60px' }}>UOM</th><th style={{ width: '100px' }}>Rate (₹)</th><th style={{ width: '58px' }}>Dis%</th><th style={{ width: '58px' }}>GST %</th><th style={{ width: '100px', textAlign: 'right' }}>Total</th><th style={{ width: '32px' }}></th></tr>
                 </thead>
                 <tbody>
                   {lines.map((li, idx) => {
-                    const rowTaxable = (Number(li.qty) || 0) * (Number(li.rate) || 0);
+                    const rowTaxable = (Number(li.qty) || 0) * (Number(li.rate) || 0) * (1 - (Number(li.discountPercent) || 0) / 100);
                     const rowTot = rowTaxable * (1 + (Number(li.taxRate) || 0) / 100);
                     return (
                       <tr key={idx}>
@@ -200,8 +309,9 @@ export const CustomerInvoiceBuilderModal: React.FC<{
                         <td><input className="form-input" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.hsnSac} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, hsnSac: e.target.value } : x))} /></td>
                         <td><input type="number" step="any" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.qty} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, qty: Number(e.target.value) } : x))} /></td>
                         <td><input className="form-input" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.uom} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, uom: e.target.value } : x))} /></td>
-                        <td><input type="number" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.rate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, rate: Number(e.target.value) } : x))} /></td>
-                        <td><input type="number" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.taxRate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, taxRate: Number(e.target.value) } : x))} /></td>
+                        <td><input type="number" step="any" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.rate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, rate: Number(e.target.value) } : x))} /></td>
+                        <td><input type="number" min={0} max={100} step="any" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.discountPercent || 0} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, discountPercent: Number(e.target.value) } : x))} /></td>
+                        <td><input type="number" step="any" className="form-input tabular-nums" style={{ padding: '4px 6px', fontSize: '11.5px' }} value={li.taxRate} onChange={e => setLines(prev => prev.map((x, i) => i === idx ? { ...x, taxRate: Number(e.target.value) } : x))} /></td>
                         <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700 }}>₹{rowTot.toLocaleString('en-IN')}</td>
                         <td>
                           <button type="button" onClick={() => setLines(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626' }}>

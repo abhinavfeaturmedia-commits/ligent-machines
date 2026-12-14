@@ -130,6 +130,20 @@ export async function ensureAppSchema(): Promise<void> {
         ip_address TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS erp_ai_settings (
+        id TEXT PRIMARY KEY DEFAULT 'default',
+        openrouter_api_key TEXT NOT NULL DEFAULT '',
+        selected_model TEXT NOT NULL DEFAULT 'google/gemma-4-31b-it:free',
+        routing_mode TEXT NOT NULL DEFAULT 'auto_by_file',
+        free_models_only BOOLEAN NOT NULL DEFAULT TRUE,
+        auto_extract_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        updated_by TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE erp_ai_settings
+        ADD COLUMN IF NOT EXISTS routing_mode TEXT NOT NULL DEFAULT 'auto_by_file';
     `);
   })().catch((err) => {
     schemaReadyPromise = null;

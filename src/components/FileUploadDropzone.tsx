@@ -12,6 +12,7 @@ export interface FileUploadDropzoneProps {
   accept?: string;
   maxSizeMB?: number;
   disabled?: boolean;
+  compact?: boolean;
   style?: React.CSSProperties;
 }
 
@@ -25,6 +26,7 @@ export const FileUploadDropzone: React.FC<FileUploadDropzoneProps> = ({
   accept = '.pdf,.dwg,.dxf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.doc,.docx,.step,.stp',
   maxSizeMB = 25,
   disabled = false,
+  compact = false,
   style
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -118,6 +120,66 @@ export const FileUploadDropzone: React.FC<FileUploadDropzoneProps> = ({
       />
 
       {value ? (
+        compact ? (
+          /* Compact Attached File Card State */
+          <div className="po-compact-file-card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 220px' }}>
+              <div className="po-compact-icon-wrap" aria-hidden="true">
+                {renderIcon(value.type)}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    color: '#2b1408',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: '420px',
+                  }}
+                  title={value.name}
+                >
+                  {value.name}
+                </div>
+                <div style={{ fontSize: '11px', color: '#6f5243', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600 }}>{value.size}</span>
+                  <span>•</span>
+                  <span style={{ textTransform: 'uppercase' }}>{value.type}</span>
+                  <span>•</span>
+                  <span style={{ color: '#15803d', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                    <CheckCircle2 size={11} aria-hidden="true" /> Attached
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={disabled}
+                onClick={() => fileInputRef.current?.click()}
+                style={{ fontSize: '11px', padding: '5px 11px' }}
+              >
+                Replace File
+              </button>
+              <button
+                type="button"
+                className="po-row-delete-btn"
+                disabled={disabled}
+                aria-label="Remove attached file"
+                title="Remove file"
+                onClick={() => {
+                  onChange?.(null);
+                  onClear?.();
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : (
         /* Attached File Card State */
         <div
           style={{
@@ -207,6 +269,43 @@ export const FileUploadDropzone: React.FC<FileUploadDropzoneProps> = ({
               <X size={15} />
             </button>
           </div>
+        </div>
+        )
+      ) : compact ? (
+        /* Compact Horizontal Upload Strip */
+        <div
+          className={`po-compact-dropzone${isDragging ? ' is-dragging' : ''}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          onClick={() => !disabled && fileInputRef.current?.click()}
+          style={{ cursor: disabled ? 'not-allowed' : 'pointer' }}
+        >
+          <div className="po-compact-dropzone-lead">
+            <div className="po-compact-icon-wrap" aria-hidden="true">
+              <UploadCloud size={17} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#2b1408' }}>
+                {isDragging ? 'Release to attach document' : title}
+              </div>
+              <div style={{ fontSize: '11px', color: '#6f5243', marginTop: '1px' }}>
+                {description}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={disabled}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!disabled) fileInputRef.current?.click();
+            }}
+            style={{ fontSize: '11.5px', padding: '6px 13px', flexShrink: 0 }}
+          >
+            Browse File
+          </button>
         </div>
       ) : (
         /* Empty Dropzone State */

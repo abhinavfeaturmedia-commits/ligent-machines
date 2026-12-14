@@ -18,14 +18,17 @@ import {
   CheckCircle2,
   FileText,
   Download,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Printer
 } from 'lucide-react';
-import { PurchaseOrder, SupplierQuote, PurchaseRequisition, NavigationIntent } from '../types';
+import { PurchaseOrder, SupplierQuote, PurchaseRequisition, NavigationIntent, DocumentTermRow } from '../types';
 import { industrialStore } from '../services/store';
 import { canAccessTab, getAllowedSubTabs, getRolePolicy } from '../services/rbac';
 import { useToast } from '../components/ui/ToastContext';
 import { UnifiedIprQueuePanel } from '../components/UnifiedIprQueuePanel';
 import { CrmDatePicker } from '../components/ui/CrmDatePicker';
+import { PrintPOModal } from '../components/PrintPOModal';
+import { computeDocumentTaxSummary, resolveGstStateInfo } from '../utils/documentFormatting';
 
 interface ProcurementModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -48,14 +51,46 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   const [isNewPoOpen, setIsNewPoOpen] = useState(false);
   const [isNewPrOpen, setIsNewPrOpen] = useState(false);
   const [sourcePr, setSourcePr] = useState<{ id: string; prNumber: string } | null>(null);
+  const [printPoTarget, setPrintPoTarget] = useState<PurchaseOrder | null>(null);
+
+  const sysSettings = industrialStore.getSystemSettings();
 
   // Multi-line PO Form State
   const [supplierName, setSupplierName] = useState('Steel Authority of India Ltd (SAIL)');
+  const [vendorCode, setVendorCode] = useState('VEN-001');
+  const [vendorGstin, setVendorGstin] = useState('29AAACS1198M1ZR');
+  const [vendorAddress, setVendorAddress] = useState('Bokaro & Regional Steel Stockyard, Peenya Phase II, Bengaluru - 560058, Karnataka');
+  const [deliveryAddress, setDeliveryAddress] = useState(sysSettings.companyAddress);
+  const [poRefNo, setPoRefNo] = useState('');
+  const [poRefDate, setPoRefDate] = useState('');
+  const [poKindAttn, setPoKindAttn] = useState('D. Sen (Regional Sales Head)');
+  const [poPaymentTerms, setPoPaymentTerms] = useState('30 Days Net');
+  const [poTransport, setPoTransport] = useState('');
+  const [poValidity, setPoValidity] = useState('30 Days');
+  const [poIssueDate, setPoIssueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [poExpectedDelivery, setPoExpectedDelivery] = useState(new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
+  const [poSpecialInstruction, setPoSpecialInstruction] = useState('');
+  const [poRejections, setPoRejections] = useState('');
+  const [poTermsList, setPoTermsList] = useState<DocumentTermRow[]>([
+    { term: 'Taxes', condition: 'As Applicable' }
+  ]);
   const [projectCode, setProjectCode] = useState('LGT-FAB-2026-018');
   const [poStageId, setPoStageId] = useState('');
   const [poItems, setPoItems] = useState([
-    { itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)', uom: 'Plates', qty: 5, unitPrice: 85000 }
+    { itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)', hsnSac: '7208', uom: 'Plates', qty: 5, unitPrice: 85000, discountPercent: 0, taxRate: 18 }
   ]);
+
+  const applySupplierDefaults = (name: string) => {
+    setSupplierName(name);
+    const sup = suppliers.find(s => s.vendorName === name);
+    if (sup) {
+      setVendorCode(sup.vendorCode || '');
+      setVendorGstin(sup.gstin || '');
+      setVendorAddress(sup.address || '');
+      setPoKindAttn(sup.contactPerson || '');
+      setPoPaymentTerms(sup.paymentTerms || '30 Days Net');
+    }
+  };
 
   // Requisition Form State
   const [prProjectCode, setPrProjectCode] = useState('LGT-CIV-2026-004');
@@ -152,7 +187,19 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
 
   // Calculation for live budget check in multi-line PO modal (governed by live SystemSettings)
   const budgetLockThreshold = industrialStore.getSystemSettings().budgetLockThreshold || 100;
-  const poTotal = poItems.reduce((sum, it) => sum + (it.qty * it.unitPrice), 0);
+  const sellerStateInfo = resolveGstStateInfo(sysSettings.companyGstin, sysSettings.stateCode, sysSettings.stateName, '27');
+  const vendorStateInfo = resolveGstStateInfo(vendorGstin, undefined, undefined, sellerStateInfo.code);
+  const poTaxSummary = computeDocumentTaxSummary(
+    poItems.map(it => ({
+      qty: it.qty,
+      rate: it.unitPrice,
+      discountPercent: it.discountPercent,
+      taxRate: it.taxRate
+    })),
+    sellerStateInfo.code,
+    vendorStateInfo.code
+  );
+  const poTotal = poTaxSummary.grandTotal;
   const targetProject = projects.find(p => p.code === projectCode);
   const approvedBudget = targetProject ? targetProject.budgetApproved : 3800000;
   const currentSpent = targetProject ? (targetProject.actualCost + targetProject.committedCost) : 3070000;
@@ -166,7 +213,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   const handleAddPoItem = () => {
     setPoItems([
       ...poItems,
-      { itemName: '', uom: 'Nos', qty: 1, unitPrice: 10000 }
+      { itemName: '', hsnSac: '', uom: 'Nos', qty: 1, unitPrice: 10000, discountPercent: 0, taxRate: 18 }
     ]);
   };
 
@@ -191,18 +238,42 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
 
     const newPo = industrialStore.createPurchaseOrder({
       supplierName,
+      vendorCode: vendorCode.trim() || undefined,
+      vendorGstin: vendorGstin.trim() || undefined,
+      vendorAddress: vendorAddress.trim() || undefined,
+      vendorStateCode: vendorStateInfo.code,
+      vendorStateName: vendorStateInfo.name,
+      deliveryAddress: deliveryAddress.trim() || sysSettings.companyAddress,
+      refNo: poRefNo.trim() || undefined,
+      refDate: poRefDate || undefined,
+      kindAttn: poKindAttn.trim() || undefined,
+      paymentTerms: poPaymentTerms.trim() || undefined,
+      validity: poValidity.trim() || undefined,
+      transport: poTransport.trim() || undefined,
+      issueDate: poIssueDate,
+      expectedDelivery: poExpectedDelivery,
+      termsList: poTermsList.filter(t => t.term.trim() || t.condition.trim()),
+      specialInstruction: poSpecialInstruction.trim() || undefined,
+      rejections: poRejections.trim() || undefined,
       projectCode,
       stageId: targetStage ? targetStage.id : undefined,
       stageTitle: targetStage ? targetStage.title : undefined,
       prId: sourcePr?.id,
       linkedPrNumber: sourcePr?.prNumber,
-      items: poItems.map((it, idx) => ({
-        itemId: `mat-${Date.now()}-${idx}`,
-        itemName: it.itemName,
-        qty: it.qty,
-        unitPrice: it.unitPrice,
-        total: it.qty * it.unitPrice
-      }))
+      items: poItems.map((it, idx) => {
+        const lineBasic = Number((it.qty * it.unitPrice * (1 - (it.discountPercent || 0) / 100)).toFixed(2));
+        return {
+          itemId: `mat-${Date.now()}-${idx}`,
+          itemName: it.itemName,
+          hsnSac: it.hsnSac,
+          uom: it.uom,
+          qty: it.qty,
+          unitPrice: it.unitPrice,
+          discountPercent: it.discountPercent,
+          taxRate: it.taxRate,
+          total: lineBasic
+        };
+      })
     });
 
     refresh();
@@ -265,9 +336,12 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
     setPoItems([
       {
         itemName: pr.itemName,
+        hsnSac: '',
         uom: pr.uom,
         qty: pr.stockAvailability.deficitQty > 0 ? pr.stockAvailability.deficitQty : pr.qtyRequired,
-        unitPrice: 85000
+        unitPrice: 85000,
+        discountPercent: 0,
+        taxRate: 18
       }
     ]);
     setIsNewPoOpen(true);
@@ -450,6 +524,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                   <th style={{ textAlign: 'center' }}>Budget Impact</th>
                   <th>Status</th>
                   <th>Expected Delivery</th>
+                  <th style={{ textAlign: 'center' }}>PDF / Print</th>
                 </tr>
               </thead>
               <tbody>
@@ -465,6 +540,11 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                       </td>
                       <td>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{po.supplierName}</div>
+                        {po.vendorCode && (
+                          <div style={{ fontSize: '10.5px', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
+                            Code: {po.vendorCode}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span className="status-pill pending" style={{ background: 'rgba(2, 132, 199, 0.08)', color: '#0369a1', borderColor: 'rgba(2, 132, 199, 0.2)' }}>
@@ -480,7 +560,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                         <div style={{ fontSize: '12px', maxWidth: '240px', color: 'var(--text-secondary)' }}>
                           {po.items.map((it, idx) => (
                             <div key={idx} style={{ lineHeight: '1.4' }}>
-                              • {it.itemName} ({it.qty}x)
+                              • {it.itemName} ({it.qty}{it.uom ? ` ${it.uom}` : 'x'})
                             </div>
                           ))}
                         </div>
@@ -514,6 +594,18 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                       </td>
                       <td style={{ fontSize: '12px', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
                         {po.expectedDelivery}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '5px 10px', fontSize: '11.5px' }}
+                          title="Print / Download Official Branded Ligent PO PDF"
+                          onClick={() => setPrintPoTarget(po)}
+                        >
+                          <FileText size={12} />
+                          <span>PDF</span>
+                        </button>
                       </td>
                     </tr>
                   );
@@ -731,13 +823,16 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                   className={sq.isRecommended ? "btn-lime" : "btn-secondary"}
                   style={{ marginTop: 'auto', width: '100%', justifyContent: 'center', padding: '10px' }}
                   onClick={() => {
-                    setSupplierName(sq.supplierName);
+                    applySupplierDefaults(sq.supplierName);
                     setPoItems([
                       {
                         itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)',
+                        hsnSac: '7208',
                         uom: 'Plates',
                         qty: 5,
-                        unitPrice: sq.unitPrice
+                        unitPrice: sq.unitPrice,
+                        discountPercent: 0,
+                        taxRate: 18
                       }
                     ]);
                     setIsNewPoOpen(true);
@@ -755,29 +850,30 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
       {/* Modal 1: Multi-Line Purchase Order Builder */}
       {isNewPoOpen && (
         <div className="modal-backdrop" onClick={() => setIsNewPoOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '720px', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
+          <div className="modal-card" style={{ maxWidth: '940px', width: '96vw', maxHeight: '92vh', overflowY: 'auto', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header" style={{ position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 10 }}>
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
                   Issue Commercial Purchase Order
                 </h2>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                  Multi-line PO itemized breakdown with live deterministic budget overrun safeguards.
+                  Full GST-compliant PO with Vendor, Delivery, HSN/SAC, Taxes, Terms &amp; live budget overrun safeguards.
                 </div>
               </div>
+              <button type="button" className="modal-close-btn" onClick={() => setIsNewPoOpen(false)}>×</button>
             </div>
 
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px' }}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Vendor / Approved Supplier *</label>
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <select
                       className="form-select"
-                      style={{ maxWidth: '180px', fontSize: '12px' }}
+                      style={{ maxWidth: '185px', fontSize: '12px' }}
                       value={suppliers.some(s => s.vendorName === supplierName) ? supplierName : ''}
                       onChange={e => {
-                        if (e.target.value) setSupplierName(e.target.value);
+                        if (e.target.value) applySupplierDefaults(e.target.value);
                       }}
                     >
                       <option value="">-- Choose Vendor --</option>
@@ -816,9 +912,66 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                 </div>
               </div>
 
+              <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.1fr 1.1fr 1.6fr', gap: '10px' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Ven. Code</label>
+                  <input type="text" className="form-input" value={vendorCode} onChange={e => setVendorCode(e.target.value)} placeholder="VEN-001" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Vendor GSTIN</label>
+                  <input type="text" className="form-input" value={vendorGstin} onChange={e => setVendorGstin(e.target.value.toUpperCase())} placeholder="27..." />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Kind Attn.</label>
+                  <input type="text" className="form-input" value={poKindAttn} onChange={e => setPoKindAttn(e.target.value)} placeholder="Supplier contact" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Vendor Address</label>
+                  <input type="text" className="form-input" value={vendorAddress} onChange={e => setVendorAddress(e.target.value)} placeholder="Bavdhan, Pune, Maharashtra" />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">PO Issue Date</label>
+                  <CrmDatePicker value={poIssueDate} onChange={setPoIssueDate} />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Expected Delivery</label>
+                  <CrmDatePicker value={poExpectedDelivery} onChange={setPoExpectedDelivery} />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Ref. No. (Vendor Quote)</label>
+                  <input type="text" className="form-input" value={poRefNo} onChange={e => setPoRefNo(e.target.value)} placeholder="QTN-..." />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Ref. Date (Dt.)</label>
+                  <CrmDatePicker value={poRefDate} onChange={setPoRefDate} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.5fr', gap: '10px' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Pay. Terms</label>
+                  <input type="text" className="form-input" value={poPaymentTerms} onChange={e => setPoPaymentTerms(e.target.value)} />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Transport</label>
+                  <input type="text" className="form-input" value={poTransport} onChange={e => setPoTransport(e.target.value)} placeholder="By Road / Supplier Scope" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Validity</label>
+                  <input type="text" className="form-input" value={poValidity} onChange={e => setPoValidity(e.target.value)} placeholder="30 Days" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Delivery Address</label>
+                  <input type="text" className="form-input" value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} />
+                </div>
+              </div>
+
               {/* Milestone Stage Assignment */}
               {targetProject && targetProject.stages && targetProject.stages.length > 0 && (
-                <div className="form-group" style={{ margin: 0, padding: '12px 14px', background: 'var(--bg-canvas)', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
+                <div className="form-group" style={{ margin: 0, padding: '10px 14px', background: 'var(--bg-canvas)', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <label className="form-label" style={{ marginBottom: 0, fontSize: '12px', fontWeight: 600 }}>Milestone Stage (Budget Debit)</label>
                     {targetProject.budgetingMode && (
@@ -865,8 +1018,11 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '2.2fr 0.85fr 0.7fr 0.75fr 1fr 0.65fr 0.65fr auto', gap: '6px', padding: '0 8px', fontSize: '10.5px', fontWeight: 700, color: 'var(--text-tertiary)' }}>
+                    <span>Description</span><span>HSN/SAC</span><span>Units</span><span>Qty</span><span>Rate (₹)</span><span>Dis%</span><span>Tax%</span><span></span>
+                  </div>
                   {poItems.map((item, idx) => (
-                    <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2.5fr 1fr 1fr 1.2fr auto', gap: '8px', alignItems: 'center', background: 'var(--bg-canvas)', padding: '10px 12px', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
+                    <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2.2fr 0.85fr 0.7fr 0.75fr 1fr 0.65fr 0.65fr auto', gap: '6px', alignItems: 'center', background: 'var(--bg-canvas)', padding: '8px 10px', borderRadius: '10px', border: '1px solid var(--border-subtle)' }}>
                       <input
                         type="text"
                         className="form-input"
@@ -875,6 +1031,17 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                         onChange={e => {
                           const updated = [...poItems];
                           updated[idx].itemName = e.target.value;
+                          setPoItems(updated);
+                        }}
+                      />
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="HSN"
+                        value={item.hsnSac}
+                        onChange={e => {
+                          const updated = [...poItems];
+                          updated[idx].hsnSac = e.target.value;
                           setPoItems(updated);
                         }}
                       />
@@ -891,7 +1058,8 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                       />
                       <input
                         type="number"
-                        className="form-input"
+                        step="any"
+                        className="form-input tabular-nums"
                         placeholder="Qty"
                         value={item.qty}
                         onChange={e => {
@@ -902,12 +1070,41 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                       />
                       <input
                         type="number"
-                        className="form-input"
-                        placeholder="Unit Price"
+                        step="any"
+                        className="form-input tabular-nums"
+                        placeholder="Rate"
                         value={item.unitPrice}
                         onChange={e => {
                           const updated = [...poItems];
                           updated[idx].unitPrice = Number(e.target.value);
+                          setPoItems(updated);
+                        }}
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        className="form-input tabular-nums"
+                        placeholder="0"
+                        value={item.discountPercent}
+                        onChange={e => {
+                          const updated = [...poItems];
+                          updated[idx].discountPercent = Number(e.target.value);
+                          setPoItems(updated);
+                        }}
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        max={28}
+                        step="any"
+                        className="form-input tabular-nums"
+                        placeholder="18"
+                        value={item.taxRate}
+                        onChange={e => {
+                          const updated = [...poItems];
+                          updated[idx].taxRate = Number(e.target.value);
                           setPoItems(updated);
                         }}
                       />
@@ -917,10 +1114,73 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                         disabled={poItems.length <= 1}
                         style={{ background: 'transparent', border: 'none', color: 'var(--text-tertiary)', cursor: poItems.length > 1 ? 'pointer' : 'not-allowed', padding: 4 }}
                       >
-                        <Trash2 size={16} />
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Terms, Special Instructions & Rejections */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '10px', background: 'var(--bg-canvas)', padding: '10px 12px', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <label className="form-label" style={{ margin: 0 }}>Terms &amp; Conditions Rows</label>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: '11px', padding: '2px 6px' }}
+                      onClick={() => setPoTermsList(prev => [...prev, { term: '', condition: '' }])}
+                    >
+                      + Add Row
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {poTermsList.map((row, idx) => (
+                      <div key={idx} style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr auto', gap: '4px', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ padding: '4px 6px', fontSize: '11px' }}
+                          placeholder="Term (e.g. Taxes)"
+                          value={row.term}
+                          onChange={e => setPoTermsList(prev => prev.map((x, i) => i === idx ? { ...x, term: e.target.value } : x))}
+                        />
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ padding: '4px 6px', fontSize: '11px' }}
+                          placeholder="Condition (e.g. As Applicable)"
+                          value={row.condition}
+                          onChange={e => setPoTermsList(prev => prev.map((x, i) => i === idx ? { ...x, condition: e.target.value } : x))}
+                        />
+                        {poTermsList.length > 1 && (
+                          <button type="button" onClick={() => setPoTermsList(prev => prev.filter((_, i) => i !== idx))} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer' }}>×</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label">Special Instruction</label>
+                  <textarea
+                    className="form-textarea"
+                    rows={2}
+                    value={poSpecialInstruction}
+                    onChange={e => setPoSpecialInstruction(e.target.value)}
+                    placeholder="Delivery / test certificate / unloading note..."
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Rejections</label>
+                  <textarea
+                    className="form-textarea"
+                    rows={2}
+                    value={poRejections}
+                    onChange={e => setPoRejections(e.target.value)}
+                    placeholder="Inspection & rejection return clause..."
+                  />
                 </div>
               </div>
 
@@ -928,21 +1188,23 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
               <div style={{
                 background: isOverBudget ? 'rgba(239, 68, 68, 0.06)' : 'rgba(5, 150, 105, 0.06)',
                 border: `1px solid ${isOverBudget ? 'rgba(239, 68, 68, 0.25)' : 'rgba(5, 150, 105, 0.25)'}`,
-                padding: '16px',
+                padding: '14px 16px',
                 borderRadius: '14px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between'
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px'
               }}>
                 <div>
                   <div style={{ fontSize: '11px', color: isOverBudget ? 'var(--color-red)' : 'var(--color-emerald)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Project Budget Utilization Impact
+                    Project Budget Utilization Impact ({poTaxSummary.isLocal ? 'Local CGST+SGST' : 'Interstate IGST'})
                   </div>
-                  <div style={{ fontSize: '20px', fontWeight: 800, color: isOverBudget ? 'var(--color-red)' : 'var(--color-emerald)', fontVariantNumeric: 'tabular-nums', marginTop: '2px' }}>
+                  <div style={{ fontSize: '19px', fontWeight: 800, color: isOverBudget ? 'var(--color-red)' : 'var(--color-emerald)', fontVariantNumeric: 'tabular-nums', marginTop: '2px' }}>
                     {resultingUtilization}% Utilization
                   </div>
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                    Aggregate PO: ₹{(poTotal / 100000).toFixed(2)} Lakh (Approved Baseline: ₹{(approvedBudget / 100000).toFixed(1)}L)
+                    Basic: ₹{poTaxSummary.taxableSubtotal.toLocaleString('en-IN')} + GST: ₹{poTaxSummary.totalTax.toLocaleString('en-IN')} = <strong>Grand Total ₹{poTotal.toLocaleString('en-IN')}</strong> (Baseline: ₹{(approvedBudget / 100000).toFixed(1)}L)
                   </div>
                 </div>
 
@@ -1127,6 +1389,12 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
           </div>
         </div>
       )}
+      {/* Print Branded Ligent PO Modal */}
+      <PrintPOModal
+        purchaseOrder={printPoTarget}
+        isOpen={Boolean(printPoTarget)}
+        onClose={() => setPrintPoTarget(null)}
+      />
     </div>
   );
 };

@@ -3,12 +3,12 @@ node_modules
 dist
 .vite
 
-# Local environment & Vercel metadata
+# Local environment, logs & Vercel metadata
 .env
-.env.local
-.env.*.local
+.env*
 .vercel
 .tmp
+*.log
 
 # Non-runtime workspace material, docs, and design references
 Alex Hormozi Material

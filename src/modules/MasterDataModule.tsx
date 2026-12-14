@@ -18,13 +18,15 @@ import {
   Lock,
   Shield,
   UserCheck,
-  Briefcase
+  Briefcase,
+  Edit3
 } from 'lucide-react';
 import { BusinessVertical, CustomerRecord, SupplierRecord, NavigationIntent } from '../types';
 import { industrialStore } from '../services/store';
 import { getAllowedSubTabs } from '../services/rbac';
 import { StaffAccessManager } from '../components/StaffAccessManager';
 import { useToast } from '../components/ui/ToastContext';
+import { extractPanFromGstin, resolveGstStateInfo } from '../utils/documentFormatting';
 
 interface MasterDataModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -67,24 +69,36 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
     return unsub;
   }, []);
 
-  // Add Customer Modal
+  // Add / Edit Customer Modal
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [newCustName, setNewCustName] = useState('');
   const [newCustVertical, setNewCustVertical] = useState<BusinessVertical>('Fabrication');
   const [newCustGstin, setNewCustGstin] = useState('');
   const [newCustPan, setNewCustPan] = useState('');
+  const [newCustRegType, setNewCustRegType] = useState<'Registered' | 'Unregistered' | 'Composition' | 'SEZ'>('Registered');
+  const [newCustStateCode, setNewCustStateCode] = useState('27');
   const [newCustContact, setNewCustContact] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustEmail, setNewCustEmail] = useState('');
   const [newCustAddress, setNewCustAddress] = useState('');
+  const [newCustShippingAddress, setNewCustShippingAddress] = useState('');
   const [newCustTerms, setNewCustTerms] = useState('30 Days Net');
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
 
-  // Add Supplier Modal
+  // Add / Edit Supplier Modal
   const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
+  const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
+  const [newSupCode, setNewSupCode] = useState('');
   const [newSupName, setNewSupName] = useState('');
   const [newSupCategory, setNewSupCategory] = useState('');
   const [newSupGstin, setNewSupGstin] = useState('');
+  const [newSupPan, setNewSupPan] = useState('');
+  const [newSupRegType, setNewSupRegType] = useState<'Registered' | 'Unregistered' | 'Composition'>('Registered');
+  const [newSupStateCode, setNewSupStateCode] = useState('27');
+  const [newSupAddress, setNewSupAddress] = useState('');
+  const [newSupEmail, setNewSupEmail] = useState('');
+  const [newSupPayTerms, setNewSupPayTerms] = useState('30 Days Net');
   const [newSupMsme, setNewSupMsme] = useState('');
   const [newSupBank, setNewSupBank] = useState('');
   const [newSupAccount, setNewSupAccount] = useState('');
@@ -109,10 +123,17 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
   const handleNameOrGstinChange = (name: string, gstin: string) => {
     setNewCustName(name);
     setNewCustGstin(gstin);
+    const derivedPan = extractPanFromGstin(gstin);
+    if (derivedPan) setNewCustPan(derivedPan);
+    if (/^\d{2}/.test(gstin.trim())) {
+      setNewCustStateCode(gstin.trim().slice(0, 2));
+    }
 
-    const match = customers.find(c => 
-      (name && c.companyName.toLowerCase() === name.trim().toLowerCase()) ||
-      (gstin && c.gstin.toLowerCase() === gstin.trim().toLowerCase())
+    const match = customers.find(c =>
+      c.id !== editingCustomerId && (
+        (name && c.companyName.toLowerCase() === name.trim().toLowerCase()) ||
+        (gstin && c.gstin.toLowerCase() === gstin.trim().toLowerCase())
+      )
     );
 
     if (match) {
@@ -122,19 +143,60 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
     }
   };
 
+  const openAddCustomer = () => {
+    setEditingCustomerId(null);
+    setNewCustName('');
+    setNewCustVertical('Fabrication');
+    setNewCustGstin('');
+    setNewCustPan('');
+    setNewCustRegType('Registered');
+    setNewCustStateCode('27');
+    setNewCustContact('');
+    setNewCustPhone('');
+    setNewCustEmail('');
+    setNewCustAddress('');
+    setNewCustShippingAddress('');
+    setNewCustTerms('30 Days Net');
+    setDuplicateWarning(null);
+    setIsAddCustomerOpen(true);
+  };
+
+  const openEditCustomer = (c: CustomerRecord) => {
+    setEditingCustomerId(c.id);
+    setNewCustName(c.companyName);
+    setNewCustVertical(c.vertical);
+    setNewCustGstin(c.gstin);
+    setNewCustPan(c.pan || extractPanFromGstin(c.gstin));
+    setNewCustRegType(c.regType || (c.gstin ? 'Registered' : 'Unregistered'));
+    const st = resolveGstStateInfo(c.gstin, c.stateCode, c.stateName);
+    setNewCustStateCode(st.code);
+    setNewCustContact(c.contactPerson);
+    setNewCustPhone(c.phone);
+    setNewCustEmail(c.email);
+    setNewCustAddress(c.address);
+    setNewCustShippingAddress(c.shippingAddress || '');
+    setNewCustTerms(c.paymentTerms);
+    setDuplicateWarning(null);
+    setIsAddCustomerOpen(true);
+  };
+
   const handleSaveCustomer = () => {
-    if (!newCustName || !newCustGstin) {
-      showToast('Company Name and GSTIN are mandatory for commercial master data.', 'warning');
+    if (!newCustName || (!newCustGstin && newCustRegType === 'Registered')) {
+      showToast('Company Name and GSTIN (for Registered customers) are required.', 'warning');
       return;
     }
 
-    const created: CustomerRecord = {
-      id: `cust-${Date.now()}`,
-      companyName: newCustName,
+    const st = resolveGstStateInfo(newCustGstin, newCustStateCode);
+    const payload: Omit<CustomerRecord, 'id'> = {
+      companyName: newCustName.trim(),
       vertical: newCustVertical,
-      gstin: newCustGstin.toUpperCase(),
-      pan: newCustPan.toUpperCase() || newCustGstin.slice(2, 12).toUpperCase(),
-      address: newCustAddress || 'Bengaluru, Karnataka',
+      gstin: newCustGstin.trim().toUpperCase(),
+      pan: newCustPan.trim().toUpperCase() || extractPanFromGstin(newCustGstin),
+      regType: newCustRegType,
+      stateCode: st.code,
+      stateName: st.name,
+      address: newCustAddress.trim() || 'Pune, Maharashtra',
+      shippingAddress: newCustShippingAddress.trim() || undefined,
       paymentTerms: newCustTerms,
       contactPerson: newCustContact,
       phone: newCustPhone,
@@ -142,26 +204,82 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
       creditLimit: 5000000
     };
 
-    industrialStore.addCustomer(created);
+    if (editingCustomerId) {
+      industrialStore.updateCustomer(editingCustomerId, payload);
+      showToast(`Customer "${payload.companyName}" updated in Master Directory.`, 'success');
+    } else {
+      industrialStore.addCustomer(payload);
+      showToast(`Customer "${payload.companyName}" added to Master Directory.`, 'success');
+    }
     setIsAddCustomerOpen(false);
-    setNewCustName('');
-    setNewCustGstin('');
-    setNewCustContact('');
+    setEditingCustomerId(null);
     setDuplicateWarning(null);
-    showToast(`Customer "${created.companyName}" added to Master Directory.`, 'success');
+  };
+
+  const openAddSupplier = () => {
+    setEditingSupplierId(null);
+    setNewSupCode(`VEN-${String(suppliers.length + 1).padStart(3, '0')}`);
+    setNewSupName('');
+    setNewSupCategory('');
+    setNewSupGstin('');
+    setNewSupPan('');
+    setNewSupRegType('Registered');
+    setNewSupStateCode('27');
+    setNewSupAddress('');
+    setNewSupEmail('');
+    setNewSupPayTerms('30 Days Net');
+    setNewSupMsme('');
+    setNewSupBank('');
+    setNewSupAccount('');
+    setNewSupIfsc('');
+    setNewSupLeadTime(7);
+    setNewSupContact('');
+    setNewSupPhone('');
+    setIsAddSupplierOpen(true);
+  };
+
+  const openEditSupplier = (s: SupplierRecord) => {
+    setEditingSupplierId(s.id);
+    setNewSupCode(s.vendorCode || '');
+    setNewSupName(s.vendorName);
+    setNewSupCategory(s.category);
+    setNewSupGstin(s.gstin);
+    setNewSupPan(s.pan || extractPanFromGstin(s.gstin));
+    setNewSupRegType(s.regType || (s.gstin ? 'Registered' : 'Unregistered'));
+    const st = resolveGstStateInfo(s.gstin, s.stateCode, s.stateName);
+    setNewSupStateCode(st.code);
+    setNewSupAddress(s.address || '');
+    setNewSupEmail(s.email || '');
+    setNewSupPayTerms(s.paymentTerms || '30 Days Net');
+    setNewSupMsme(s.msmeRegistration);
+    setNewSupBank(s.bankName);
+    setNewSupAccount(s.accountNumber);
+    setNewSupIfsc(s.ifscCode);
+    setNewSupLeadTime(s.leadTimeDays);
+    setNewSupContact(s.contactPerson);
+    setNewSupPhone(s.phone);
+    setIsAddSupplierOpen(true);
   };
 
   const handleSaveSupplier = () => {
-    if (!newSupName || !newSupGstin) {
-      showToast('Vendor Name and GSTIN are mandatory for approved supplier directory.', 'warning');
+    if (!newSupName || (!newSupGstin && newSupRegType === 'Registered')) {
+      showToast('Vendor Name and GSTIN are required for approved supplier directory.', 'warning');
       return;
     }
 
-    const created: SupplierRecord = {
-      id: `sup-${Date.now()}`,
-      vendorName: newSupName,
+    const st = resolveGstStateInfo(newSupGstin, newSupStateCode);
+    const payload: Omit<SupplierRecord, 'id'> = {
+      vendorCode: newSupCode.trim() || undefined,
+      vendorName: newSupName.trim(),
       category: newSupCategory || 'General Spares & Tooling',
-      gstin: newSupGstin.toUpperCase(),
+      gstin: newSupGstin.trim().toUpperCase(),
+      pan: newSupPan.trim().toUpperCase() || extractPanFromGstin(newSupGstin),
+      regType: newSupRegType,
+      stateCode: st.code,
+      stateName: st.name,
+      address: newSupAddress.trim(),
+      email: newSupEmail.trim(),
+      paymentTerms: newSupPayTerms.trim() || '30 Days Net',
       msmeRegistration: newSupMsme || 'UDYAM Registered',
       bankName: newSupBank || 'State Bank of India',
       accountNumber: newSupAccount || '318899201124',
@@ -169,17 +287,18 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
       leadTimeDays: Number(newSupLeadTime) || 7,
       rating: 5.0,
       contactPerson: newSupContact || 'Sales Executive',
-      phone: newSupPhone || '+91 80 2200 1100'
+      phone: newSupPhone || '+91 20 2200 1100'
     };
 
-    industrialStore.addSupplier(created);
+    if (editingSupplierId) {
+      industrialStore.updateSupplier(editingSupplierId, payload);
+      showToast(`Supplier "${payload.vendorName}" updated in Approved Directory.`, 'success');
+    } else {
+      industrialStore.addSupplier(payload);
+      showToast(`Supplier "${payload.vendorName}" added to Approved Directory.`, 'success');
+    }
     setIsAddSupplierOpen(false);
-    setNewSupName('');
-    setNewSupGstin('');
-    setNewSupCategory('');
-    setNewSupContact('');
-    setNewSupPhone('');
-    showToast(`Supplier "${created.vendorName}" added to Approved Directory.`, 'success');
+    setEditingSupplierId(null);
   };
 
   // Master data summary counts
@@ -233,14 +352,14 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
           </div>
 
           {activeTab === 'customers' && (
-            <button type="button" className="btn-lime" style={{ padding: '7px 16px', fontSize: '12px', borderRadius: '9999px' }} onClick={() => setIsAddCustomerOpen(true)}>
+            <button type="button" className="btn-lime" style={{ padding: '7px 16px', fontSize: '12px', borderRadius: '9999px' }} onClick={openAddCustomer}>
               <Plus size={14} />
               <span>Add Customer</span>
             </button>
           )}
 
           {activeTab === 'suppliers' && (
-            <button type="button" className="btn-lime" style={{ padding: '7px 16px', fontSize: '12px', borderRadius: '9999px' }} onClick={() => setIsAddSupplierOpen(true)}>
+            <button type="button" className="btn-lime" style={{ padding: '7px 16px', fontSize: '12px', borderRadius: '9999px' }} onClick={openAddSupplier}>
               <Plus size={14} />
               <span>Add Supplier</span>
             </button>
@@ -328,15 +447,18 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
               <thead>
                 <tr>
                   <th>Company & Vertical</th>
-                  <th>GSTIN / PAN</th>
+                  <th>GSTIN / PAN / State</th>
                   <th>Primary Contact</th>
-                  <th>Registered Works Address</th>
+                  <th>Billing & Shipping Address</th>
                   <th>Payment Terms</th>
                   <th style={{ textAlign: 'right' }}>Credit Limit</th>
+                  <th style={{ textAlign: 'center' }}>Edit</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredCustomers.map(c => (
+                {filteredCustomers.map(c => {
+                  const st = resolveGstStateInfo(c.gstin, c.stateCode, c.stateName);
+                  return (
                   <tr key={c.id}>
                     <td>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{c.companyName}</div>
@@ -345,15 +467,20 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                       </span>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '12.5px', color: 'var(--color-emerald)' }}>{c.gstin}</div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '1px' }}>PAN: {c.pan}</div>
+                      <div style={{ fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '12.5px', color: 'var(--color-emerald)' }}>{c.gstin || 'Unregistered'}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '1px' }}>
+                        PAN: {c.pan || '—'} · {c.regType || 'Registered'} · State: {st.label}
+                      </div>
                     </td>
                     <td>
                       <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{c.contactPerson}</div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '1px' }}>{c.phone} • {c.email}</div>
                     </td>
                     <td style={{ fontSize: '12px', color: 'var(--text-secondary)', maxWidth: '240px' }}>
-                      {c.address}
+                      <div>{c.address}</div>
+                      {c.shippingAddress && (
+                        <div style={{ fontSize: '10.5px', color: 'var(--text-tertiary)', marginTop: '3px' }}>Ship-To: {c.shippingAddress}</div>
+                      )}
                     </td>
                     <td style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>
                       {c.paymentTerms}
@@ -361,8 +488,15 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                     <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>
                       ₹{(c.creditLimit / 100000).toFixed(1)} Lakh
                     </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <button type="button" className="btn-ghost" style={{ padding: '4px 8px', fontSize: '11.5px' }} onClick={() => openEditCustomer(c)}>
+                        <Edit3 size={13} />
+                        <span>Edit</span>
+                      </button>
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -385,24 +519,37 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
             <table className="modern-table">
               <thead>
                 <tr>
-                  <th>Vendor & Category</th>
-                  <th>GSTIN & MSME Tag</th>
+                  <th>Vendor & Code</th>
+                  <th>GSTIN, PAN & State</th>
+                  <th>Vendor Address & Terms</th>
                   <th>Bank Account & IFSC</th>
                   <th style={{ textAlign: 'center' }}>Lead Time</th>
-                  <th>Vendor Rating</th>
                   <th>Contact Person</th>
+                  <th style={{ textAlign: 'center' }}>Edit</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredSuppliers.map(s => (
+                {filteredSuppliers.map(s => {
+                  const st = resolveGstStateInfo(s.gstin, s.stateCode, s.stateName);
+                  return (
                   <tr key={s.id}>
                     <td>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{s.vendorName}</div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '1px' }}>{s.category}</div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '1px' }}>
+                        {s.vendorCode ? <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{s.vendorCode} · </span> : null}
+                        {s.category}
+                      </div>
                     </td>
                     <td>
                       <div style={{ fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '12.5px', color: 'var(--color-emerald)' }}>{s.gstin}</div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-emerald)', marginTop: '1px' }}>{s.msmeRegistration}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '1px' }}>
+                        PAN: {s.pan || extractPanFromGstin(s.gstin) || '—'} · {st.label}
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--color-emerald)' }}>{s.msmeRegistration}</div>
+                    </td>
+                    <td style={{ fontSize: '11.5px', color: 'var(--text-secondary)', maxWidth: '230px' }}>
+                      <div>{s.address || 'Address not set — click Edit'}</div>
+                      {s.paymentTerms && <div style={{ fontSize: '10.5px', color: 'var(--text-tertiary)', marginTop: '2px' }}>Terms: {s.paymentTerms}</div>}
                     </td>
                     <td>
                       <div style={{ fontWeight: 600, fontSize: '12.5px', color: 'var(--text-primary)' }}>{s.bankName}</div>
@@ -414,17 +561,18 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                       {s.leadTimeDays} Days
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: 'var(--color-emerald)', fontVariantNumeric: 'tabular-nums' }}>
-                        <span>★ {s.rating}</span>
-                        <span style={{ fontSize: '11px', color: 'var(--text-tertiary)', fontWeight: 400 }}>/ 5.0</span>
-                      </div>
-                    </td>
-                    <td>
                       <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.contactPerson}</div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '1px' }}>{s.phone}</div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '1px' }}>{s.phone}{s.email ? ` · ${s.email}` : ''}</div>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <button type="button" className="btn-ghost" style={{ padding: '4px 8px', fontSize: '11.5px' }} onClick={() => openEditSupplier(s)}>
+                        <Edit3 size={13} />
+                        <span>Edit</span>
+                      </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -635,19 +783,20 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
         </div>
       )}
 
-      {/* Add Customer Modal with Duplicate Checker */}
+      {/* Add / Edit Customer Modal with Duplicate Checker */}
       {isAddCustomerOpen && (
         <div className="modal-backdrop" onClick={() => setIsAddCustomerOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '620px' }} onClick={e => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: '660px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
                 <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Register New Customer Master
+                  {editingCustomerId ? 'Edit Customer Master Record' : 'Register New Customer Master'}
                 </h2>
                 <span style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>
-                  Monitors duplicate company names and GSTIN numbers automatically
+                  Monitors duplicate company names &amp; GSTINs and stores Buyer/Consignee print defaults
                 </span>
               </div>
+              <button type="button" className="modal-close-btn" onClick={() => setIsAddCustomerOpen(false)}>×</button>
             </div>
 
             <div className="modal-body">
@@ -664,7 +813,7 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Bharat Heavy Electricals Ltd (BHEL)"
+                    placeholder="e.g. Bharat Technoplast Pvt Ltd"
                     value={newCustName}
                     onChange={e => handleNameOrGstinChange(e.target.value, newCustGstin)}
                   />
@@ -685,26 +834,47 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 0.7fr', gap: '10px' }}>
                 <div className="form-group">
                   <label className="form-label">15-Digit GSTIN</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. 29AABCB1234D1ZB"
+                    placeholder="e.g. 27AAFCB4421N1ZK"
                     value={newCustGstin}
                     onChange={e => handleNameOrGstinChange(newCustName, e.target.value)}
                   />
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">PAN (Auto-extracted if blank)</label>
+                  <label className="form-label">PAN</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. AABCB1234D"
+                    placeholder="Auto from GSTIN"
                     value={newCustPan}
                     onChange={e => setNewCustPan(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Reg. Type</label>
+                  <select className="form-select" value={newCustRegType} onChange={e => setNewCustRegType(e.target.value as any)}>
+                    <option value="Registered">Registered</option>
+                    <option value="Unregistered">Unregistered</option>
+                    <option value="Composition">Composition</option>
+                    <option value="SEZ">SEZ</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">State Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={newCustStateCode}
+                    onChange={e => setNewCustStateCode(e.target.value)}
+                    placeholder="27"
                   />
                 </div>
               </div>
@@ -740,13 +910,24 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
               </div>
 
               <div className="form-group">
-                <label className="form-label">Billing & Factory Address</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Plot No, Industrial Area, City, Pincode"
+                <label className="form-label">Billing &amp; Registered Works Address (Buyer)</label>
+                <textarea
+                  className="form-textarea"
+                  rows={2}
+                  placeholder="Plot No, Industrial Area, City, Pincode, State"
                   value={newCustAddress}
                   onChange={e => setNewCustAddress(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Default Shipping / Consignee Address (Leave blank if same as Buyer)</label>
+                <textarea
+                  className="form-textarea"
+                  rows={2}
+                  placeholder="Optional factory / site delivery address if different from Billing address"
+                  value={newCustShippingAddress}
+                  onChange={e => setNewCustShippingAddress(e.target.value)}
                 />
               </div>
 
@@ -767,35 +948,47 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
               </button>
               <button className="btn-primary" onClick={handleSaveCustomer}>
                 <Building2 size={15} />
-                <span>Save to Master Directory</span>
+                <span>{editingCustomerId ? 'Update Customer' : 'Save to Master Directory'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Add Supplier Modal */}
+      {/* Add / Edit Supplier Modal */}
       {isAddSupplierOpen && (
         <div className="modal-backdrop" onClick={() => setIsAddSupplierOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '640px' }} onClick={e => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h3 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>Register Approved Supplier</h3>
+                <h3 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+                  {editingSupplierId ? 'Edit Approved Supplier Record' : 'Register Approved Supplier'}
+                </h3>
                 <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
-                  Complies with Bank clearance, MSME Udyam status, GSTIN, and Lead Time.
+                  Stores Vendor Code, Address, GSTIN/State, Payment Terms &amp; Bank details for Purchase Orders.
                 </div>
               </div>
               <button className="modal-close-btn" onClick={() => setIsAddSupplierOpen(false)}>×</button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.6fr 1.2fr', gap: '12px' }}>
+                <div className="form-group">
+                  <label className="form-label">Vendor Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="VEN-004"
+                    value={newSupCode}
+                    onChange={e => setNewSupCode(e.target.value)}
+                  />
+                </div>
                 <div className="form-group">
                   <label className="form-label">Vendor / Firm Legal Name *</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Jindal Steel & Power Ltd"
+                    placeholder="e.g. AADIT GLOBAL INFRAPROJECTS PVT. LTD"
                     value={newSupName}
                     onChange={e => setNewSupName(e.target.value)}
                   />
@@ -805,34 +998,70 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. CNC Tooling & Inserts"
+                    placeholder="e.g. RMC Concrete / Steel"
                     value={newSupCategory}
                     onChange={e => setNewSupCategory(e.target.value)}
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 0.7fr 1fr', gap: '10px' }}>
                 <div className="form-group">
                   <label className="form-label">GSTIN (15 Digits) *</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. 29AAACJ1234F1ZQ"
+                    placeholder="e.g. 27AAACJ1234F1ZQ"
                     value={newSupGstin}
-                    onChange={e => setNewSupGstin(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value.toUpperCase();
+                      setNewSupGstin(val);
+                      const pan = extractPanFromGstin(val);
+                      if (pan) setNewSupPan(pan);
+                      if (/^\d{2}/.test(val)) setNewSupStateCode(val.slice(0, 2));
+                    }}
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">MSME / Udyam Registration</label>
+                  <label className="form-label">PAN</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. UDYAM-KR-03-0012345"
+                    value={newSupPan}
+                    onChange={e => setNewSupPan(e.target.value.toUpperCase())}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">State Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={newSupStateCode}
+                    onChange={e => setNewSupStateCode(e.target.value)}
+                    placeholder="27"
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">MSME / Udyam</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="UDYAM-..."
                     value={newSupMsme}
                     onChange={e => setNewSupMsme(e.target.value)}
                   />
                 </div>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Supplier Full Address (Printed on PO M/S Box)</label>
+                <textarea
+                  className="form-textarea"
+                  rows={2}
+                  placeholder="e.g. Bavdhan, PUNE - Maharashtra"
+                  value={newSupAddress}
+                  onChange={e => setNewSupAddress(e.target.value)}
+                />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
@@ -868,9 +1097,9 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1fr 1fr 1fr 1fr', gap: '10px' }}>
                 <div className="form-group">
-                  <label className="form-label">Avg Lead Time (Days)</label>
+                  <label className="form-label">Lead Time (Days)</label>
                   <input
                     type="number"
                     className="form-input"
@@ -879,11 +1108,20 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                   />
                 </div>
                 <div className="form-group">
+                  <label className="form-label">Payment Terms</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={newSupPayTerms}
+                    onChange={e => setNewSupPayTerms(e.target.value)}
+                  />
+                </div>
+                <div className="form-group">
                   <label className="form-label">Contact Person</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Key Accounts Manager"
+                    placeholder="Kind Attn."
                     value={newSupContact}
                     onChange={e => setNewSupContact(e.target.value)}
                   />
@@ -893,9 +1131,19 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="+91 80 2000 0000"
+                    placeholder="+91 20 ..."
                     value={newSupPhone}
                     onChange={e => setNewSupPhone(e.target.value)}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Email</label>
+                  <input
+                    type="email"
+                    className="form-input"
+                    placeholder="sales@vendor.com"
+                    value={newSupEmail}
+                    onChange={e => setNewSupEmail(e.target.value)}
                   />
                 </div>
               </div>
@@ -907,7 +1155,7 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
               </button>
               <button className="btn-primary" onClick={handleSaveSupplier}>
                 <Building2 size={15} />
-                <span>Save Approved Supplier</span>
+                <span>{editingSupplierId ? 'Update Supplier' : 'Save Approved Supplier'}</span>
               </button>
             </div>
           </div>

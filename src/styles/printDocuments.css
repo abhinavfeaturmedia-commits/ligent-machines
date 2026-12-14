@@ -1,0 +1,492 @@
+/* ==========================================================================
+   Ligent Machines — Branded A4 Document Print Engine (PO, Tax Invoice, Quotation)
+   ========================================================================== */
+
+.ligent-print-portal {
+  display: none;
+}
+
+.ligent-doc-page {
+  width: 100%;
+  max-width: 794px; /* A4 width at 96dpi */
+  margin: 0 auto;
+  background: #ffffff;
+  color: #1c1008;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans', 'Segoe UI', Arial, sans-serif;
+  font-size: 11px;
+  line-height: 1.38;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ligent-doc-page *,
+.ligent-doc-page *::before,
+.ligent-doc-page *::after {
+  box-sizing: border-box;
+}
+
+.ligent-doc-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font-size: 10px;
+  color: #2c1003;
+  gap: 8px;
+}
+
+.ligent-doc-topbar-left {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5e2004;
+}
+
+.ligent-doc-topbar-center {
+  font-weight: 600;
+  color: #5c3a28;
+  text-align: center;
+}
+
+.ligent-doc-topbar-badge {
+  background: #fff4ec;
+  border: 1px solid #fd6702;
+  color: #5e2004;
+  padding: 2px 10px;
+  font-weight: 800;
+  font-style: italic;
+  font-size: 10.5px;
+  border-radius: 3px;
+}
+
+/* Outer Official Frame */
+.ligent-doc-frame {
+  border: 1.5px solid #5e2004;
+  background: #ffffff;
+  position: relative;
+}
+
+/* Flame Orange Accent Bar */
+.ligent-doc-brand-bar {
+  height: 4px;
+  background: linear-gradient(90deg, #5e2004 0%, #c2410c 45%, #fd6702 82%, #fda204 100%);
+}
+
+/* Company Letterhead */
+.ligent-doc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  background: #fdf9f6;
+  border-bottom: 1px solid #d6c3b8;
+}
+
+.ligent-doc-logo-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.ligent-doc-logo-img {
+  height: 48px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.ligent-doc-company-info {
+  text-align: right;
+  flex: 1;
+}
+
+.ligent-doc-company-name {
+  font-size: 18px;
+  font-weight: 800;
+  color: #2c1003;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.ligent-doc-company-tagline {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c2410c;
+  margin-top: 2px;
+}
+
+.ligent-doc-company-address {
+  font-size: 10px;
+  color: #4a3529;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+.ligent-doc-company-contact {
+  font-size: 10px;
+  color: #2c1003;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+/* Statutory GSTIN / W.E.F. / State / PAN Strip */
+.ligent-doc-statutory-bar {
+  display: grid;
+  grid-template-columns: 1.2fr 0.85fr 1.15fr 0.9fr;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #5e2004;
+  font-size: 9.8px;
+  color: #1c1008;
+}
+
+.ligent-doc-statutory-bar > div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ligent-doc-statutory-bar strong {
+  color: #5e2004;
+}
+
+/* Document Title Strip */
+.ligent-doc-title-banner {
+  background: linear-gradient(90deg, #5e2004 0%, #7c2d12 100%);
+  color: #ffffff;
+  text-align: center;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-bottom: 2px solid #fd6702;
+}
+
+/* 2-Column Party & Meta Grids */
+.ligent-doc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid #5e2004;
+}
+
+.ligent-doc-col {
+  padding: 7px 10px;
+  min-width: 0;
+}
+
+.ligent-doc-col + .ligent-doc-col {
+  border-left: 1px solid #b8a397;
+}
+
+.ligent-doc-meta-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.2px;
+}
+
+.ligent-doc-meta-table td {
+  padding: 2.5px 6px;
+  vertical-align: top;
+}
+
+.ligent-doc-meta-label {
+  font-weight: 700;
+  color: #5e2004;
+  white-space: nowrap;
+  width: 1%;
+}
+
+.ligent-doc-meta-val {
+  color: #1c1008;
+  font-variant-numeric: tabular-nums;
+}
+
+.ligent-doc-party-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #2c1003;
+  margin-bottom: 2px;
+}
+
+.ligent-doc-party-addr {
+  white-space: pre-line;
+  color: #3d2a20;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.ligent-doc-substrip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid #b8a397;
+  font-size: 10px;
+}
+
+.ligent-doc-substrip > div {
+  padding: 4px 10px;
+}
+
+.ligent-doc-substrip > div + div {
+  border-left: 1px solid #b8a397;
+}
+
+.ligent-doc-intro-line {
+  padding: 6px 10px;
+  font-size: 10.2px;
+  color: #3d2a20;
+  border-bottom: 1px solid #5e2004;
+  background: #fffdfb;
+}
+
+/* 9-Column Items Table */
+.ligent-doc-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.2px;
+  table-layout: fixed;
+}
+
+.ligent-doc-items-table thead th {
+  background: #5e2004;
+  color: #ffffff;
+  font-weight: 700;
+  padding: 6px 6px;
+  border-bottom: 1.5px solid #fd6702;
+  border-right: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 9.8px;
+  letter-spacing: 0.02em;
+}
+
+.ligent-doc-items-table thead th:last-child {
+  border-right: none;
+}
+
+.ligent-doc-items-table tbody td {
+  padding: 6px 6px;
+  border-bottom: 1px solid #e7ddd7;
+  border-right: 1px solid #d6c3b8;
+  vertical-align: top;
+  word-wrap: break-word;
+}
+
+.ligent-doc-items-table tbody td:last-child {
+  border-right: none;
+}
+
+.ligent-doc-items-table tbody tr {
+  break-inside: avoid;
+}
+
+.ligent-doc-items-table tbody tr:nth-child(even) {
+  background: #fdfaf8;
+}
+
+.ligent-doc-filler-row td {
+  height: 70px;
+  border-bottom: 1px solid #5e2004 !important;
+  background: #ffffff !important;
+}
+
+.ligent-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.ligent-center {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Totals & Words Section */
+.ligent-doc-totals-wrap {
+  border-top: 1px solid #5e2004;
+  border-bottom: 1px solid #5e2004;
+  break-inside: avoid;
+}
+
+.ligent-doc-totals-row {
+  display: grid;
+  grid-template-columns: 1fr 145px 115px;
+  border-bottom: 1px solid #e2d5ce;
+  font-size: 10.4px;
+}
+
+.ligent-doc-totals-row:last-child {
+  border-bottom: none;
+}
+
+.ligent-doc-totals-words {
+  padding: 5px 10px;
+  font-size: 10.2px;
+  color: #2c1003;
+  display: flex;
+  align-items: center;
+}
+
+.ligent-doc-totals-label {
+  padding: 5px 8px;
+  text-align: right;
+  font-weight: 700;
+  color: #5e2004;
+  border-left: 1px solid #d6c3b8;
+}
+
+.ligent-doc-totals-val {
+  padding: 5px 8px;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #1c1008;
+  border-left: 1px solid #d6c3b8;
+}
+
+.ligent-doc-grand-row {
+  background: #fff4ec;
+}
+
+.ligent-doc-grand-row .ligent-doc-totals-label,
+.ligent-doc-grand-row .ligent-doc-totals-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #5e2004;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* Statutory IRN / QR Strip inside Invoice */
+.ligent-doc-irn-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px;
+  background: #f0fdf4;
+  border-bottom: 1px solid #bbf7d0;
+  break-inside: avoid;
+}
+
+/* Declaration & Terms Sections */
+.ligent-doc-section-block {
+  padding: 7px 10px;
+  border-bottom: 1px solid #b8a397;
+  break-inside: avoid;
+}
+
+.ligent-doc-terms-heading {
+  font-size: 10.2px;
+  font-weight: 800;
+  color: #5e2004;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.ligent-doc-terms-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+
+.ligent-doc-terms-table th,
+.ligent-doc-terms-table td {
+  border: 1px solid #d6c3b8;
+  padding: 4px 7px;
+  text-align: left;
+}
+
+.ligent-doc-terms-table th {
+  background: #fdf5ef;
+  color: #5e2004;
+  font-weight: 700;
+}
+
+/* Footer Signatory & Bank Grid */
+.ligent-doc-footer-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 0.75fr 0.95fr;
+  break-inside: avoid;
+}
+
+.ligent-doc-footer-grid-2 {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  break-inside: avoid;
+}
+
+.ligent-doc-footer-cell {
+  padding: 8px 10px;
+  font-size: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 92px;
+}
+
+.ligent-doc-footer-cell + .ligent-doc-footer-cell {
+  border-left: 1px solid #b8a397;
+}
+
+.ligent-doc-sign-box {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 92px;
+}
+
+.ligent-doc-bottom-note {
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #5c3a28;
+  margin-top: 6px;
+}
+
+/* ==========================================================================
+   PRINT MEDIA RULES — Isolated Clean A4 Output via Portal
+   ========================================================================== */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  body.ligent-print-active {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.ligent-print-active > :not(.ligent-print-portal) {
+    display: none !important;
+  }
+
+  body.ligent-print-active .ligent-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ligent-doc-page {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

@@ -918,18 +918,9 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
   };
 
   const handleDownloadInvoice = (inv: CustomerInvoice) => {
-    const content = `TAX INVOICE - LIGENT MACHINES PVT. LTD.\nInvoice No: ${inv.invoiceNumber}\nDate: ${inv.issueDate}\nDue: ${inv.dueDate}\nCustomer: ${inv.customerName}\nProject: ${liveProject.code} - ${liveProject.name}\nMilestone: ${inv.milestoneTitle}\nTaxable: ₹${inv.amount.toLocaleString('en-IN')}\nGST: ₹${inv.taxAmount.toLocaleString('en-IN')}\nTotal: ₹${inv.totalAmount.toLocaleString('en-IN')}\n`;
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${inv.invoiceNumber}_${inv.customerName.replace(/[^a-zA-Z0-9]/g, '_')}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setCopiedInvoiceToast(`Downloaded ${inv.invoiceNumber}`);
-    setTimeout(() => setCopiedInvoiceToast(null), 3000);
+    setPrintInvoiceTarget(inv);
+    setCopiedInvoiceToast(`Opened branded invoice ${inv.invoiceNumber} — click "Download File" or "Print / Save PDF".`);
+    setTimeout(() => setCopiedInvoiceToast(null), 3500);
   };
 
   // Stage & Task Management State

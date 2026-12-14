@@ -100,11 +100,17 @@ export interface QuotationLineItem {
   qty: number;
   unitCost: number;
   unitPrice: number;
+  discountPercent?: number;
   totalCost: number;
   totalPrice: number;
   marginPercent: number;
   taxRate: number; // e.g. 18 for 18% GST
   costingNotes?: string;
+}
+
+export interface DocumentTermRow {
+  term: string;
+  condition: string;
 }
 
 export interface CommunicationLog {
@@ -135,6 +141,8 @@ export interface Quotation {
   customerPhone?: string;
   customerGstin?: string;
   customerAddress?: string;
+  customerStateCode?: string;
+  customerStateName?: string;
   vertical: BusinessVertical;
   revisionNumber: number; // 1, 2, 3
   isCurrent: boolean;
@@ -150,14 +158,17 @@ export interface Quotation {
   discountPercent: number;
   paymentTerms: string;
   deliveryWeeks: number;
+  deliveryBasis?: string;
   approvalReason?: string;
   requiresCommercialApproval: boolean;
   sentAt?: string;
   changeNote?: string;
   rfqNumber?: string;
+  rfqDate?: string;
   rfqFileName?: string;
   rfqSpecifications?: string;
   termsAndConditions?: string;
+  termsList?: DocumentTermRow[];
   exclusions?: string;
   internalCostingNotes?: string;
   costingVerified?: boolean;
@@ -624,27 +635,55 @@ export interface PurchaseProofAttachment {
   notes?: string;
 }
 
+export interface PurchaseOrderLineItem {
+  itemId: string;
+  itemName: string;
+  specifications?: string;
+  hsnSac?: string;
+  uom?: string;
+  qty: number;
+  unitPrice: number;
+  discountPercent?: number;
+  taxRate?: number;
+  taxAmount?: number;
+  total: number;
+}
+
 export interface PurchaseOrder {
   id: string;
-  poNumber: string; // LGT-SPO-2026-112
+  poNumber: string; // e.g. LGT-SPO-2026-112 or 0015
   supplierName: string;
+  vendorCode?: string;
+  vendorAddress?: string;
+  vendorGstin?: string;
+  vendorPan?: string;
+  vendorStateCode?: string;
+  vendorStateName?: string;
+  deliveryAddress?: string;
+  refNo?: string;
+  refDate?: string;
+  kindAttn?: string;
+  paymentTerms?: string;
+  validity?: string;
+  transport?: string;
   projectId: string;
   projectCode: string;
   stageId?: string; // Target milestone stage
   stageTitle?: string;
   vertical?: BusinessVertical;
   linkedPrNumber?: string;
+  subtotal?: number;
+  discountTotal?: number;
+  taxAmount?: number;
   totalAmount: number;
   status: 'Draft' | 'Locked: Overrun' | 'Pending Approval' | 'Approved' | 'Issued' | 'Completed';
   issueDate: string;
   expectedDelivery: string;
-  items: {
-    itemId: string;
-    itemName: string;
-    qty: number;
-    unitPrice: number;
-    total: number;
-  }[];
+  items: PurchaseOrderLineItem[];
+  termsList?: DocumentTermRow[];
+  specialInstruction?: string;
+  rejections?: string;
+  jurisdiction?: string;
   budgetCheck: {
     approvedBudget: number;
     currentSpentAndCommitted: number;
@@ -704,6 +743,7 @@ export interface InvoiceLineItem {
   uom: string;
   qty: number;
   rate: number;
+  discountPercent?: number;
   taxRate: number;
   taxableAmount: number;
   taxAmount: number;
@@ -722,8 +762,9 @@ export interface CustomerPaymentRecord {
 
 export interface CustomerInvoice {
   id: string;
-  invoiceNumber: string; // LGT-INV-2026-061 or LGT-PI-2026-001
+  invoiceNumber: string; // LGT-INV-2026-061 or LM-0100/26-27
   invoiceType?: 'Proforma Invoice' | 'Tax Invoice' | 'Final Invoice';
+  copyLabel?: 'ORIGINAL FOR RECIPIENT' | 'DUPLICATE FOR TRANSPORTER' | 'TRIPLICATE FOR SUPPLIER';
   projectId: string;
   projectCode: string;
   poNumber?: string;
@@ -731,7 +772,21 @@ export interface CustomerInvoice {
   vertical?: BusinessVertical;
   customerName: string;
   customerGstin?: string;
+  customerPan?: string;
+  customerRegType?: 'Registered' | 'Unregistered' | 'Composition' | 'SEZ';
   customerAddress?: string;
+  customerStateCode?: string;
+  customerStateName?: string;
+  consigneeName?: string;
+  consigneeAddress?: string;
+  consigneeGstin?: string;
+  consigneePan?: string;
+  consigneeRegType?: 'Registered' | 'Unregistered' | 'Composition' | 'SEZ';
+  consigneeStateCode?: string;
+  consigneeStateName?: string;
+  deliveryDetails?: string;
+  kindAttn?: string;
+  issuedTimestamp?: string;
   paymentTerms?: string;
   milestoneTitle: string;
   lineItems?: InvoiceLineItem[];
@@ -1037,7 +1092,11 @@ export interface CustomerRecord {
   vertical: BusinessVertical;
   gstin: string;
   pan: string;
+  regType?: 'Registered' | 'Unregistered' | 'Composition' | 'SEZ';
+  stateCode?: string;
+  stateName?: string;
   address: string;
+  shippingAddress?: string;
   paymentTerms: string;
   contactPerson: string;
   phone: string;
@@ -1047,9 +1106,17 @@ export interface CustomerRecord {
 
 export interface SupplierRecord {
   id: string;
+  vendorCode?: string;
   vendorName: string;
   category: string;
   gstin: string;
+  pan?: string;
+  regType?: 'Registered' | 'Unregistered' | 'Composition';
+  stateCode?: string;
+  stateName?: string;
+  address?: string;
+  email?: string;
+  paymentTerms?: string;
   msmeRegistration: string;
   bankName: string;
   accountNumber: string;
@@ -1251,12 +1318,25 @@ export interface SystemSettings {
   piPrefix?: string;
   invPrefix?: string;
   iprPrefix?: string;
+  invFySuffix?: string;
   companyName: string;
   companyGstin: string;
   companyPan: string;
   companyAddress: string;
   companyEmail: string;
   companyPhone: string;
+  gstWefDate?: string;
+  stateCode?: string;
+  stateName?: string;
+  jurisdiction?: string;
+  bankName?: string;
+  bankAccountName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  bankAccountType?: string;
+  bankIfsc?: string;
+  defaultQuotationIntro?: string;
+  defaultInvoiceDeclaration?: string;
 }
 
 // Structured Internal Purchase Request (IPR) & Multi-Level Budget Tracking

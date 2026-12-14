@@ -19,7 +19,7 @@ export interface CrmPopoverProps {
   triggerRef: React.RefObject<HTMLElement | null>;
   anchorName: string;
   align?: 'start' | 'end';
-  role?: 'menu' | 'dialog' | 'listbox';
+  role?: 'menu' | 'dialog' | 'listbox' | null;
   ariaLabel?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -54,7 +54,7 @@ export const CrmPopover: React.FC<CrmPopoverProps> = ({
     const panel = panelRef.current;
     if (!panel) return;
     if (open) {
-      safeShowPopover(panel);
+      safeShowPopover(panel, triggerRef.current);
       requestAnimationFrame(() => reposition());
     } else {
       safeHidePopover(panel);
@@ -155,7 +155,7 @@ export const CrmPopover: React.FC<CrmPopoverProps> = ({
     <div
       ref={panelRef}
       id={id}
-      role={role}
+      role={role ?? undefined}
       aria-label={ariaLabel}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={handleKeyDown}

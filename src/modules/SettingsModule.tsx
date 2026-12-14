@@ -1,7 +1,7 @@
 // System Settings & Database Governance Module
 // Implements PRD FR-035 & FR-036: Governance thresholds, Numbering series, JSON Backup & Restore
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Settings,
   Download,
@@ -16,11 +16,27 @@ import {
   Rocket,
   Truck,
   Zap,
-  UserPlus
+  UserPlus,
+  Sparkles,
+  KeyRound,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  ExternalLink
 } from 'lucide-react';
 import { KickoffGateGroup } from '../types';
 import { industrialStore } from '../services/store';
 import { useToast } from '../components/ui/ToastContext';
+import {
+  AiModelOptionDto,
+  AiRoutingModeDto,
+  AiSettingsStatusDto,
+  OpenRouterKeyTestResultDto,
+  fetchAiSettings,
+  refreshOpenRouterFreeModels,
+  testOpenRouterConnection,
+  updateAiSettings,
+} from '../services/authClient';
 
 interface SettingsModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -40,16 +56,144 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const [projPrefix, setProjPrefix] = useState(initialSettings.projPrefix);
   const [piPrefix, setPiPrefix] = useState(initialSettings.piPrefix || 'LGT-PI-2026-');
   const [invPrefix, setInvPrefix] = useState(initialSettings.invPrefix || 'LGT-INV-2026-');
+  const [invFySuffix, setInvFySuffix] = useState(initialSettings.invFySuffix || '');
   const [iprPrefix, setIprPrefix] = useState(initialSettings.iprPrefix || 'LGT-IPR-2026-');
   const [companyGstin, setCompanyGstin] = useState(initialSettings.companyGstin);
+  const [companyPan, setCompanyPan] = useState(initialSettings.companyPan || 'AACCL8889K');
   const [companyName, setCompanyName] = useState(initialSettings.companyName);
   const [companyAddress, setCompanyAddress] = useState(initialSettings.companyAddress);
+  const [companyEmail, setCompanyEmail] = useState(initialSettings.companyEmail || 'ligent.machines@gmail.com');
+  const [companyPhone, setCompanyPhone] = useState(initialSettings.companyPhone || '9763818003');
+  const [gstWefDate, setGstWefDate] = useState(initialSettings.gstWefDate || '01/07/2017');
+  const [stateCode, setStateCode] = useState(initialSettings.stateCode || '27');
+  const [stateName, setStateName] = useState(initialSettings.stateName || 'Maharashtra');
+  const [jurisdiction, setJurisdiction] = useState(initialSettings.jurisdiction || 'Subject to Pune Jurisdiction');
+  const [bankName, setBankName] = useState(initialSettings.bankName || 'HDFC Bank');
+  const [bankAccountName, setBankAccountName] = useState(initialSettings.bankAccountName || 'LIGENT MACHINES Pvt. Ltd.');
+  const [bankBranch, setBankBranch] = useState(initialSettings.bankBranch || 'Dehu-Alandi Road, Chikhali.');
+  const [bankAccountNumber, setBankAccountNumber] = useState(initialSettings.bankAccountNumber || '99999999036999');
+  const [bankAccountType, setBankAccountType] = useState(initialSettings.bankAccountType || 'CURRENT');
+  const [bankIfsc, setBankIfsc] = useState(initialSettings.bankIfsc || 'HDFC0007692');
 
   const [notificationMsg, setNotificationMsg] = useState<{ text: string; type: 'success' | 'alert' } | null>(null);
   const [restoreJsonInput, setRestoreJsonInput] = useState('');
   const [restoreFileName, setRestoreFileName] = useState('');
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<'limits' | 'company' | 'backup'>('limits');
+  const [activeSection, setActiveSection] = useState<'limits' | 'company' | 'backup' | 'ai'>('limits');
+
+  // OpenRouter Free AI Settings state
+  const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
+  const [aiModels, setAiModels] = useState<AiModelOptionDto[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiModelsRefreshing, setAiModelsRefreshing] = useState(false);
+  const [openRouterKeyInput, setOpenRouterKeyInput] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [routingMode, setRoutingMode] = useState<AiRoutingModeDto>('auto_by_file');
+  const [selectedAiModel, setSelectedAiModel] = useState('google/gemma-4-31b-it:free');
+  const [freeModelsOnly, setFreeModelsOnly] = useState(true);
+  const [autoExtractEnabled, setAutoExtractEnabled] = useState(true);
+  const [aiTestResult, setAiTestResult] = useState<OpenRouterKeyTestResultDto | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAiLoading(true);
+    fetchAiSettings(false)
+      .then(({ settings, models }) => {
+        if (cancelled) return;
+        setAiStatus(settings);
+        setAiModels(models);
+        setRoutingMode(settings.routingMode || 'auto_by_file');
+        setSelectedAiModel(settings.selectedModel || 'google/gemma-4-31b-it:free');
+        setFreeModelsOnly(settings.freeModelsOnly);
+        setAutoExtractEnabled(settings.autoExtractEnabled);
+      })
+      .catch(() => {
+        // Silent initial load fallback
+      })
+      .finally(() => {
+        if (!cancelled) setAiLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRefreshAiModels = async () => {
+    setAiModelsRefreshing(true);
+    try {
+      const models = await refreshOpenRouterFreeModels();
+      setAiModels(models);
+      showNotification(`Loaded ${models.length} free OpenRouter models.`);
+    } catch (err: any) {
+      showNotification(err?.message || 'Unable to fetch OpenRouter free models.', 'alert');
+    } finally {
+      setAiModelsRefreshing(false);
+    }
+  };
+
+  const handleSaveAiSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiSaving(true);
+    try {
+      const updated = await updateAiSettings({
+        openrouterApiKey: openRouterKeyInput.trim() || undefined,
+        routingMode,
+        selectedModel: selectedAiModel,
+        freeModelsOnly,
+        autoExtractEnabled,
+      });
+      setAiStatus(updated);
+      setOpenRouterKeyInput('');
+      setAiTestResult(null);
+      showNotification('OpenRouter AI settings saved securely.');
+    } catch (err: any) {
+      showNotification(err?.message || 'Failed to save OpenRouter AI settings.', 'alert');
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleClearAiKey = async () => {
+    const ok = await confirmAction({
+      title: 'Remove Saved OpenRouter API Key?',
+      message:
+        'This removes the OpenRouter API key stored in database settings. RFQ extraction will fall back to your server environment key (if any) or the built-in parser.',
+      confirmLabel: 'Remove Saved Key',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setAiSaving(true);
+    try {
+      const updated = await updateAiSettings({
+        clearApiKey: true,
+        selectedModel: selectedAiModel,
+        freeModelsOnly,
+        autoExtractEnabled,
+      });
+      setAiStatus(updated);
+      setOpenRouterKeyInput('');
+      setAiTestResult(null);
+      showNotification('Saved OpenRouter API key removed.');
+    } catch (err: any) {
+      showNotification(err?.message || 'Unable to clear OpenRouter API key.', 'alert');
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    setAiTesting(true);
+    setAiTestResult(null);
+    try {
+      const result = await testOpenRouterConnection(openRouterKeyInput.trim() || undefined);
+      setAiTestResult(result);
+    } finally {
+      setAiTesting(false);
+    }
+  };
 
   const showNotification = (text: string, type: 'success' | 'alert' = 'success') => {
     setNotificationMsg({ text, type });
@@ -120,10 +264,24 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
       projPrefix,
       piPrefix,
       invPrefix,
+      invFySuffix,
       iprPrefix,
       companyName,
       companyGstin,
-      companyAddress
+      companyPan,
+      companyAddress,
+      companyEmail,
+      companyPhone,
+      gstWefDate,
+      stateCode,
+      stateName,
+      jurisdiction,
+      bankName,
+      bankAccountName,
+      bankBranch,
+      bankAccountNumber,
+      bankAccountType,
+      bankIfsc
     });
     showNotification('System governance thresholds, company profile, and numbering formats saved and active across all modules.');
   };
@@ -171,6 +329,16 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             >
               <Download size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
               <span>Backup &amp; E-Invoice Link</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === 'ai'}
+              className={`apple-segmented-btn ${activeSection === 'ai' ? 'active' : ''}`}
+              onClick={() => setActiveSection('ai')}
+            >
+              <Sparkles size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
+              <span>AI &amp; OpenRouter</span>
             </button>
           </div>
         </div>
@@ -330,15 +498,82 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             />
           </div>
 
-          <div className="form-group">
-            <label className="form-label">15-Digit Statutory GSTIN (Maharashtra - Code 27)</label>
-            <input
-              type="text"
-              className="form-input"
-              style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-emerald)' }}
-              value={companyGstin}
-              onChange={e => setCompanyGstin(e.target.value)}
-            />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">15-Digit Statutory GSTIN</label>
+              <input
+                type="text"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-emerald)' }}
+                value={companyGstin}
+                onChange={e => setCompanyGstin(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">PAN Number</label>
+              <input
+                type="text"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={companyPan}
+                onChange={e => setCompanyPan(e.target.value.toUpperCase())}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">GST W.E.F. Date</label>
+              <input
+                type="text"
+                className="form-input"
+                value={gstWefDate}
+                onChange={e => setGstWefDate(e.target.value)}
+                placeholder="01/07/2017"
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">State Code</label>
+              <input
+                type="text"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={stateCode}
+                onChange={e => setStateCode(e.target.value)}
+                placeholder="27"
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">State Name</label>
+              <input
+                type="text"
+                className="form-input"
+                value={stateName}
+                onChange={e => setStateName(e.target.value)}
+                placeholder="Maharashtra"
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">Official Phone Number</label>
+              <input
+                type="text"
+                className="form-input"
+                value={companyPhone}
+                onChange={e => setCompanyPhone(e.target.value)}
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">Official Email</label>
+              <input
+                type="email"
+                className="form-input"
+                value={companyEmail}
+                onChange={e => setCompanyEmail(e.target.value)}
+              />
+            </div>
           </div>
 
           <div className="form-group">
@@ -351,8 +586,51 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             />
           </div>
 
+          <div className="form-group">
+            <label className="form-label">Legal Jurisdiction Clause (Printed on PO &amp; Invoice)</label>
+            <input
+              type="text"
+              className="form-input"
+              value={jurisdiction}
+              onChange={e => setJurisdiction(e.target.value)}
+              placeholder="Subject to Pune Jurisdiction"
+            />
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+              Bank Details (Printed on Tax Invoices &amp; Quotations)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Bank Name</label>
+                <input type="text" className="form-input" value={bankName} onChange={e => setBankName(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Account Holder Name</label>
+                <input type="text" className="form-input" value={bankAccountName} onChange={e => setBankAccountName(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Branch</label>
+                <input type="text" className="form-input" value={bankBranch} onChange={e => setBankBranch(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">IFSC / NEFT Code</label>
+                <input type="text" className="form-input" style={{ fontFamily: 'var(--font-mono)' }} value={bankIfsc} onChange={e => setBankIfsc(e.target.value.toUpperCase())} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Account Number</label>
+                <input type="text" className="form-input" style={{ fontFamily: 'var(--font-mono)' }} value={bankAccountNumber} onChange={e => setBankAccountNumber(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Account Type</label>
+                <input type="text" className="form-input" value={bankAccountType} onChange={e => setBankAccountType(e.target.value)} placeholder="CURRENT" />
+              </div>
+            </div>
+          </div>
+
           <button className="btn-secondary" onClick={handleSaveSettings} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
-            <span>Save Company Info</span>
+            <span>Save Company &amp; Bank Info</span>
           </button>
         </div>
         )}
@@ -433,10 +711,21 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
                 onChange={e => setIprPrefix(e.target.value)}
               />
             </div>
+            <div className="form-group">
+              <label className="form-label">Invoice FY Suffix (Optional)</label>
+              <input
+                type="text"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                placeholder="/26-27"
+                value={invFySuffix}
+                onChange={e => setInvFySuffix(e.target.value)}
+              />
+            </div>
           </div>
 
           <div style={{ background: 'var(--bg-secondary)', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--border-subtle)', fontSize: '12px', color: 'var(--text-secondary)' }}>
-            Sample IDs: <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{qtnPrefix}042</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{poPrefix}108</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{projPrefix}019</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{piPrefix}004</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{iprPrefix}012</code>
+            Sample IDs: <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{qtnPrefix}042</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{poPrefix}108</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{invPrefix}0100{invFySuffix}</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{projPrefix}019</code>
           </div>
           <button className="btn-primary" onClick={handleSaveSettings} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
             <span>Save Number Formats</span>
@@ -598,6 +887,304 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </div>
           </div>
         </details>
+        )}
+
+        {/* Card 6: OpenRouter Free AI Configuration */}
+        {activeSection === 'ai' && (
+        <div className="bento-card col-12" style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div className="card-header-row">
+            <div>
+              <h2 className="card-title">OpenRouter Free AI for RFQ, PO, Inquiry &amp; Quotation Extraction</h2>
+              <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                Reads PDF, Excel, Word, CSV, JSON, images, and pasted Email/WhatsApp messages across RFQs, Customer Inquiries, Quotations, and Customer POs using OpenRouter free models ($0)
+              </div>
+            </div>
+            <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Sparkles size={18} />
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: aiStatus?.configured ? '#ecfdf5' : '#fffbeb',
+              border: aiStatus?.configured ? '1px solid #a7f3d0' : '1px solid #fde68a',
+              borderRadius: '10px',
+              padding: '12px 14px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <KeyRound size={16} color={aiStatus?.configured ? '#059669' : '#d97706'} />
+              <div style={{ fontSize: '12.5px' }}>
+                <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                  {aiLoading
+                    ? 'Checking OpenRouter configuration...'
+                    : aiStatus?.configured
+                      ? `OpenRouter API Key Ready (${aiStatus.source === 'env' ? 'Server Environment' : 'Saved in Settings'})`
+                      : 'OpenRouter API Key Not Set Yet'}
+                </div>
+                <div style={{ color: '#475569', fontSize: '11.5px', marginTop: '2px' }}>
+                  {aiStatus?.configured
+                    ? `Active masked key: ${aiStatus.maskedKey} · Mode: ${routingMode === 'auto_by_file' ? 'Smart Auto-Route by File Type' : `Manual (${selectedAiModel})`}`
+                    : 'Free OpenRouter keys cost $0 and unlock vision + multi-format RFQ understanding (50 free requests/day on free accounts).'}
+                </div>
+              </div>
+            </div>
+            <a
+              href="https://openrouter.ai/keys"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary"
+              style={{ fontSize: '11.5px', padding: '5px 11px', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+            >
+              <span>Get Free OpenRouter Key</span>
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          </div>
+
+          <form onSubmit={handleSaveAiSettings} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label" htmlFor="openrouter-api-key">
+                  OpenRouter API Key
+                </label>
+                <span id="openrouter-key-hint" style={{ display: 'block', fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '6px' }}>
+                  {aiStatus?.configured
+                    ? `Current key (${aiStatus.maskedKey}) stays saved securely on the server if you leave this blank.`
+                    : 'Paste your OpenRouter key (usually starts with sk-or-v1-). Stored safely on server only.'}
+                </span>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    id="openrouter-api-key"
+                    name="openrouterApiKey"
+                    type={showApiKey ? 'text' : 'password'}
+                    className="form-input"
+                    style={{ fontFamily: 'var(--font-mono)', flex: 1 }}
+                    value={openRouterKeyInput}
+                    onChange={e => setOpenRouterKeyInput(e.target.value)}
+                    placeholder={aiStatus?.configured ? 'Enter new key to replace saved key...' : 'sk-or-v1-...'}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="openrouter-key-hint"
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    aria-pressed={showApiKey}
+                    aria-label={showApiKey ? 'Hide OpenRouter API key' : 'Show OpenRouter API key'}
+                    aria-describedby="toggle-openrouter-warning"
+                    onClick={() => setShowApiKey(v => !v)}
+                    style={{ padding: '8px 10px', flexShrink: 0 }}
+                  >
+                    {showApiKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
+                  <span id="toggle-openrouter-warning" className="visually-hidden">
+                    Toggles visibility of the OpenRouter API key input on screen.
+                  </span>
+                </div>
+                {aiStatus?.source === 'settings' && (
+                  <div style={{ marginTop: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={handleClearAiKey}
+                      disabled={aiSaving}
+                      style={{ fontSize: '11px', color: '#dc2626', padding: '2px 6px' }}
+                    >
+                      Remove Saved Key
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="form-group" style={{ margin: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <label className="form-label" htmlFor="openrouter-model" style={{ margin: 0 }}>
+                    Free AI Model Routing Strategy
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={handleRefreshAiModels}
+                    disabled={aiModelsRefreshing}
+                    style={{ fontSize: '11px', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    <RefreshCw size={11} aria-hidden="true" />
+                    <span>{aiModelsRefreshing ? 'Refreshing...' : 'Refresh Free Models'}</span>
+                  </button>
+                </div>
+
+                <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '8px 10px', margin: '0 0 8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <legend style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', padding: '0 4px' }}>
+                    Choose how free models are picked
+                  </legend>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    <input
+                      id="ai-route-auto"
+                      name="aiRoutingMode"
+                      type="radio"
+                      checked={routingMode === 'auto_by_file'}
+                      onChange={() => setRoutingMode('auto_by_file')}
+                      style={{ marginTop: '2px', accentColor: '#059669' }}
+                    />
+                    <label htmlFor="ai-route-auto" style={{ fontSize: '11.5px', color: 'var(--text-primary)', cursor: 'pointer', lineHeight: 1.35 }}>
+                      <strong>Smart Auto-Select by File Type (Recommended):</strong> Automatically picks the best reliable free model per file (
+                      <code>nvidia/nemotron-3.5-super-vl:free</code>, <code>google/gemma-4-31b-it:free</code>, <code>nvidia/nemotron-3-ultra-550b-a55b:free</code>) with instant failover.
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    <input
+                      id="ai-route-manual"
+                      name="aiRoutingMode"
+                      type="radio"
+                      checked={routingMode === 'manual'}
+                      onChange={() => setRoutingMode('manual')}
+                      style={{ marginTop: '2px', accentColor: '#059669' }}
+                    />
+                    <label htmlFor="ai-route-manual" style={{ fontSize: '11.5px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                      Manual: Always start with the selected free model below
+                    </label>
+                  </div>
+                </fieldset>
+
+                <select
+                  id="openrouter-model"
+                  name="selectedModel"
+                  className="form-select"
+                  value={selectedAiModel}
+                  onChange={e => setSelectedAiModel(e.target.value)}
+                  disabled={routingMode === 'auto_by_file'}
+                  aria-describedby="openrouter-model-hint"
+                >
+                  {(aiModels.length > 0
+                    ? aiModels
+                    : [
+                        {
+                          id: 'google/gemma-4-31b-it:free',
+                          name: 'Google Gemma 4 31B Instruct (Best PDF/Word/WhatsApp)',
+                          contextLength: 262144,
+                          supportsVision: true,
+                          supportsJson: true,
+                        },
+                        {
+                          id: 'nvidia/nemotron-3.5-super-vl:free',
+                          name: 'NVIDIA Nemotron 3.5 Super VL (Best Tables & Vision)',
+                          contextLength: 1000000,
+                          supportsVision: true,
+                          supportsJson: true,
+                        },
+                      ]
+                  ).map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} — {m.supportsVision ? '[Vision + Text]' : '[Text Only]'} ({Math.round((m.contextLength || 128000) / 1000)}K ctx)
+                    </option>
+                  ))}
+                </select>
+                <span id="openrouter-model-hint" style={{ display: 'block', fontSize: '10.5px', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+                  {routingMode === 'auto_by_file'
+                    ? 'Smart Auto-Select chooses the strongest updated :free model per uploaded file format.'
+                    : 'Manual override active — Vision files still auto-upgrade if a text-only model is chosen.'}
+                </span>
+              </div>
+            </div>
+
+            <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: '10px', padding: '12px 14px', margin: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <legend style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-primary)', padding: '0 6px' }}>
+                Free-Tier Guardrails &amp; Automation
+              </legend>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <input
+                  id="ai-free-only"
+                  name="freeModelsOnly"
+                  type="checkbox"
+                  checked={freeModelsOnly}
+                  onChange={e => {
+                    const next = e.target.checked;
+                    setFreeModelsOnly(next);
+                    if (next && selectedAiModel !== 'openrouter/free' && !selectedAiModel.endsWith(':free')) {
+                      setSelectedAiModel('openrouter/free');
+                    }
+                  }}
+                  style={{ width: '16px', height: '16px', accentColor: '#059669', flexShrink: 0 }}
+                />
+                <label htmlFor="ai-free-only" style={{ fontSize: '12.5px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                  Enforce Free OpenRouter Models Only ($0.00 cost — blocks any paid models)
+                </label>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <input
+                  id="ai-auto-extract"
+                  name="autoExtractEnabled"
+                  type="checkbox"
+                  checked={autoExtractEnabled}
+                  onChange={e => setAutoExtractEnabled(e.target.checked)}
+                  style={{ width: '16px', height: '16px', accentColor: '#059669', flexShrink: 0 }}
+                />
+                <label htmlFor="ai-auto-extract" style={{ fontSize: '12.5px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                  Auto-analyze uploaded RFQs, Customer Inquiries, Quotations &amp; Customer POs (PDF, Excel, Word, CSV, JSON, Image, Email/WhatsApp text) using OpenRouter AI
+                </label>
+              </div>
+            </fieldset>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button type="submit" className="btn-primary" disabled={aiSaving}>
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>{aiSaving ? 'Saving AI Settings...' : 'Save OpenRouter Settings'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleTestAiConnection}
+                disabled={aiTesting}
+              >
+                <Zap size={14} aria-hidden="true" />
+                <span>{aiTesting ? 'Testing Connection...' : 'Test Connection'}</span>
+              </button>
+            </div>
+
+            {aiTestResult && (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  background: aiTestResult.valid ? '#ecfdf5' : '#fef2f2',
+                  border: aiTestResult.valid ? '1px solid #a7f3d0' : '1px solid #fecaca',
+                  color: aiTestResult.valid ? '#065f46' : '#991b1b',
+                  fontSize: '12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                {aiTestResult.valid ? (
+                  <>
+                    <CheckCircle size={15} />
+                    <span>
+                      <strong>Connected!</strong> Key "{aiTestResult.label || 'OpenRouter'}" is valid
+                      {aiTestResult.isFreeTier ? ' (Free Tier active)' : ''}.
+                      {aiTestResult.rateLimit?.requests
+                        ? ` Rate limit: ${aiTestResult.rateLimit.requests} req / ${aiTestResult.rateLimit.interval}.`
+                        : ''}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle size={15} />
+                    <span>{aiTestResult.error || 'Could not verify OpenRouter key.'}</span>
+                  </>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
         )}
       </div>
 

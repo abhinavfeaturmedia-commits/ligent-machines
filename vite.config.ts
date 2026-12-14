@@ -11,6 +11,9 @@ const DEV_API_ROUTES: Record<string, string> = {
   '/api/admin/users': '/api/admin/users.ts',
   '/api/public/rfq': '/api/public/rfq.ts',
   '/api/workspace/state': '/api/workspace/state.ts',
+  '/api/ai/settings': '/api/ai/settings.ts',
+  '/api/ai/extract-rfq': '/api/ai/extract-rfq.ts',
+  '/api/ai/extract-document': '/api/ai/extract-document.ts',
 };
 
 function localApiBridgePlugin(): Plugin {

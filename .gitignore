@@ -5,23 +5,20 @@ node_modules/
 dist/
 .vite/
 
-# Local environment files
+# Local environment files (keep .env.example template tracked)
 .env
-.env.local
-.env.*.local
+.env*
+!.env.example
 
-# Vercel local state
+# Vercel local state & build output
 .vercel/
+.vercel
 
 # Temp & editor files
 .tmp/
 *.log
 .DS_Store
 Thumbs.db
-
-.vercel
-.env*
-!.env.example
 
 # OAuth credentials & tokens (per AGENTS.md)
 credentials.json
@@ -30,6 +27,3 @@ token.json
 # Accidental curl output artifacts
 /--max-redirs
 /-w
-
-.vercel
-.env*

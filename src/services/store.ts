@@ -25,6 +25,8 @@ import {
   MaterialAllocationRecord,
   StandardizedPurchaseItem,
   PurchaseProofAttachment,
+  PurchaseOrderLineItem,
+  DocumentTermRow,
   AppNotification,
   CustomerRecord,
   SupplierRecord,
@@ -82,6 +84,12 @@ import {
 import { computeMultiLevelBudgetSummary, evaluateSpendImpact } from './budgetEngine';
 import { buildProjectClosureReport } from './closureReportEngine';
 import { saveWorkspaceState, type WorkspaceLoadResponse } from './authClient';
+import {
+  computeDocumentTaxSummary,
+  extractPanFromGstin,
+  formatTimestampDDMMYYYYHHMMSS,
+  resolveGstStateInfo
+} from '../utils/documentFormatting';
 
 export const DEFAULT_KICKOFF_GATE_GROUPS: KickoffGateGroup[] = [
   {
@@ -1851,11 +1859,43 @@ const INITIAL_INVOICES: CustomerInvoice[] = [
   {
     id: 'inv-gravitech-0100',
     invoiceNumber: 'LM-0100/26-27',
+    invoiceType: 'Tax Invoice',
+    copyLabel: 'ORIGINAL FOR RECIPIENT',
     projectId: 'proj-4',
     projectCode: 'LGT-MCH-2026-077',
+    poNumber: '',
     vertical: 'Machine Shop',
-    customerName: 'GRAVITECH ENGINEERING',
-    milestoneTitle: 'BANJo-124 Process-OD-Turning (7,000 NOS @ ₹2.50/NO)',
+    customerName: 'GRAVITECH ENGINEERING.',
+    customerGstin: '27BMNPM2506H1ZZ',
+    customerPan: 'BMNPM2506H',
+    customerRegType: 'Registered',
+    customerAddress: 'Gat No. 456 Pune Nashik Road krushi Utpanna Bazar Samiti Moshi\nPune\nPUNE - 412105\nMaharashtra',
+    customerStateCode: '27',
+    customerStateName: 'Maharashtra',
+    consigneeName: 'GRAVITECH ENGINEERING.',
+    consigneeAddress: 'Gat No. 456 Pune Nashik Road krushi Utpanna Bazar Samiti Moshi\nPune\nPUNE - 412105\nMaharashtra',
+    consigneeGstin: '27BMNPM2506H1ZZ',
+    consigneePan: 'BMNPM2506H',
+    consigneeRegType: 'Registered',
+    consigneeStateCode: '27',
+    consigneeStateName: 'Maharashtra',
+    paymentTerms: '0 Days',
+    milestoneTitle: 'BANJo-124 Process-OD-Turning',
+    lineItems: [
+      {
+        id: 'invli-grav-1',
+        description: 'BANJo-124\nProcess-OD-Turning',
+        hsnSac: '998717',
+        uom: 'NOS',
+        qty: 7000,
+        rate: 2.5,
+        discountPercent: 0,
+        taxRate: 18,
+        taxableAmount: 17500,
+        taxAmount: 3150,
+        totalAmount: 20650
+      }
+    ],
     challanNo: '172',
     challanDate: '2026-09-29',
     amount: 17500,
@@ -1863,6 +1903,7 @@ const INITIAL_INVOICES: CustomerInvoice[] = [
     totalAmount: 20650,
     issueDate: '2026-10-01',
     dueDate: '2026-10-01',
+    issuedTimestamp: '04/10/2026 10:53:22',
     status: 'Sent',
     amountPaid: 0,
     balanceDue: 20650,
@@ -2273,9 +2314,17 @@ export const INITIAL_CUSTOMERS: CustomerRecord[] = [
 export const INITIAL_SUPPLIERS: SupplierRecord[] = [
   {
     id: 'sup-1',
+    vendorCode: 'VEN-001',
     vendorName: 'Steel Authority of India Ltd (SAIL)',
     category: 'Boiler Quality & Structural Steel',
     gstin: '29AAACS1198M1ZR',
+    pan: 'AAACS1198M',
+    regType: 'Registered',
+    stateCode: '29',
+    stateName: 'Karnataka',
+    address: 'Bokaro & Regional Steel Stockyard, Peenya Phase II, Bengaluru - 560058, Karnataka',
+    email: 'sales.blr@sail.in',
+    paymentTerms: '30 Days Net',
     msmeRegistration: 'Not Applicable (PSU)',
     bankName: 'State Bank of India',
     accountNumber: '318899201124',
@@ -2287,9 +2336,17 @@ export const INITIAL_SUPPLIERS: SupplierRecord[] = [
   },
   {
     id: 'sup-2',
+    vendorCode: 'VEN-002',
     vendorName: 'Sandvik Coromant Cutting Tools India',
     category: 'CNC Tooling, Inserts & Milling Cutters',
     gstin: '27AAACS4412Q1ZX',
+    pan: 'AAACS4412Q',
+    regType: 'Registered',
+    stateCode: '27',
+    stateName: 'Maharashtra',
+    address: 'Mumbai-Pune Road, Dapodi, Pune - 411012, Maharashtra',
+    email: 'tooling.pune@sandvik.com',
+    paymentTerms: '15 Days Net',
     msmeRegistration: 'UDYAM-MH-26-0044192',
     bankName: 'HDFC Bank Ltd',
     accountNumber: '50200019284120',
@@ -2301,9 +2358,17 @@ export const INITIAL_SUPPLIERS: SupplierRecord[] = [
   },
   {
     id: 'sup-3',
+    vendorCode: 'VEN-003',
     vendorName: 'SKF India Industrial Bearings',
     category: 'Spherical Roller Bearings & Housings',
     gstin: '29AAACS2201F1ZK',
+    pan: 'AAACS2201F',
+    regType: 'Registered',
+    stateCode: '29',
+    stateName: 'Karnataka',
+    address: 'Chinchwad Industrial Estate, Pune / Bengaluru Depot - 411033',
+    email: 'industrial.bearings@skf.com',
+    paymentTerms: '30 Days Net',
     msmeRegistration: 'UDYAM-KR-03-0019284',
     bankName: 'Citibank N.A.',
     accountNumber: '0019284102',
@@ -2695,12 +2760,27 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   piPrefix: 'LGT-PI-2026-',
   invPrefix: 'LGT-INV-2026-',
   iprPrefix: 'LGT-IPR-2026-',
-  companyName: 'Ligent Machines Pvt. Ltd.',
+  invFySuffix: '',
+  companyName: 'LIGENT MACHINES Pvt. Ltd.',
   companyGstin: '27AACCL8889K1ZN',
   companyPan: 'AACCL8889K',
-  companyAddress: 'Ground floor, Gat No. 463, Nighoje Road, Moi. Near Bhosale ESSAR petrol pump, Pune - 410501, Maharashtra',
+  companyAddress: 'Ground floor, Gat No. 463, Nighoje Road, Moi. Near Bhosale ESSAR petrol pump, Pune 410501',
   companyEmail: 'ligent.machines@gmail.com',
-  companyPhone: '+91 97638 18003'
+  companyPhone: '9763818003',
+  gstWefDate: '01/07/2017',
+  stateCode: '27',
+  stateName: 'Maharashtra',
+  jurisdiction: 'Subject to Pune Jurisdiction',
+  bankName: 'HDFC Bank',
+  bankAccountName: 'LIGENT MACHINES Pvt. Ltd.',
+  bankBranch: 'Dehu-Alandi Road, Chikhali.',
+  bankAccountNumber: '99999999036999',
+  bankAccountType: 'CURRENT',
+  bankIfsc: 'HDFC0007692',
+  defaultQuotationIntro:
+    'We acknowledge with thanks the receipt of your above enquiry and have great pleasure in submitting our lowest quotation, subject to the conditions printed below.',
+  defaultInvoiceDeclaration:
+    'I / we certify that our registration certificate under the GST Act, 2017 is in force on the date on which the supply of goods specified in this Tax Invoice is made by me/us & the transaction of supply covered by this Tax Invoice had been effected by me/us & it shall be accounted for in the turnover of supplies while filing of return & the due tax if any payable on the supplies has been paid or shall be paid. Further certified that the particulars given above are true and correct & the amount indicated represents the prices actually charged and that there is no flow of additional consideration directly or indirectly from the buyer. Interest @ 18% p.a. charged on all outstanding more than one month after invoice has been rendered.'
 };
 
 export const INITIAL_3WAY_MATCHES: ThreeWayMatchRecord[] = [
@@ -4384,16 +4464,18 @@ class IndustrialStore {
       const qty = Math.max(0, Number(it.qty) || 0);
       const unitCost = Math.max(0, Number(it.unitCost) || 0);
       const unitPrice = Math.max(0, Number(it.unitPrice) || 0);
+      const lineDisc = Math.max(0, Math.min(100, Number(it.discountPercent) || 0));
       const totalCost = Math.round(qty * unitCost);
-      const totalPrice = Math.round(qty * unitPrice);
+      const totalPrice = Number((qty * unitPrice * (1 - lineDisc / 100)).toFixed(2));
       const marginPercent = totalPrice > 0 ? Number((((totalPrice - totalCost) / totalPrice) * 100).toFixed(1)) : 0;
-      const taxRate = Number(it.taxRate) > 0 ? Number(it.taxRate) : 18;
+      const taxRate = Number(it.taxRate) >= 0 ? Number(it.taxRate) : 18;
       return {
         ...it,
         id: it.id || `li-${Date.now()}-${idx}`,
         qty,
         unitCost,
         unitPrice,
+        discountPercent: lineDisc,
         totalCost,
         totalPrice,
         marginPercent,
@@ -4404,13 +4486,13 @@ class IndustrialStore {
     const totalCost = normalizedItems.reduce((sum, it) => sum + it.totalCost, 0);
     const grossPrice = normalizedItems.reduce((sum, it) => sum + it.totalPrice, 0);
     const discPct = Math.max(0, Math.min(100, Number(discountPercent) || 0));
-    const subtotal = Math.round(grossPrice * (1 - discPct / 100));
-    const weightedTaxRate =
-      grossPrice > 0
-        ? normalizedItems.reduce((sum, it) => sum + it.totalPrice * (it.taxRate / 100), 0) / grossPrice
-        : 0.18;
-    const taxAmount = Math.round(subtotal * weightedTaxRate);
-    const totalAmount = subtotal + taxAmount;
+    const subtotal = Number((grossPrice * (1 - discPct / 100)).toFixed(2));
+    const taxAmount = Number(
+      normalizedItems
+        .reduce((sum, it) => sum + it.totalPrice * (1 - discPct / 100) * (it.taxRate / 100), 0)
+        .toFixed(2)
+    );
+    const totalAmount = Number((subtotal + taxAmount).toFixed(2));
     const grossMarginPercent = subtotal > 0 ? Number((((subtotal - totalCost) / subtotal) * 100).toFixed(1)) : 0;
 
     return { normalizedItems, subtotal, taxAmount, totalAmount, totalCost, grossMarginPercent };
@@ -5106,7 +5188,7 @@ class IndustrialStore {
     return true;
   }
 
-  // Create Purchase Order with Deterministic Budget Overrun Checking
+  // Create Purchase Order with Deterministic Budget Overrun Checking & Full GST Breakdown
   createPurchaseOrder(poInput: {
     supplierName: string;
     projectCode: string;
@@ -5114,9 +5196,72 @@ class IndustrialStore {
     stageTitle?: string;
     prId?: string;
     linkedPrNumber?: string;
-    items: { itemId: string; itemName: string; qty: number; unitPrice: number; total: number }[];
+    vendorCode?: string;
+    vendorAddress?: string;
+    vendorGstin?: string;
+    vendorPan?: string;
+    vendorStateCode?: string;
+    vendorStateName?: string;
+    deliveryAddress?: string;
+    refNo?: string;
+    refDate?: string;
+    kindAttn?: string;
+    paymentTerms?: string;
+    validity?: string;
+    transport?: string;
+    issueDate?: string;
+    expectedDelivery?: string;
+    termsList?: DocumentTermRow[];
+    specialInstruction?: string;
+    rejections?: string;
+    jurisdiction?: string;
+    items: PurchaseOrderLineItem[];
   }) {
-    const totalAmount = poInput.items.reduce((sum, item) => sum + item.total, 0);
+    const matchedSupplier = this.suppliers.find(
+      s => s.vendorName.toLowerCase() === poInput.supplierName.toLowerCase() ||
+        poInput.supplierName.toLowerCase().includes(s.vendorName.toLowerCase())
+    );
+    const sellerState = resolveGstStateInfo(this.systemSettings.companyGstin, this.systemSettings.stateCode, this.systemSettings.stateName, '27');
+    const vendorGstin = poInput.vendorGstin || matchedSupplier?.gstin || '';
+    const vendorState = resolveGstStateInfo(
+      vendorGstin,
+      poInput.vendorStateCode || matchedSupplier?.stateCode,
+      poInput.vendorStateName || matchedSupplier?.stateName,
+      sellerState.code
+    );
+
+    const normalizedItems: PurchaseOrderLineItem[] = poInput.items.map((it) => {
+      const qty = Math.max(0, Number(it.qty) || 0);
+      const unitPrice = Math.max(0, Number(it.unitPrice) || 0);
+      const discPct = Math.max(0, Math.min(100, Number(it.discountPercent) || 0));
+      const taxRate = Number.isFinite(Number(it.taxRate)) ? Math.max(0, Number(it.taxRate)) : 18;
+      const lineBasic = Number((qty * unitPrice * (1 - discPct / 100)).toFixed(2));
+      const lineTax = Number(((lineBasic * taxRate) / 100).toFixed(2));
+      return {
+        ...it,
+        uom: it.uom || 'Nos',
+        hsnSac: it.hsnSac || '',
+        taxRate,
+        discountPercent: discPct,
+        taxAmount: lineTax,
+        total: lineBasic
+      };
+    });
+
+    const taxSummary = computeDocumentTaxSummary(
+      normalizedItems.map(it => ({
+        qty: it.qty,
+        rate: it.unitPrice,
+        discountPercent: it.discountPercent,
+        taxRate: it.taxRate
+      })),
+      sellerState.code,
+      vendorState.code
+    );
+    const totalAmount = taxSummary.grandTotal > 0
+      ? taxSummary.grandTotal
+      : normalizedItems.reduce((sum, item) => sum + item.total, 0);
+
     const project = this.projects.find(p => p.code === poInput.projectCode);
     const lockThreshold = this.systemSettings.budgetLockThreshold || 100;
 
@@ -5138,21 +5283,48 @@ class IndustrialStore {
     }
 
     const poPrefix = this.systemSettings.poPrefix || 'LGT-SPO-2026-';
+    const poNumber = generateNextSequentialNumber(
+      poPrefix,
+      this.purchaseOrders.map(p => p.poNumber),
+      3
+    );
     const newPO: PurchaseOrder = {
       id: `po-${Date.now()}`,
-      poNumber: `${poPrefix}${String(Math.floor(Math.random() * 900) + 100)}`,
+      poNumber,
       supplierName: poInput.supplierName,
+      vendorCode: poInput.vendorCode || matchedSupplier?.vendorCode || '',
+      vendorAddress: poInput.vendorAddress || matchedSupplier?.address || '',
+      vendorGstin,
+      vendorPan: poInput.vendorPan || matchedSupplier?.pan || extractPanFromGstin(vendorGstin),
+      vendorStateCode: vendorState.code,
+      vendorStateName: vendorState.name,
+      deliveryAddress: poInput.deliveryAddress || this.systemSettings.companyAddress,
+      refNo: poInput.refNo || '',
+      refDate: poInput.refDate || '',
+      kindAttn: poInput.kindAttn || matchedSupplier?.contactPerson || '',
+      paymentTerms: poInput.paymentTerms || matchedSupplier?.paymentTerms || 'Net 30 Days',
+      validity: poInput.validity || '',
+      transport: poInput.transport || '',
       projectId: project ? project.id : 'general',
       projectCode: poInput.projectCode,
       stageId: poInput.stageId,
       stageTitle: poInput.stageTitle,
       vertical: project?.vertical,
       linkedPrNumber: poInput.linkedPrNumber,
+      subtotal: taxSummary.taxableSubtotal,
+      discountTotal: taxSummary.discountTotal,
+      taxAmount: taxSummary.totalTax,
       totalAmount,
       status: isOverBudget ? 'Locked: Overrun' : 'Approved',
-      issueDate: new Date().toISOString().split('T')[0],
-      expectedDelivery: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-      items: poInput.items,
+      issueDate: poInput.issueDate || new Date().toISOString().split('T')[0],
+      expectedDelivery: poInput.expectedDelivery || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+      items: normalizedItems,
+      termsList: poInput.termsList && poInput.termsList.length > 0
+        ? poInput.termsList
+        : [{ term: 'Taxes', condition: 'As Applicable' }],
+      specialInstruction: poInput.specialInstruction || '',
+      rejections: poInput.rejections || '',
+      jurisdiction: poInput.jurisdiction || this.systemSettings.jurisdiction || 'Subject to Pune Jurisdiction',
       budgetCheck: {
         approvedBudget,
         currentSpentAndCommitted,
@@ -6290,6 +6462,14 @@ class IndustrialStore {
     return created;
   }
 
+  updateCustomer(id: string, updates: Partial<CustomerRecord>): CustomerRecord | null {
+    const idx = this.customers.findIndex(c => c.id === id);
+    if (idx === -1) return null;
+    this.customers[idx] = { ...this.customers[idx], ...updates };
+    this.saveToStorage();
+    return this.customers[idx];
+  }
+
   getSuppliers(): SupplierRecord[] {
     return [...this.suppliers];
   }
@@ -6302,6 +6482,14 @@ class IndustrialStore {
     this.suppliers.unshift(created);
     this.saveToStorage();
     return created;
+  }
+
+  updateSupplier(id: string, updates: Partial<SupplierRecord>): SupplierRecord | null {
+    const idx = this.suppliers.findIndex(s => s.id === id);
+    if (idx === -1) return null;
+    this.suppliers[idx] = { ...this.suppliers[idx], ...updates };
+    this.saveToStorage();
+    return this.suppliers[idx];
   }
 
   // Kanban Tasks Methods (PRD FR-012)
@@ -8923,6 +9111,7 @@ class IndustrialStore {
   createCustomerInvoice(input: {
     projectIdOrCode: string;
     invoiceType: 'Proforma Invoice' | 'Tax Invoice' | 'Final Invoice';
+    copyLabel?: 'ORIGINAL FOR RECIPIENT' | 'DUPLICATE FOR TRANSPORTER' | 'TRIPLICATE FOR SUPPLIER';
     milestoneTitle: string;
     lineItems: Array<Omit<InvoiceLineItem, 'id' | 'taxableAmount' | 'taxAmount' | 'totalAmount'>>;
     issueDate: string;
@@ -8930,7 +9119,25 @@ class IndustrialStore {
     adjustmentsAmount?: number;
     adjustmentNote?: string;
     paymentTerms?: string;
+    poNumber?: string;
+    poDate?: string;
     challanNo?: string;
+    challanDate?: string;
+    deliveryDetails?: string;
+    kindAttn?: string;
+    customerGstin?: string;
+    customerPan?: string;
+    customerRegType?: 'Registered' | 'Unregistered' | 'Composition' | 'SEZ';
+    customerAddress?: string;
+    customerStateCode?: string;
+    customerStateName?: string;
+    consigneeName?: string;
+    consigneeAddress?: string;
+    consigneeGstin?: string;
+    consigneePan?: string;
+    consigneeRegType?: 'Registered' | 'Unregistered' | 'Composition' | 'SEZ';
+    consigneeStateCode?: string;
+    consigneeStateName?: string;
   }): { success: boolean; invoice?: CustomerInvoice; message: string } {
     const project = this.projects.find(p => p.id === input.projectIdOrCode || p.code === input.projectIdOrCode);
     if (!project) return { success: false, message: 'Project not found.' };
@@ -8943,11 +9150,41 @@ class IndustrialStore {
     );
     const linkedPo = this.customerPOs.find(po => po.id === project.customerPoId || po.poNumber === project.poNumber);
 
+    const sellerState = resolveGstStateInfo(this.systemSettings.companyGstin, this.systemSettings.stateCode, this.systemSettings.stateName, '27');
+    const buyerGstin = (input.customerGstin ?? customer?.gstin ?? linkedPo?.customerGstin ?? '').trim().toUpperCase();
+    const buyerState = resolveGstStateInfo(
+      buyerGstin,
+      input.customerStateCode || customer?.stateCode,
+      input.customerStateName || customer?.stateName,
+      sellerState.code
+    );
+    const buyerAddress = input.customerAddress || customer?.address || linkedPo?.customerAddress || '';
+    const buyerPan = input.customerPan || customer?.pan || extractPanFromGstin(buyerGstin);
+    const buyerRegType = input.customerRegType || customer?.regType || (buyerGstin ? 'Registered' : 'Unregistered');
+
+    const consigneeName = (input.consigneeName || project.customerName).trim();
+    const consigneeAddress = input.consigneeAddress || customer?.shippingAddress || buyerAddress;
+    const consigneeGstin = (input.consigneeGstin || buyerGstin).trim().toUpperCase();
+    const consigneeState = resolveGstStateInfo(
+      consigneeGstin,
+      input.consigneeStateCode || buyerState.code,
+      input.consigneeStateName || buyerState.name,
+      buyerState.code
+    );
+    const consigneePan = input.consigneePan || extractPanFromGstin(consigneeGstin) || buyerPan;
+    const consigneeRegType = input.consigneeRegType || buyerRegType;
+
     const computedLines: InvoiceLineItem[] = input.lineItems.map((li, idx) => {
-      const taxableAmount = Number((li.qty * li.rate).toFixed(2));
-      const taxAmount = Number(((taxableAmount * (li.taxRate || 18)) / 100).toFixed(2));
+      const qty = Math.max(0, Number(li.qty) || 0);
+      const rate = Math.max(0, Number(li.rate) || 0);
+      const discPct = Math.max(0, Math.min(100, Number(li.discountPercent) || 0));
+      const taxRate = Number.isFinite(Number(li.taxRate)) ? Math.max(0, Number(li.taxRate)) : 18;
+      const taxableAmount = Number((qty * rate * (1 - discPct / 100)).toFixed(2));
+      const taxAmount = Number(((taxableAmount * taxRate) / 100).toFixed(2));
       return {
         ...li,
+        discountPercent: discPct,
+        taxRate,
         id: `invli-${Date.now()}-${idx}`,
         taxableAmount,
         taxAmount,
@@ -8955,32 +9192,51 @@ class IndustrialStore {
       };
     });
 
-    const amount = computedLines.reduce((s, l) => s + l.taxableAmount, 0);
-    const taxAmount = computedLines.reduce((s, l) => s + l.taxAmount, 0);
+    const amount = Number(computedLines.reduce((s, l) => s + l.taxableAmount, 0).toFixed(2));
+    const taxAmount = Number(computedLines.reduce((s, l) => s + l.taxAmount, 0).toFixed(2));
     const adjustment = input.adjustmentsAmount || 0;
     const totalAmount = Math.max(0, Number((amount + taxAmount + adjustment).toFixed(2)));
 
     const isPi = input.invoiceType === 'Proforma Invoice';
     const prefix = isPi ? (this.systemSettings.piPrefix || 'LGT-PI-2026-') : (this.systemSettings.invPrefix || 'LGT-INV-2026-');
-    const invoiceNumber = generateNextSequentialNumber(
+    const baseInvoiceNumber = generateNextSequentialNumber(
       prefix,
       this.invoices.map(i => i.invoiceNumber),
-      3
+      prefix.endsWith('-') ? 3 : 4
     );
+    const fySuffix = !isPi && this.systemSettings.invFySuffix ? this.systemSettings.invFySuffix.trim() : '';
+    const invoiceNumber = fySuffix && !baseInvoiceNumber.endsWith(fySuffix)
+      ? `${baseInvoiceNumber}${fySuffix}`
+      : baseInvoiceNumber;
 
     const inv: CustomerInvoice = {
       id: `inv-${Date.now()}`,
       invoiceNumber,
       invoiceType: input.invoiceType,
+      copyLabel: input.copyLabel || 'ORIGINAL FOR RECIPIENT',
       projectId: project.id,
       projectCode: project.code,
-      poNumber: project.poNumber,
-      poDate: linkedPo?.poDate,
+      poNumber: input.poNumber ?? project.poNumber,
+      poDate: input.poDate ?? linkedPo?.poDate,
       vertical: project.vertical,
       customerName: project.customerName,
-      customerGstin: customer?.gstin,
-      customerAddress: customer?.address,
-      paymentTerms: input.paymentTerms || linkedPo?.paymentTerms || 'Net 30 Days',
+      customerGstin: buyerGstin,
+      customerPan: buyerPan,
+      customerRegType: buyerRegType,
+      customerAddress: buyerAddress,
+      customerStateCode: buyerState.code,
+      customerStateName: buyerState.name,
+      consigneeName,
+      consigneeAddress,
+      consigneeGstin,
+      consigneePan,
+      consigneeRegType,
+      consigneeStateCode: consigneeState.code,
+      consigneeStateName: consigneeState.name,
+      deliveryDetails: input.deliveryDetails || '',
+      kindAttn: input.kindAttn || customer?.contactPerson || linkedPo?.contactPerson || '',
+      issuedTimestamp: formatTimestampDDMMYYYYHHMMSS(),
+      paymentTerms: input.paymentTerms || linkedPo?.paymentTerms || customer?.paymentTerms || 'Net 30 Days',
       milestoneTitle: input.milestoneTitle,
       lineItems: computedLines,
       adjustmentsAmount: adjustment,
@@ -8995,6 +9251,7 @@ class IndustrialStore {
       balanceDue: totalAmount,
       paymentHistory: [],
       challanNo: input.challanNo,
+      challanDate: input.challanDate,
       irnStatus: 'Not Generated'
     };
 

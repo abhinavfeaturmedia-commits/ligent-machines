@@ -1,7 +1,7 @@
 // Global Command Palette & Universal Search Modal (Ctrl+K)
 // Implements PRD FR-034: Instant search across quotes, projects, inventory, POs, customers, suppliers, and invoices
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   Search, 
   X, 
@@ -23,6 +23,7 @@ import { industrialStore } from '../services/store';
 import { getRolePolicy } from '../services/rbac';
 import { NavTab } from './Sidebar';
 import { NavigationIntent } from '../types';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
 
 interface CommandPaletteModalProps {
   isOpen: boolean;
@@ -36,21 +37,6 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onNavigateTo
 }) => {
   const [query, setQuery] = useState('');
-
-  // Keyboard shortcut listener for Ctrl+K / Cmd+K
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault();
-        if (isOpen) onClose();
-      }
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -132,47 +118,54 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose} style={{ alignItems: 'flex-start', paddingTop: '80px', zIndex: 9999 }}>
-      <div 
-        className="modal-card" 
-        style={{ maxWidth: '680px', borderRadius: '16px', overflow: 'hidden', boxShadow: 'var(--shadow-xl)', border: '1px solid var(--border-subtle)' }}
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Search Input Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)', gap: '12px', background: 'var(--bg-card)' }}>
-          <Search size={20} color="var(--color-emerald)" />
-          <input
-            autoFocus
-            type="text"
-            placeholder="Search projects, quotes, clients, vendors, POs, invoices, or inventory... (Esc to close)"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            style={{
-              border: 'none',
-              outline: 'none',
-              width: '100%',
-              fontSize: '15px',
-              fontFamily: 'inherit',
-              color: 'var(--text-primary)',
-              background: 'transparent'
-            }}
-          />
-          {query ? (
-            <button 
-              onClick={() => setQuery('')} 
-              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: 'var(--text-tertiary)' }}
-            >
-              <X size={16} />
-            </button>
-          ) : (
-            <span style={{ fontSize: '11px', background: 'var(--bg-secondary)', padding: '3px 8px', borderRadius: '6px', color: 'var(--text-secondary)', fontWeight: 600, border: '1px solid var(--border-subtle)' }}>
-              ⌘K
-            </span>
-          )}
-        </div>
+    <NativeModalDialog
+      open={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="command-palette-title"
+      className="pdm-subdialog command-palette-dialog"
+    >
+      <h2 id="command-palette-title" className="visually-hidden">
+        Quick Workspace Search
+      </h2>
 
-        {/* Results Stream */}
-        <div style={{ maxHeight: '460px', overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* Search Input Bar */}
+      <div style={{ display: 'flex', alignItems: 'center', padding: '14px 18px', borderBottom: '1px solid var(--border-subtle)', gap: '12px', background: 'var(--bg-card)', flexShrink: 0 }}>
+        <Search size={19} color="var(--color-emerald)" aria-hidden="true" />
+        <input
+          autoFocus
+          type="text"
+          aria-label="Search projects, quotes, clients, vendors, POs, invoices, or inventory"
+          placeholder="Search projects, quotes, clients, POs, invoices, or stock..."
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          style={{
+            border: 'none',
+            outline: 'none',
+            width: '100%',
+            fontSize: '14.5px',
+            fontFamily: 'inherit',
+            color: 'var(--text-primary)',
+            background: 'transparent'
+          }}
+        />
+        {query ? (
+          <button
+            type="button"
+            aria-label="Clear search query"
+            onClick={() => setQuery('')}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: 'var(--text-tertiary)' }}
+          >
+            <X size={16} />
+          </button>
+        ) : (
+          <span style={{ fontSize: '11px', background: 'var(--bg-secondary)', padding: '3px 8px', borderRadius: '6px', color: 'var(--text-secondary)', fontWeight: 600, border: '1px solid var(--border-subtle)', flexShrink: 0 }}>
+            ⌘K
+          </span>
+        )}
+      </div>
+
+      {/* Results Stream */}
+      <div className="command-palette-results">
           {/* Quick Analytics Direct Jump */}
           {canSearch('analytics') && (!q || 'business analytics intelligence profit margin kpi forecast revenue trajectory dso leak'.includes(q)) && (
             <div>
@@ -660,11 +653,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '12px 20px', background: 'var(--bg-secondary)', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-tertiary)' }}>
+        <div style={{ padding: '10px 18px', background: 'var(--bg-secondary)', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '11.5px', color: 'var(--text-tertiary)', flexShrink: 0 }}>
           <span>Tip: Type client name, project code, PO#, or invoice to jump anywhere</span>
           <span>Press <strong style={{ color: 'var(--text-primary)' }}>Esc</strong> to close</span>
         </div>
-      </div>
-    </div>
+    </NativeModalDialog>
   );
 };

@@ -6,6 +6,7 @@ import './styles/theme.css';
 import './styles/components.css';
 import './styles/landing.css';
 import './styles/login.css';
+import './styles/printDocuments.css';
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
