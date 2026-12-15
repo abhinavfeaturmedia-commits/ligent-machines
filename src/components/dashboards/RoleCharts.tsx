@@ -66,9 +66,9 @@ export const DonutVisualCard: React.FC<DonutVisualCardProps> = ({
             aria-label={`${title}: ${segments.map(s => `${s.label} ${s.value}`).join(', ')}`}
             style={{ inlineSize: '100%', blockSize: '100%', display: 'block', transform: 'rotate(-90deg)' }}
           >
-            <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(15, 23, 42, 0.06)" strokeWidth="9" />
+            <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(94, 32, 4, 0.08)" strokeWidth="9" />
             {total === 0 ? (
-              <circle cx="50" cy="50" r={r} fill="none" stroke="#10b981" strokeWidth="9" strokeDasharray={`${c} 0`} />
+              <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(94, 32, 4, 0.14)" strokeWidth="9" strokeDasharray={`${c} 0`} />
             ) : (
               segments.map((seg) => {
                 if (seg.value <= 0) return null;
@@ -127,7 +127,7 @@ export const DonutVisualCard: React.FC<DonutVisualCardProps> = ({
                   </strong>
                 </div>
                 <div className="simple-bar-track" style={{ blockSize: '5px' }}>
-                  <div className="simple-bar-fill" style={{ inlineSize: `${Math.max(seg.value > 0 ? 6 : 0, pct)}%`, background: seg.color }} />
+                  <div className="simple-bar-fill" style={{ inlineSize: `${seg.value > 0 ? Math.max(6, pct) : 0}%`, background: seg.color }} />
                 </div>
               </div>
             );
@@ -141,6 +141,7 @@ export const DonutVisualCard: React.FC<DonutVisualCardProps> = ({
 export interface HorizontalBarRow {
   id: string;
   label: string;
+  accentDotColor?: string;
   sublabel?: string;
   valueText: string;
   percent: number;
@@ -218,8 +219,22 @@ export const HorizontalBarsCard: React.FC<HorizontalBarsCardProps> = ({
               <>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                   <div style={{ minInlineSize: 0 }}>
-                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{row.label}</div>
-                    {row.sublabel && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{row.sublabel}</div>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>
+                      {row.accentDotColor && (
+                        <span
+                          style={{
+                            width: '7px',
+                            height: '7px',
+                            borderRadius: '50%',
+                            background: row.accentDotColor,
+                            flexShrink: 0
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{row.label}</span>
+                    </div>
+                    {row.sublabel && <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}>{row.sublabel}</div>}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                     <strong style={{ fontSize: '12px', fontFamily: 'var(--font-family-number)', color: 'var(--text-main)' }}>
@@ -235,7 +250,10 @@ export const HorizontalBarsCard: React.FC<HorizontalBarsCardProps> = ({
                 <div className="simple-bar-track">
                   <div
                     className="simple-bar-fill"
-                    style={{ inlineSize: `${Math.max(4, Math.min(100, row.percent))}%`, background: row.color }}
+                    style={{
+                      inlineSize: `${row.percent > 0 ? Math.max(4, Math.min(100, row.percent)) : 0}%`,
+                      background: row.color
+                    }}
                   />
                 </div>
                 {row.secondaryPercent !== undefined && (
@@ -244,7 +262,7 @@ export const HorizontalBarsCard: React.FC<HorizontalBarsCardProps> = ({
                       <div
                         className="simple-bar-fill"
                         style={{
-                          inlineSize: `${Math.max(4, Math.min(100, row.secondaryPercent))}%`,
+                          inlineSize: `${row.secondaryPercent > 0 ? Math.max(4, Math.min(100, row.secondaryPercent)) : 0}%`,
                           background: row.secondaryColor || '#d97706'
                         }}
                       />
@@ -264,7 +282,7 @@ export const HorizontalBarsCard: React.FC<HorizontalBarsCardProps> = ({
                   type="button"
                   className="simple-bar-row is-clickable"
                   onClick={row.onClick}
-                  style={row.isSelected ? { borderColor: '#059669', background: '#f0fdf4' } : undefined}
+                  style={row.isSelected ? { borderColor: '#fd6702', background: '#fff4ec', boxShadow: '0 0 0 1px rgba(253,103,2,0.18)' } : undefined}
                 >
                   {inner}
                 </button>
@@ -312,7 +330,8 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
   actionLabel,
   onAction
 }) => {
-  const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0) || 1;
+  const rawTotal = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
+  const total = rawTotal || 1;
 
   return (
     <article className={`bento-card ${colSpan} simple-chart-card`}>
@@ -325,7 +344,7 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
           <button
             type="button"
             className="btn-ghost"
-            style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: '9999px' }}
+            style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.1)', borderRadius: '9999px' }}
             onClick={onAction}
           >
             <span>{actionLabel}</span>
@@ -334,10 +353,20 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
         )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            padding: '10px 12px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--bg-card-subtle)',
+            border: '1px solid rgba(94, 32, 4, 0.065)'
+          }}
+        >
           <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Total Tracked</span>
-          <strong style={{ fontSize: '18px', fontFamily: 'var(--font-family-number)', color: 'var(--text-main)' }}>
+          <strong style={{ fontSize: '19px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-primary-dark)' }}>
             {totalLabel}
           </strong>
         </div>
@@ -356,7 +385,7 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
           })}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '8px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: '8px' }}>
           {slices.map(s => {
             const content = (
               <>
@@ -364,7 +393,7 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
                   <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: s.color, flexShrink: 0 }} aria-hidden="true" />
                   <span>{s.label}</span>
                 </div>
-                <strong style={{ fontSize: '13px', fontFamily: 'var(--font-family-number)', color: 'var(--text-main)' }}>
+                <strong style={{ fontSize: '13.5px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-main)' }}>
                   {s.amountText}
                 </strong>
               </>
@@ -374,21 +403,37 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
                 key={s.label}
                 type="button"
                 className="simple-bar-row is-clickable"
-                style={{ padding: '8px 10px' }}
+                style={{ padding: '9px 10px' }}
                 onClick={s.onClick}
               >
                 {content}
               </button>
             ) : (
-              <div key={s.label} className="simple-bar-row" style={{ padding: '8px 10px' }}>
+              <div key={s.label} className="simple-bar-row" style={{ padding: '9px 10px' }}>
                 {content}
               </div>
             );
           })}
         </div>
 
+        {rawTotal === 0 && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-card-subtle)',
+              border: '1px dashed rgba(94, 32, 4, 0.14)',
+              fontSize: '11.5px',
+              color: 'var(--text-muted)',
+              lineHeight: 1.4
+            }}
+          >
+            No customer bills issued yet. Paid, coming due, and overdue collection splits appear here automatically.
+          </div>
+        )}
+
         {footerNote && (
-          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', paddingTop: '4px', borderTop: '1px dashed rgba(15,23,42,0.08)' }}>
+          <div style={{ marginTop: 'auto', fontSize: '11.5px', color: 'var(--text-muted)', paddingTop: '10px', borderTop: '1px dashed rgba(94, 32, 4, 0.11)' }}>
             {footerNote}
           </div>
         )}

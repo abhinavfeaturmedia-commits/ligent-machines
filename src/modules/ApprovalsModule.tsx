@@ -24,6 +24,27 @@ import { industrialStore } from '../services/store';
 import { filterApprovalsForRole, canRoleAuthorizeApproval } from '../services/rbac';
 import { useToast } from '../components/ui/ToastContext';
 import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
+import { formatCompactInr } from '../components/QuotationRowActions';
+
+const hasDistinctApprovalDetails = (triggeredRule: string, details: string): boolean => {
+  const cleanDetails = details.trim();
+  if (!cleanDetails) return false;
+  const normRule = triggeredRule.toLowerCase();
+  const normDetails = cleanDetails.toLowerCase();
+  if (normRule === normDetails || normRule.includes(normDetails)) return false;
+
+  const pctTokens = normDetails.match(/\d+(?:\.\d+)?%/g) || [];
+  if (
+    pctTokens.length > 0 &&
+    pctTokens.every(tok => normRule.includes(tok)) &&
+    normRule.includes('margin') &&
+    normDetails.includes('margin') &&
+    normDetails.includes('discount')
+  ) {
+    return false;
+  }
+  return true;
+};
 
 interface ApprovalsModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -128,28 +149,28 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
   const getTypeBadge = (type: ApprovalRequest['type']) => {
     switch (type) {
       case 'Budget Overrun Lock':
-        return { color: '#dc2626', bg: '#fef2f2', border: '#fecdd3', icon: <Lock size={13} /> };
+        return { color: '#b91c1c', bg: '#fef2f2', border: '#fecdd3', icon: <Lock size={13} /> };
       case 'Budget Cap Increase Request':
-        return { color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5', icon: <Lock size={13} color="#dc2626" /> };
+        return { color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5', icon: <Lock size={13} color="#b91c1c" /> };
       case 'High-Value PO':
-        return { color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: <ShieldAlert size={13} /> };
+        return { color: '#6d28d9', bg: '#f5f3ff', border: '#ddd6fe', icon: <ShieldAlert size={13} /> };
       case 'Project Scope Change':
-        return { color: '#0284c7', bg: '#f0f9ff', border: '#bae6fd', icon: <Layers size={13} /> };
+        return { color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', icon: <Layers size={13} /> };
       case 'Material Allocation':
-        return { color: '#059669', bg: '#ecfdf5', border: '#a7f3d0', icon: <Boxes size={13} /> };
+        return { color: '#15803d', bg: '#ecfdf5', border: '#a7f3d0', icon: <Boxes size={13} /> };
       case 'Project Purchase Request':
-        return { color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe', icon: <Truck size={13} /> };
+        return { color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe', icon: <Truck size={13} /> };
       case 'Project Plan Approval':
-        return { color: '#059669', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircle size={13} color="#059669" /> };
+        return { color: '#15803d', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircle size={13} color="#15803d" /> };
       case 'Plan Change Request':
-        return { color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', icon: <ShieldAlert size={13} color="#0284c7" /> };
+        return { color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', icon: <ShieldAlert size={13} color="#0369a1" /> };
       case 'Internal Purchase Request (IPR)':
-        return { color: '#b45309', bg: '#fffbeb', border: '#fde68a', icon: <Truck size={13} color="#d97706" /> };
+        return { color: '#b45309', bg: '#fffbeb', border: '#fde68a', icon: <Truck size={13} color="#b45309" /> };
       case 'Cost-Saving Incentive Award':
-        return { color: '#047857', bg: '#ecfdf5', border: '#a7f3d0', icon: <Trophy size={13} color="#059669" /> };
+        return { color: '#15803d', bg: '#ecfdf5', border: '#a7f3d0', icon: <Trophy size={13} color="#15803d" /> };
       case 'Discount & Margin':
       default:
-        return { color: '#d97706', bg: '#fffbeb', border: '#fde68a', icon: <AlertTriangle size={13} /> };
+        return { color: '#b45309', bg: '#fffbeb', border: '#fde68a', icon: <AlertTriangle size={13} /> };
     }
   };
 
@@ -200,8 +221,8 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
               <Clock size={16} />
             </div>
           </div>
-          <div className="apple-kpi-val" style={{ color: pendingCount > 0 ? 'var(--color-amber)' : 'var(--color-emerald)' }}>
-            {pendingCount} Critical
+          <div className="apple-kpi-val" style={{ color: pendingCount > 0 ? 'var(--color-amber)' : 'var(--color-emerald)', fontVariantNumeric: 'tabular-nums' }}>
+            {pendingCount} Pending
           </div>
           <span className="apple-kpi-sub">
             {pendingCount > 0 ? 'Awaiting commercial sign-off' : 'Queue fully cleared'}
@@ -211,12 +232,12 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
         <div className="apple-kpi-card">
           <div className="apple-kpi-meta">
             <span className="apple-kpi-label">Pending Capital Exposure</span>
-            <div className="apple-kpi-icon-wrap" style={{ background: 'rgba(15, 23, 42, 0.04)', color: 'var(--text-secondary)' }}>
+            <div className="apple-kpi-icon-wrap" style={{ background: 'rgba(94, 32, 4, 0.05)', color: 'var(--text-secondary)' }}>
               <Layers size={16} />
             </div>
           </div>
-          <div className="apple-kpi-val">
-            ₹{(totalExposure / 100000).toFixed(2)} Lakh
+          <div className="apple-kpi-val" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {formatCompactInr(totalExposure)}
           </div>
           <span className="apple-kpi-sub">
             Total volume across pending requests
@@ -225,27 +246,27 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
 
         <div className="apple-kpi-card">
           <div className="apple-kpi-meta">
-            <span className="apple-kpi-label">Authorized & Cleared</span>
+            <span className="apple-kpi-label">Authorized &amp; Cleared</span>
             <div className="apple-kpi-icon-wrap" style={{ background: '#ecfdf5', color: 'var(--color-emerald)' }}>
               <CheckCircle size={16} />
             </div>
           </div>
-          <div className="apple-kpi-val" style={{ color: 'var(--color-emerald)' }}>
+          <div className="apple-kpi-val" style={{ color: 'var(--color-emerald)', fontVariantNumeric: 'tabular-nums' }}>
             {approvedCount} Approved
           </div>
           <span className="apple-kpi-sub">
-            Compliant with margin & budget SOPs
+            Compliant with margin &amp; budget SOPs
           </span>
         </div>
 
         <div className="apple-kpi-card">
           <div className="apple-kpi-meta">
             <span className="apple-kpi-label">Rejected / Overturned</span>
-            <div className="apple-kpi-icon-wrap" style={{ background: rejectedCount > 0 ? '#fef2f2' : 'rgba(15, 23, 42, 0.04)', color: rejectedCount > 0 ? 'var(--color-red)' : 'var(--text-secondary)' }}>
+            <div className="apple-kpi-icon-wrap" style={{ background: rejectedCount > 0 ? '#fef2f2' : 'rgba(94, 32, 4, 0.05)', color: rejectedCount > 0 ? 'var(--color-red)' : 'var(--text-secondary)' }}>
               <XCircle size={16} />
             </div>
           </div>
-          <div className="apple-kpi-val" style={{ color: rejectedCount > 0 ? 'var(--color-red)' : 'var(--text-primary)' }}>
+          <div className="apple-kpi-val" style={{ color: rejectedCount > 0 ? 'var(--color-red)' : 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
             {rejectedCount} Vetoed
           </div>
           <span className="apple-kpi-sub">
@@ -273,28 +294,28 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
             const sod = isSegregationBlocked(appr);
 
             return (
-              <div 
-                key={appr.id} 
+              <div
+                key={appr.id}
                 className="bento-card col-12"
                 style={{
-                  borderLeft: `4px solid ${badge.color}`,
+                  borderColor: isPending ? 'rgba(94, 32, 4, 0.11)' : 'var(--border-subtle)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '14px',
-                  padding: '20px'
+                  padding: '20px 22px'
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span 
-                        style={{ 
-                          display: 'inline-flex', 
-                          alignItems: 'center', 
-                          gap: '5px', 
-                          padding: '4px 8px', 
-                          borderRadius: '8px', 
-                          fontSize: '11px', 
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 9px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
                           fontWeight: 600,
                           color: badge.color,
                           background: badge.bg,
@@ -305,12 +326,12 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                         <span>{appr.type}</span>
                       </span>
                       {appr.projectCode && (
-                        <span style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-slate-900)', fontWeight: 600 }}>
+                        <span className="data-code" style={{ fontSize: '11.5px', fontWeight: 600 }}>
                           {appr.projectCode}
                         </span>
                       )}
                     </div>
-                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '8px', letterSpacing: '-0.01em' }}>
+                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '8px', letterSpacing: '-0.015em', textWrap: 'balance' }}>
                       {appr.title}
                     </h3>
                   </div>
@@ -323,13 +344,15 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                   </span>
                 </div>
 
-                <div style={{ background: 'var(--bg-canvas)', padding: '14px 16px', borderRadius: '12px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: badge.color }}>
-                    Why this needs approval: {appr.triggeredRule}
+                <div style={{ background: 'var(--bg-canvas)', padding: '12px 15px', borderRadius: '12px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: badge.color, lineHeight: '1.45' }}>
+                    {appr.triggeredRule}
                   </div>
-                  <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
-                    {appr.details}
-                  </div>
+                  {hasDistinctApprovalDetails(appr.triggeredRule, appr.details) && (
+                    <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
+                      {appr.details}
+                    </div>
+                  )}
 
                   {(appr.type === 'Cost-Saving Incentive Award' || appr.metadata || (sod.blocked && isPending)) && (
                     <details className="apple-inline-details" style={{ marginTop: '4px' }}>
@@ -345,34 +368,34 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                             flexDirection: 'column',
                             gap: '10px'
                           }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', fontVariantNumeric: 'tabular-nums' }}>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Customer Order</span>
-                                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>₹{((appr.metadata?.poValue || 1000000) / 100000).toFixed(2)}L</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Customer Order</span>
+                                <strong style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>{formatCompactInr(appr.metadata?.poValue || 1000000)}</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Budget Limit</span>
-                                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>₹{((appr.metadata?.expenseLimit || 800000) / 100000).toFixed(2)}L</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Budget Limit</span>
+                                <strong style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>{formatCompactInr(appr.metadata?.expenseLimit || 800000)}</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Actual Spent</span>
-                                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>₹{((appr.metadata?.actualCost || 750000) / 100000).toFixed(2)}L</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Actual Spent</span>
+                                <strong style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>{formatCompactInr(appr.metadata?.actualCost || 750000)}</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#059669', display: 'block', fontWeight: 700 }}>Money Saved</span>
-                                <strong style={{ fontSize: '13px', color: '#059669' }}>+₹{(appr.metadata?.savingsAchieved || 50000).toLocaleString('en-IN')}</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--color-emerald)', display: 'block', fontWeight: 700 }}>Money Saved</span>
+                                <strong style={{ fontSize: '13px', color: 'var(--color-emerald)' }}>+{formatCompactInr(appr.metadata?.savingsAchieved || 50000)}</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Team Share %</span>
-                                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>{appr.metadata?.incentivePercentage || 20}%</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Team Share %</span>
+                                <strong style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>{appr.metadata?.incentivePercentage || 20}%</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#047857', display: 'block', fontWeight: 700 }}>Team Bonus</span>
-                                <strong style={{ fontSize: '13.5px', color: '#047857' }}>₹{appr.amount.toLocaleString('en-IN')}</strong>
+                                <span style={{ fontSize: '10px', color: 'var(--color-emerald)', display: 'block', fontWeight: 700 }}>Team Bonus</span>
+                                <strong style={{ fontSize: '13.5px', color: 'var(--color-emerald)' }}>₹{appr.amount.toLocaleString('en-IN')}</strong>
                               </div>
                               <div>
-                                <span style={{ fontSize: '10px', color: '#0284c7', display: 'block', fontWeight: 700 }}>Company Keeps</span>
-                                <strong style={{ fontSize: '13px', color: '#0284c7' }}>+₹{((appr.metadata?.savingsAchieved || 50000) - appr.amount).toLocaleString('en-IN')}</strong>
+                                <span style={{ fontSize: '10px', color: '#0369a1', display: 'block', fontWeight: 700 }}>Company Keeps</span>
+                                <strong style={{ fontSize: '13px', color: '#0369a1' }}>+₹{((appr.metadata?.savingsAchieved || 50000) - appr.amount).toLocaleString('en-IN')}</strong>
                               </div>
                             </div>
                             <div style={{
@@ -387,16 +410,17 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                               border: '1px solid #86efac',
                               fontWeight: 600
                             }}>
-                              <ShieldCheck size={13} color="#16a34a" />
+                              <ShieldCheck size={13} color="#15803d" />
                               <span>Checks Passed: Job 100% Finished &amp; Customer Paid in Full</span>
                             </div>
                             <div style={{
                               fontSize: '11px',
-                              color: '#065f46',
+                              color: '#166534',
                               background: '#ecfdf5',
                               padding: '6px 10px',
                               borderRadius: '6px',
-                              border: '1px solid rgba(5, 150, 105, 0.15)'
+                              border: '1px solid rgba(21, 128, 61, 0.18)',
+                              fontVariantNumeric: 'tabular-nums'
                             }}>
                               <strong>Bonus Split:</strong> Plant Head (40%: ₹{Math.round(appr.amount * 0.4).toLocaleString('en-IN')}) • Project Lead (30%: ₹{Math.round(appr.amount * 0.3).toLocaleString('en-IN')}) • Quality (15%: ₹{Math.round(appr.amount * 0.15).toLocaleString('en-IN')}) • Site (15%: ₹{Math.round(appr.amount * 0.15).toLocaleString('en-IN')})
                             </div>
@@ -406,45 +430,46 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                             display: 'grid',
                             gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
                             gap: '8px',
-                            background: '#ffffff',
+                            background: 'var(--bg-card)',
                             padding: '10px 14px',
                             borderRadius: '10px',
-                            border: '1px solid var(--border-subtle)'
+                            border: '1px solid var(--border-subtle)',
+                            fontVariantNumeric: 'tabular-nums'
                           }}>
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Category / Authority</span>
-                              <strong style={{ fontSize: '12px', color: '#0f172a' }}>{appr.metadata.category || appr.metadata.requiredApproverRole || 'Governance'}</strong>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Category / Authority</span>
+                              <strong style={{ fontSize: '12px', color: 'var(--text-primary)' }}>{appr.metadata.category || appr.metadata.requiredApproverRole || 'Governance'}</strong>
                             </div>
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Reference / Item</span>
-                              <strong style={{ fontSize: '12px', color: '#0f172a' }}>{appr.metadata.iprNumber || appr.metadata.material || appr.metadata.itemName || appr.metadata.projectCode || appr.projectCode || 'Baseline'}</strong>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Reference / Item</span>
+                              <strong style={{ fontSize: '12px', color: 'var(--text-primary)' }}>{appr.metadata.iprNumber || appr.metadata.material || appr.metadata.itemName || appr.metadata.projectCode || appr.projectCode || 'Baseline'}</strong>
                             </div>
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Code</span>
-                              <code style={{ fontSize: '11.5px', color: '#047857', fontWeight: 700 }}>{appr.metadata.partNo || appr.metadata.itemCode}</code>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Code</span>
+                              <code className="data-code" style={{ fontSize: '11px', fontWeight: 600 }}>{appr.metadata.partNo || appr.metadata.itemCode}</code>
                             </div>
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Quantity</span>
-                              <strong style={{ fontSize: '12px', color: '#0f172a' }}>{appr.metadata.qty} {appr.metadata.uom}</strong>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Quantity</span>
+                              <strong style={{ fontSize: '12px', color: 'var(--text-primary)' }}>{appr.metadata.qty} {appr.metadata.uom}</strong>
                             </div>
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Rate</span>
-                              <strong style={{ fontSize: '12px', color: '#0f172a' }}>₹{appr.metadata.rate?.toLocaleString('en-IN')}</strong>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Rate</span>
+                              <strong style={{ fontSize: '12px', color: 'var(--text-primary)' }}>₹{appr.metadata.rate?.toLocaleString('en-IN')}</strong>
                             </div>
                             {appr.metadata.gstNumber && (
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>GST Number</span>
-                                <code style={{ fontSize: '11px', color: '#334155' }}>{appr.metadata.gstNumber}</code>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>GST Number</span>
+                                <code className="data-code" style={{ fontSize: '11px' }}>{appr.metadata.gstNumber}</code>
                               </div>
                             )}
                             <div>
-                              <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Total Cost</span>
-                              <strong style={{ fontSize: '12.5px', color: '#16a34a' }}>₹{appr.metadata.totalCost?.toLocaleString('en-IN')}</strong>
+                              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Total Cost</span>
+                              <strong style={{ fontSize: '12.5px', color: 'var(--color-emerald)' }}>₹{appr.metadata.totalCost?.toLocaleString('en-IN')}</strong>
                             </div>
                             {appr.metadata.supplierName && (
                               <div>
-                                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', fontWeight: 600 }}>Supplier</span>
-                                <span style={{ fontSize: '11.5px', color: '#0f172a', fontWeight: 600 }}>{appr.metadata.supplierName}</span>
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>Supplier</span>
+                                <span style={{ fontSize: '11.5px', color: 'var(--text-primary)', fontWeight: 600 }}>{appr.metadata.supplierName}</span>
                               </div>
                             )}
                           </div>
@@ -462,7 +487,7 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '12.5px', color: 'var(--text-secondary)', flexWrap: 'wrap', gap: '10px' }}>
                   <div>
-                    Requested by: <strong style={{ color: 'var(--text-primary)' }}>{appr.requester}</strong> ({appr.department}) • Value: <strong style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>₹{(appr.amount / 100000).toFixed(2)} Lakh</strong>
+                    Requested by: <strong style={{ color: 'var(--text-primary)' }}>{appr.requester}</strong> ({appr.department}) • Value: <strong style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{formatCompactInr(appr.amount)}</strong>
                   </div>
 
                   {isPending ? (
@@ -538,21 +563,23 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
                   {reviewModalAppr.title}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-                  Commercial exposure: ₹{(reviewModalAppr.amount / 100000).toFixed(2)} Lakh
+                  Commercial exposure: {formatCompactInr(reviewModalAppr.amount)}
                 </div>
               </div>
 
               <div className="form-group" style={{ margin: 0 }}>
-                <label className="form-label">Reviewer Reason & Compliance Audit Note</label>
+                <label className="form-label" htmlFor="approval-review-comment">Reviewer Reason &amp; Compliance Audit Note</label>
                 <textarea
+                  id="approval-review-comment"
                   className="form-textarea"
                   rows={3}
+                  style={{ minHeight: '84px' }}
                   value={reviewComment}
                   onChange={e => setReviewComment(e.target.value)}
                 />
               </div>
             </div>
-            <div className="modal-footer" style={{ marginTop: '10px' }}>
+            <div className="modal-footer">
               <button type="button" className="btn-secondary" onClick={() => setReviewModalAppr(null)}>
                 Cancel
               </button>

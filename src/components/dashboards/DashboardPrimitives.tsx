@@ -58,9 +58,9 @@ export const PriorityStrip: React.FC<PriorityStripProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minInlineSize: 0 }}>
               <div
                 style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '9px',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '8px',
                   background: item.toneBg,
                   color: item.toneColor,
                   display: 'flex',
@@ -72,11 +72,11 @@ export const PriorityStrip: React.FC<PriorityStripProps> = ({
                 {item.icon}
               </div>
               <div style={{ minInlineSize: 0 }}>
-                <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{item.title}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{item.subtitle}</div>
+                <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)', lineHeight: 1.25 }}>{item.title}</div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.3, marginTop: '1px' }}>{item.subtitle}</div>
               </div>
             </div>
-            <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
+            <ArrowRight size={14} className="calm-priority-arrow" aria-hidden="true" />
           </button>
         ))}
       </div>
@@ -88,6 +88,7 @@ export interface KpiCardItem {
   id: string;
   label: string;
   value: string;
+  valueUnit?: string;
   sublabel: string;
   badgeText: string;
   badgeTone: 'completed' | 'warning' | 'alert' | 'info' | 'neutral';
@@ -102,7 +103,7 @@ export const KpiSummaryGrid: React.FC<{ items: KpiCardItem[] }> = ({ items }) =>
     <section aria-label="Key numbers" className="apple-kpi-grid-4">
       {items.map(kpi => (
         <article key={kpi.id} className="apple-kpi-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', minInlineSize: 0 }}>
               <div
                 style={{
@@ -129,15 +130,26 @@ export const KpiSummaryGrid: React.FC<{ items: KpiCardItem[] }> = ({ items }) =>
           </div>
           <div
             style={{
-              fontSize: '23px',
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: '6px',
+              fontSize: '24px',
               fontWeight: 700,
               fontFamily: 'var(--font-family-number)',
-              color: kpi.valueColor || 'var(--text-main)'
+              fontVariantNumeric: 'tabular-nums',
+              letterSpacing: '-0.025em',
+              lineHeight: 1.15,
+              color: kpi.valueColor || 'var(--color-primary-dark)'
             }}
           >
-            {kpi.value}
+            <span>{kpi.value}</span>
+            {kpi.valueUnit && (
+              <span style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '-0.01em' }}>
+                {kpi.valueUnit}
+              </span>
+            )}
           </div>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{kpi.sublabel}</span>
+          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.35 }}>{kpi.sublabel}</span>
         </article>
       ))}
     </section>

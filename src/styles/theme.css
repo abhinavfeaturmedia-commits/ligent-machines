@@ -36,12 +36,13 @@
   --color-primary-dark: #2c1003;
   --color-primary-deep: #1a0902;
   --color-slate-900: #2c1003;
+  --color-brand-accent: #c2410c;
   --color-brand-emerald: #c2410c;
-  --color-emerald: #c2410c;
-  --color-brand-mint: #fd6702;
-  --color-brand-cyan: #c2410c;
-  --color-amber: #d97706;
-  --color-red: #dc2626;
+  --color-emerald: #15803d;
+  --color-brand-mint: #15803d;
+  --color-brand-cyan: #0369a1;
+  --color-amber: #b45309;
+  --color-red: #b91c1c;
   --color-brand-lime: #fd6702;
   --color-brand-lime-hover: #e05200;
   --color-pill-mint-bg: #fff3eb;
@@ -87,8 +88,8 @@
   --text-inverse: #ffffff;
 
   /* Hairline Borders & Luminous Shadows */
-  --border-hairline: 1px solid rgba(94, 32, 4, 0.09);
-  --border-subtle: 1px solid rgba(94, 32, 4, 0.08);
+  --border-hairline: 1px solid rgba(94, 32, 4, 0.085);
+  --border-subtle: 1px solid rgba(94, 32, 4, 0.07);
   --border-focus: 1px solid #fd6702;
   --border-glass: 1px solid rgba(255, 255, 255, 0.88);
 
@@ -110,6 +111,8 @@
   --shadow-xl: 0 24px 60px -12px rgba(44, 16, 3, 0.22), 0 8px 24px rgba(44, 16, 3, 0.08);
 
   /* Transitions & Apple Springs */
+  --ease-apple: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --transition-fast: 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   --transition-smooth: 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   --transition-spring: 0.36s cubic-bezier(0.34, 1.3, 0.64, 1);
@@ -266,7 +269,7 @@ input, select, textarea {
     --bg-glass-chrome: #ffffff;
     --bg-glass-card: #ffffff;
     --bg-glass-floating: #ffffff;
-    --bg-glass-sidebar: #f8fafc;
+    --bg-glass-sidebar: #faf6f3;
     --glass-blur: none;
     --glass-blur-deep: none;
   }
@@ -281,11 +284,11 @@ input, select, textarea {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.12);
+  background: rgba(94, 32, 4, 0.14);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.22);
+  background: rgba(94, 32, 4, 0.24);
 }
 
 /* Reduced motion preference compliance: disable smooth-scrolling without a global wildcard animation-duration override */

@@ -47,12 +47,15 @@ interface CrmCalendarViewProps {
 }
 
 const CATEGORY_META: Record<CalendarEventCategory, { label: string; color: string; bg: string; border: string }> = {
-  'follow-up': { label: 'Follow-Ups', color: '#059669', bg: '#ecfdf5', border: 'rgba(5, 150, 105, 0.25)' },
-  'quote': { label: 'Quote Targets', color: '#d97706', bg: '#fffbeb', border: 'rgba(217, 119, 6, 0.25)' },
-  'milestone': { label: 'Project Milestones', color: '#0284c7', bg: '#f0f9ff', border: 'rgba(2, 132, 199, 0.25)' },
-  'task': { label: 'Shopfloor Tasks', color: '#475569', bg: '#f8fafc', border: 'rgba(71, 85, 105, 0.2)' },
-  'invoice': { label: 'Invoice Dues', color: '#dc2626', bg: '#fef2f2', border: 'rgba(220, 38, 38, 0.22)' }
+  'follow-up': { label: 'Follow-Ups', color: '#15803d', bg: '#ecfdf5', border: 'rgba(21, 128, 61, 0.25)' },
+  'quote': { label: 'Quote Targets', color: '#b45309', bg: '#fffbeb', border: 'rgba(180, 83, 9, 0.25)' },
+  'milestone': { label: 'Project Milestones', color: '#0369a1', bg: '#f0f9ff', border: 'rgba(3, 105, 161, 0.25)' },
+  'task': { label: 'Shopfloor Tasks', color: '#5c4d44', bg: '#faf6f3', border: 'rgba(94, 32, 4, 0.16)' },
+  'invoice': { label: 'Invoice Dues', color: '#b91c1c', bg: '#fef2f2', border: 'rgba(185, 28, 28, 0.22)' }
 };
+
+const formatCompactChipLabel = (title: string): string =>
+  title.replace(/^(Follow-up:|Target Delivery:)\s*/i, '');
 
 export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
   title,
@@ -148,8 +151,10 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
 
   const selectedDayEvents = eventsByDate[selectedDate] || [];
 
-  // Summary counts
-  const overdueCount = filteredEvents.filter(e => e.urgency === 'overdue' || (e.date < todayIso && e.urgency !== 'done')).length;
+  // Summary counts & earliest overdue event for Day Inspector jump
+  const overdueEvents = filteredEvents.filter(e => e.urgency === 'overdue' || (e.date < todayIso && e.urgency !== 'done'));
+  const overdueCount = overdueEvents.length;
+  const earliestOverdue = overdueEvents[0] || null;
   const upcomingWeekCount = filteredEvents.filter(e => e.date >= todayIso).length;
 
   return (
@@ -215,26 +220,32 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
           <div className="apple-segmented-group" role="tablist" aria-label="Calendar view mode">
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'month'}
               className={`apple-segmented-btn ${viewMode === 'month' ? 'active' : ''}`}
               onClick={() => setViewMode('month')}
             >
-              <CalendarIcon size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
+              <CalendarIcon size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} aria-hidden="true" />
               Month
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'week'}
               className={`apple-segmented-btn ${viewMode === 'week' ? 'active' : ''}`}
               onClick={() => setViewMode('week')}
             >
-              <Columns size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
+              <Columns size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} aria-hidden="true" />
               Week
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'agenda'}
               className={`apple-segmented-btn ${viewMode === 'agenda' ? 'active' : ''}`}
               onClick={() => setViewMode('agenda')}
             >
-              <ListIcon size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
+              <ListIcon size={12} style={{ marginRight: '5px', verticalAlign: '-1px' }} aria-hidden="true" />
               Agenda
             </button>
           </div>
@@ -242,10 +253,11 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
       </div>
 
       {/* Category Filter Strip */}
-      <div className="crm-cal-filter-strip">
+      <div className="crm-cal-filter-strip" role="group" aria-label="Filter calendar activities">
         <button
           type="button"
           className={`apple-filter-pill ${activeCategory === 'all' ? 'active' : ''}`}
+          aria-pressed={activeCategory === 'all'}
           onClick={() => setActiveCategory('all')}
         >
           All Activities ({events.length})
@@ -258,9 +270,10 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
               key={cat}
               type="button"
               className={`apple-filter-pill ${activeCategory === cat ? 'active' : ''}`}
+              aria-pressed={activeCategory === cat}
               onClick={() => setActiveCategory(cat)}
             >
-              <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: meta.color }} />
+              <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: meta.color }} aria-hidden="true" />
               <span>{meta.label} ({count})</span>
             </button>
           );
@@ -282,41 +295,54 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
                 const isToday = cell.iso === todayIso;
                 const isSelected = cell.iso === selectedDate;
                 return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    onClick={() => setSelectedDate(cell.iso)}
-                    className={`crm-calendar-cell ${!cell.inMonth ? 'outside-month' : ''} ${isSelected ? 'selected' : ''} ${isToday ? 'is-today' : ''}`}
-                  >
-                    <div className="crm-calendar-cell-top">
-                      <span className="crm-calendar-daynum">{cell.dayNum}</span>
-                      {dayEvents.length > 0 && (
-                        <span className="crm-calendar-count">{dayEvents.length}</span>
-                      )}
-                    </div>
-                    <div className="crm-calendar-cell-events">
-                      {dayEvents.slice(0, 2).map(ev => {
-                        const meta = CATEGORY_META[ev.category];
-                        return (
-                          <span
-                            key={ev.id}
-                            className="crm-event-chip"
-                            style={{
-                              background: meta.bg,
-                              color: meta.color,
-                              borderColor: meta.border
-                            }}
-                            title={ev.title}
-                          >
-                            {ev.title}
-                          </span>
-                        );
-                      })}
-                      {dayEvents.length > 2 && (
-                        <span className="crm-event-more">+{dayEvents.length - 2} more</span>
-                      )}
-                    </div>
-                  </button>
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      aria-label={`${cell.iso}${dayEvents.length > 0 ? `, ${dayEvents.length} scheduled` : ''}`}
+                      onClick={() => setSelectedDate(cell.iso)}
+                      className={`crm-calendar-cell ${!cell.inMonth ? 'outside-month' : ''} ${isSelected ? 'selected' : ''} ${isToday ? 'is-today' : ''}`}
+                    >
+                      <div className="crm-calendar-cell-top">
+                        <span className="crm-calendar-daynum">{cell.dayNum}</span>
+                        {dayEvents.length > 0 && (
+                          <span className="crm-calendar-count">{dayEvents.length}</span>
+                        )}
+                      </div>
+                      <div className="crm-calendar-cell-events">
+                        {dayEvents.slice(0, 2).map(ev => {
+                          const meta = CATEGORY_META[ev.category];
+                          return (
+                            <span
+                              key={ev.id}
+                              className="crm-event-chip"
+                              style={{
+                                background: meta.bg,
+                                color: meta.color,
+                                borderColor: meta.border
+                              }}
+                              title={ev.title}
+                            >
+                              <span
+                                style={{
+                                  width: '5px',
+                                  height: '5px',
+                                  borderRadius: '50%',
+                                  background: meta.color,
+                                  flexShrink: 0
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {formatCompactChipLabel(ev.title)}
+                              </span>
+                            </span>
+                          );
+                        })}
+                        {dayEvents.length > 2 && (
+                          <span className="crm-event-more">+{dayEvents.length - 2} more</span>
+                        )}
+                      </div>
+                    </button>
                 );
               })}
             </div>
@@ -338,11 +364,27 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
 
             {selectedDayEvents.length === 0 ? (
               <div className="crm-day-empty">
-                <CheckCircle2 size={22} color="var(--text-light)" />
+                <CheckCircle2 size={22} color="var(--text-light)" aria-hidden="true" />
                 <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>Clear schedule</div>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                   No follow-ups or deadlines logged on this date.
                 </div>
+                {overdueCount > 0 && earliestOverdue && (
+                  <button
+                    type="button"
+                    className="apple-filter-pill"
+                    style={{
+                      marginTop: '6px',
+                      background: '#fef2f2',
+                      borderColor: 'rgba(185, 28, 28, 0.25)',
+                      color: '#b91c1c'
+                    }}
+                    onClick={() => jumpToDate(earliestOverdue.date)}
+                  >
+                    <AlertCircle size={12} aria-hidden="true" />
+                    <span>View {overdueCount} overdue</span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="crm-day-event-list">
@@ -419,7 +461,7 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
                           <div className="crm-inspector-title">{ev.title}</div>
                           {ev.subtitle && <div className="crm-inspector-sub">{ev.subtitle}</div>}
                           {ev.valueLabel && (
-                            <div className="kpi-number" style={{ fontSize: '11px', color: 'var(--color-brand-emerald)' }}>
+                            <div className="kpi-number" style={{ fontSize: '11px', color: 'var(--color-primary-dark)', fontVariantNumeric: 'tabular-nums' }}>
                               {ev.valueLabel}
                             </div>
                           )}
@@ -456,7 +498,7 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
                   onClick={() => onSelectEvent?.(ev)}
                 >
                   <div className="crm-agenda-date-col">
-                    <span className="kpi-number" style={{ fontSize: '13px', fontWeight: 700, color: isOverdue ? '#dc2626' : isToday ? '#c2410c' : 'var(--text-main)' }}>
+                    <span className="kpi-number" style={{ fontSize: '13px', fontWeight: 700, color: isOverdue ? '#b91c1c' : isToday ? '#c2410c' : 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>
                       {parseIsoToLocalDate(ev.date, todayIso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                     </span>
                     <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>

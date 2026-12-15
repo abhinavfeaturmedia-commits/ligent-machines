@@ -949,7 +949,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               <button
                 type="button"
                 className="btn-ghost"
-                style={{ color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.2)', padding: '5px 12px', fontSize: '11.5px' }}
+                style={{ color: '#faf6f3', border: '1px solid rgba(255,255,255,0.22)', padding: '5px 12px', fontSize: '11.5px' }}
                 onClick={() => setSelectedLeadIds([])}
               >
                 Clear
@@ -964,7 +964,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             <input
               type="checkbox"
               aria-label="Select all leads"
-              style={{ accentColor: '#059669', width: '15px', height: '15px', borderRadius: '4px', cursor: 'pointer' }}
+              style={{ accentColor: '#c2410c', width: '15px', height: '15px', borderRadius: '4px', cursor: 'pointer' }}
               checked={selectedLeadIds.length === leadsList.length && leadsList.length > 0}
               onChange={e => {
                 if (e.target.checked) {
@@ -991,20 +991,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
           const getStageStyle = (stg: Lead['stage']) => {
             switch (stg) {
               case 'Won':
-                return { bg: '#ecfdf5', color: '#059669', border: 'rgba(16, 185, 129, 0.28)', dot: '#10b981' };
+                return { bg: '#ecfdf5', color: '#15803d', border: 'rgba(21, 128, 61, 0.25)', dot: '#16a34a' };
               case 'Quotation Sent':
-                return { bg: '#fffbeb', color: '#b45309', border: 'rgba(245, 158, 11, 0.28)', dot: '#f59e0b' };
+                return { bg: '#fffbeb', color: '#b45309', border: 'rgba(180, 83, 9, 0.24)', dot: '#d97706' };
               case 'Negotiation':
-                return { bg: '#f0f9ff', color: '#0369a1', border: 'rgba(14, 165, 233, 0.28)', dot: '#0284c7' };
+                return { bg: '#f0f9ff', color: '#0369a1', border: 'rgba(3, 105, 161, 0.24)', dot: '#0284c7' };
               case 'RFQ Received':
-                return { bg: '#f0f9ff', color: '#0284c7', border: 'rgba(14, 165, 233, 0.24)', dot: '#0ea5e9' };
+                return { bg: '#f0f9ff', color: '#0369a1', border: 'rgba(3, 105, 161, 0.2)', dot: '#0284c7' };
               case 'Contacted':
-                return { bg: '#f8fafc', color: '#475569', border: 'rgba(148, 163, 184, 0.3)', dot: '#64748b' };
+                return { bg: '#faf6f3', color: '#5c4d44', border: 'rgba(94, 32, 4, 0.14)', dot: '#8a7a70' };
               case 'Lost':
-                return { bg: '#fef2f2', color: '#dc2626', border: 'rgba(239, 68, 68, 0.25)', dot: '#ef4444' };
+                return { bg: '#fef2f2', color: '#b91c1c', border: 'rgba(185, 28, 28, 0.24)', dot: '#dc2626' };
               case 'New':
               default:
-                return { bg: '#f8fafc', color: '#0f172a', border: 'rgba(15, 23, 42, 0.14)', dot: '#0f172a' };
+                return { bg: '#fffaf6', color: '#2b160d', border: 'rgba(94, 32, 4, 0.18)', dot: '#2b160d' };
             }
           };
 
@@ -1050,7 +1050,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                       setSelectedLeadIds(selectedLeadIds.filter(id => id !== lead.id));
                     }
                   }}
-                  style={{ accentColor: '#059669', width: '15px', height: '15px', borderRadius: '4px', cursor: 'pointer' }}
+                  style={{ accentColor: '#c2410c', width: '15px', height: '15px', borderRadius: '4px', cursor: 'pointer' }}
                 />
               </div>
 
@@ -1059,8 +1059,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                 width: '36px',
                 height: '36px',
                 borderRadius: '50%',
-                background: '#f8fafc',
-                border: '1px solid rgba(15, 23, 42, 0.09)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid rgba(94, 32, 4, 0.12)',
                 color: 'var(--color-primary-dark)',
                 display: 'flex',
                 alignItems: 'center',
@@ -1083,11 +1083,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     </span>
                   )}
                 </div>
-                <div style={{ marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <span className="data-code" style={{ fontSize: '10.5px', color: '#059669', background: '#ecfdf5', fontWeight: 600 }}>
+                <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span className="data-code" style={{ fontSize: '10.5px', fontWeight: 600 }}>
                     {lead.rfqNumber || `LD-${lead.id}`}
                   </span>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                     {lead.contactPerson}
                   </span>
                 </div>
@@ -1109,8 +1109,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               {/* Next Follow Up / Target Date */}
               <div className="crm-col-followup">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                  <Calendar size={12} color={isFollowUpOverdue ? '#dc2626' : isFollowUpToday ? '#059669' : 'var(--text-light)'} />
-                  <span className="kpi-number" style={{ fontSize: '11.5px', fontWeight: 600, color: isFollowUpOverdue ? '#dc2626' : isFollowUpToday ? '#059669' : 'var(--text-secondary)' }}>
+                  <Calendar size={12} color={isFollowUpOverdue ? '#b91c1c' : isFollowUpToday ? '#15803d' : 'var(--text-light)'} />
+                  <span className="kpi-number" style={{ fontSize: '11.5px', fontWeight: 600, color: isFollowUpOverdue ? '#b91c1c' : isFollowUpToday ? '#15803d' : 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                     {lead.nextActionDate || 'No follow-up'}
                   </span>
                   {isFollowUpOverdue && (
@@ -1121,7 +1121,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                   )}
                 </div>
                 {lead.targetDeliveryDate && (
-                  <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
                     Delivery: {lead.targetDeliveryDate}
                   </div>
                 )}
@@ -1129,7 +1129,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
               {/* Commercial Value & Multi-Assignee Avatar Stack */}
               <div className="crm-col-value">
-                <div className="kpi-number" style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
+                <div className="kpi-number" style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>
                   ₹{(lead.estimatedValue).toLocaleString('en-IN')}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
@@ -1137,9 +1137,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     {(lead.assignedTo && lead.assignedTo.length > 0 ? lead.assignedTo : [lead.owner || 'Unassigned']).slice(0, 3).map((assignee, idx) => {
                       const initials = assignee.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase();
                       const colors = [
-                        { bg: '#ecfdf5', text: '#065f46' },
-                        { bg: '#f0f9ff', text: '#0369a1' },
-                        { bg: '#f1f5f9', text: '#334155' }
+                        { bg: '#fff3eb', text: '#9a3412' },
+                        { bg: '#fef3c7', text: '#92400e' },
+                        { bg: '#faf6f3', text: '#5e2004' }
                       ];
                       const c = colors[idx % colors.length];
                       return (
@@ -1152,8 +1152,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                             borderRadius: '50%',
                             background: c.bg,
                             color: c.text,
-                            border: '1.5px solid #ffffff',
-                            boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
+                            border: '1.5px solid var(--bg-card)',
+                            boxShadow: '0 1px 2px rgba(94, 32, 4, 0.08)',
                             fontSize: '8.5px',
                             fontWeight: 700,
                             display: 'flex',
@@ -1394,7 +1394,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
               <button
                 type="button"
-                className={`${isQuotesFocused ? 'btn-secondary' : 'btn-lime'} sales-pill-btn`}
+                className={`${isQuotesFocused ? 'btn-secondary' : 'btn-primary'} sales-pill-btn`}
                 onClick={handleOpenAddLead}
               >
                 <Plus size={14} aria-hidden="true" />
@@ -1403,7 +1403,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
               <button
                 type="button"
-                className={`${isQuotesFocused ? 'btn-lime' : 'btn-secondary'} sales-pill-btn`}
+                className={`${isQuotesFocused ? 'btn-primary' : 'btn-secondary'} sales-pill-btn`}
                 onClick={() => {
                   setQuoteEditorState({
                     open: true,
@@ -1507,88 +1507,97 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             </div>
           </div>
 
-          {/* Search & Filter Row */}
-          <div className="sales-card-controls">
-            <div className="sales-search-group" style={{ flex: 1 }}>
-              <div className="search-pill-container" style={{ width: '100%', maxWidth: '300px' }}>
-                <Search size={13} className="search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  className="search-input"
-                  aria-label="Search inquiries by company, RFQ number, or contact person"
-                  placeholder="Search company, RFQ#, contact..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
+          {/* Active Customer Inquiries Unified Ledger Card */}
+          <div className="bento-card col-12 sales-ledger-card">
+            <div className="sales-ledger-head">
+              <div>
+                <h2 className="sales-ledger-title">Active Customer Inquiries</h2>
+                <p className="sales-ledger-subtitle">
+                  Step 1 of 3 · Capture incoming RFQs, follow-up dates, and commercial owners. Click any row to manage.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Showing <strong style={{ color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>{filteredLeads.length}</strong> of {leads.length}
+                </span>
+                {(searchQuery || verticalFilter !== 'All' || assigneeFilter !== 'All' || stageFilter !== 'All') && (
                   <button
                     type="button"
-                    aria-label="Clear inquiry search"
-                    onClick={() => setSearchQuery('')}
-                    style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                    className="btn-ghost"
+                    style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setVerticalFilter('All');
+                      setAssigneeFilter('All');
+                      setStageFilter('All');
+                    }}
                   >
-                    <X size={13} aria-hidden="true" />
+                    <RotateCcw size={11} aria-hidden="true" />
+                    <span>Reset Filters</span>
                   </button>
                 )}
               </div>
-
-              <select
-                className="form-select"
-                aria-label="Filter inquiries by vertical"
-                style={{ width: '175px', fontSize: '12px', padding: '6px 10px' }}
-                value={verticalFilter}
-                onChange={e => setVerticalFilter(e.target.value as any)}
-              >
-                <option value="All">All Verticals</option>
-                <option value="Civil Construction">Civil Construction</option>
-                <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
-                <option value="Fabrication">Fabrication</option>
-                <option value="Machine Shop">Machine Shop</option>
-              </select>
-
-              <select
-                className="form-select"
-                aria-label="Filter inquiries by assigned team member"
-                style={{ width: '185px', fontSize: '12px', padding: '6px 10px' }}
-                value={assigneeFilter}
-                onChange={e => setAssigneeFilter(e.target.value)}
-              >
-                <option value="All">All Assignees</option>
-                <option value="Me">Assigned to Me</option>
-                <optgroup label="Team Members">
-                  {assigneeOptions.map(name => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </optgroup>
-              </select>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Showing <strong style={{ color: 'var(--text-main)' }}>{filteredLeads.length}</strong> inquiries ·{' '}
-                <span style={{ color: 'var(--color-brand-terracotta)', fontWeight: 500 }}>Click any row to manage</span>
-              </span>
-              {(searchQuery || verticalFilter !== 'All' || assigneeFilter !== 'All' || stageFilter !== 'All') && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
-                  onClick={() => {
-                    setSearchQuery('');
-                    setVerticalFilter('All');
-                    setAssigneeFilter('All');
-                    setStageFilter('All');
-                  }}
+            <div className="sales-card-controls">
+              <div className="sales-search-group" style={{ flex: 1 }}>
+                <div className="search-pill-container" style={{ width: '100%', maxWidth: '300px' }}>
+                  <Search size={13} className="search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="search-input"
+                    aria-label="Search inquiries by company, RFQ number, or contact person"
+                    placeholder="Search company, RFQ#, contact..."
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear inquiry search"
+                      onClick={() => setSearchQuery('')}
+                      style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  className="form-select"
+                  aria-label="Filter inquiries by vertical"
+                  style={{ width: '175px', fontSize: '12px', padding: '6px 10px' }}
+                  value={verticalFilter}
+                  onChange={e => setVerticalFilter(e.target.value as any)}
                 >
-                  <RotateCcw size={11} aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
-          </div>
+                  <option value="All">All Verticals</option>
+                  <option value="Civil Construction">Civil Construction</option>
+                  <option value="Machine Repair & Selling">Machine Repair &amp; Selling</option>
+                  <option value="Fabrication">Fabrication</option>
+                  <option value="Machine Shop">Machine Shop</option>
+                </select>
 
-          {/* Streamlined Leads List (Low Upfront Information, Detailed Modal on Click) */}
-          {renderStreamlinedLeadsList(filteredLeads)}
+                <select
+                  className="form-select"
+                  aria-label="Filter inquiries by assigned team member"
+                  style={{ width: '185px', fontSize: '12px', padding: '6px 10px' }}
+                  value={assigneeFilter}
+                  onChange={e => setAssigneeFilter(e.target.value)}
+                >
+                  <option value="All">All Assignees</option>
+                  <option value="Me">Assigned to Me</option>
+                  <optgroup label="Team Members">
+                    {assigneeOptions.map(name => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            </div>
+
+            {/* Streamlined Leads List (Low Upfront Information, Detailed Modal on Click) */}
+            {renderStreamlinedLeadsList(filteredLeads)}
+          </div>
         </div>
       )}
 
@@ -1655,65 +1664,97 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       {/* VIEW 2: STAGE LEDGER VIEW (Traditional Tabbed Layout with Leads & RFQs First!) */}
       {viewMode === 'stages' && activeTab === 'leads' && (
         <div role="tabpanel" aria-labelledby="sales-tab-leads" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {/* Leads Stage Filter Bar */}
-          <div className="sales-card-controls">
-            <div className="sales-filter-group" role="group" aria-label="Filter inquiries by stage">
-              {(['All', 'New', 'Contacted', 'RFQ Received', 'Quotation Sent', 'Won', 'Lost'] as const).map(stg => (
-                <button
-                  key={stg}
-                  type="button"
-                  className={`apple-filter-pill ${stageFilter === stg ? 'active' : ''}`}
-                  aria-pressed={stageFilter === stg}
-                  onClick={() => setStageFilter(stg as any)}
-                >
-                  {stg} {stg === 'All' ? `(${leads.length})` : `(${leads.filter(l => l.stage === stg).length})`}
-                </button>
-              ))}
-            </div>
-
-            <div className="sales-search-group">
-              <select
-                className="form-select"
-                aria-label="Filter inquiries by assigned team member"
-                style={{ width: '180px', fontSize: '12px', padding: '6px 10px' }}
-                value={assigneeFilter}
-                onChange={e => setAssigneeFilter(e.target.value)}
-              >
-                <option value="All">All Assignees</option>
-                <option value="Me">Assigned to Me</option>
-                <optgroup label="Team Members">
-                  {assigneeOptions.map(name => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </optgroup>
-              </select>
-
-              <div className="search-pill-container" style={{ width: '225px' }}>
-                <Search size={13} className="search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  className="search-input"
-                  aria-label="Search leads and RFQs"
-                  placeholder="Search leads & RFQs..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
+          <div className="bento-card col-12 sales-ledger-card">
+            <div className="sales-ledger-head">
+              <div>
+                <h2 className="sales-ledger-title">Customer Inquiries &amp; RFQs</h2>
+                <p className="sales-ledger-subtitle">
+                  Step 1 of 3 · Track incoming inquiries, assign technical estimators, and convert qualified RFQs into quotes.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Showing <strong style={{ color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>{filteredLeads.length}</strong> of {leads.length}
+                </span>
+                {(searchQuery || verticalFilter !== 'All' || assigneeFilter !== 'All' || stageFilter !== 'All') && (
                   <button
                     type="button"
-                    aria-label="Clear inquiry search"
-                    onClick={() => setSearchQuery('')}
-                    style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                    className="btn-ghost"
+                    style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.12)', borderRadius: 'var(--radius-pill)' }}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setVerticalFilter('All');
+                      setAssigneeFilter('All');
+                      setStageFilter('All');
+                    }}
                   >
-                    <X size={13} aria-hidden="true" />
+                    <RotateCcw size={11} aria-hidden="true" />
+                    <span>Reset Filters</span>
                   </button>
                 )}
               </div>
             </div>
-          </div>
 
-          {/* Streamlined Leads & RFQs List (Row-based, low upfront noise, detailed modal on click) */}
-          {renderStreamlinedLeadsList(filteredLeads)}
+            {/* Leads Stage Filter Bar */}
+            <div className="sales-card-controls">
+              <div className="sales-filter-group" role="group" aria-label="Filter inquiries by stage">
+                {(['All', 'New', 'Contacted', 'RFQ Received', 'Quotation Sent', 'Won', 'Lost'] as const).map(stg => (
+                  <button
+                    key={stg}
+                    type="button"
+                    className={`apple-filter-pill ${stageFilter === stg ? 'active' : ''}`}
+                    aria-pressed={stageFilter === stg}
+                    onClick={() => setStageFilter(stg as any)}
+                  >
+                    {stg} {stg === 'All' ? `(${leads.length})` : `(${leads.filter(l => l.stage === stg).length})`}
+                  </button>
+                ))}
+              </div>
+
+              <div className="sales-search-group">
+                <div className="search-pill-container" style={{ width: '225px' }}>
+                  <Search size={13} className="search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="search-input"
+                    aria-label="Search leads and RFQs"
+                    placeholder="Search leads & RFQs..."
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear inquiry search"
+                      onClick={() => setSearchQuery('')}
+                      style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  className="form-select"
+                  aria-label="Filter inquiries by assigned team member"
+                  style={{ width: '175px', fontSize: '12px', padding: '6px 10px' }}
+                  value={assigneeFilter}
+                  onChange={e => setAssigneeFilter(e.target.value)}
+                >
+                  <option value="All">All Assignees</option>
+                  <option value="Me">Assigned to Me</option>
+                  <optgroup label="Team Members">
+                    {assigneeOptions.map(name => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            </div>
+
+            {/* Streamlined Leads & RFQs List (Row-based, low upfront noise, detailed modal on click) */}
+            {renderStreamlinedLeadsList(filteredLeads)}
+          </div>
         </div>
       )}
 
@@ -3258,10 +3299,10 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '92vh', overflowY: 'auto' }}>
               {/* Modal Top Header */}
               {isEditingLead ? (
-                <div className="modal-header" style={{ alignItems: 'flex-start', background: '#f8fafc', padding: '16px 20px', borderBottom: '1px solid #93c5fd' }}>
+                <div className="modal-header" style={{ alignItems: 'flex-start', background: 'var(--bg-card-subtle)', padding: '16px 20px', borderBottom: '1px solid rgba(253, 103, 2, 0.25)' }}>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                      <h1 id="lead-manage-dialog-title" style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
+                      <h1 id="lead-manage-dialog-title" style={{ fontSize: '11px', fontWeight: 700, color: '#c2410c', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
                         Editing Lead:
                       </h1>
                       <select
@@ -3585,15 +3626,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <button
+                      type="button"
                       className="btn-ghost"
-                      style={{ fontSize: '11.5px', padding: '6px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(15,23,42,0.15)', display: 'flex', alignItems: 'center', gap: '5px' }}
+                      style={{ fontSize: '11.5px', padding: '6px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(94, 32, 4, 0.14)', display: 'flex', alignItems: 'center', gap: '5px' }}
                       onClick={() => setIsEditingLead(true)}
                     >
-                      <Edit3 size={13} />
+                      <Edit3 size={13} aria-hidden="true" />
                       <span>Edit All Details</span>
                     </button>
-                    <button className="modal-close-btn" onClick={() => setSelectedLeadForManage(null)}>
-                      <X size={18} />
+                    <button type="button" className="modal-close-btn" aria-label="Close lead modal" onClick={() => setSelectedLeadForManage(null)}>
+                      <X size={18} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -3601,7 +3643,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
               {/* Interactive Stage Progression Stepper Bar */}
               <div style={{
-                background: '#f8fafc',
+                background: 'var(--bg-card-subtle)',
                 padding: '12px 18px',
                 borderBottom: '1px solid var(--border-subtle)',
                 display: 'flex',
@@ -3622,14 +3664,15 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                       <button
                         key={stg}
                         type="button"
+                        aria-pressed={isActive}
                         style={{
                           fontSize: '11px',
                           padding: '4px 10px',
                           borderRadius: '9999px',
-                          border: isActive ? '1px solid transparent' : '1px solid rgba(15,23,42,0.1)',
-                          background: isActive 
-                            ? (isWon ? '#16a34a' : isLost ? '#dc2626' : '#5e2004') 
-                            : '#ffffff',
+                          border: isActive ? '1px solid transparent' : '1px solid rgba(94, 32, 4, 0.12)',
+                          background: isActive
+                            ? (isWon ? '#15803d' : isLost ? '#b91c1c' : '#5e2004')
+                            : 'var(--bg-card)',
                           color: isActive ? '#ffffff' : 'var(--text-secondary)',
                           fontWeight: isActive ? 700 : 500,
                           cursor: 'pointer',
@@ -3690,8 +3733,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                         {/* Edit Mode Notice & Quick Actions Header */}
                         <div style={{
-                          background: 'linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%)',
-                          border: '1px solid #bfdbfe',
+                          background: '#fff4ec',
+                          border: '1px solid rgba(253, 103, 2, 0.28)',
                           borderRadius: 'var(--radius-sm)',
                           padding: '12px 16px',
                           display: 'flex',
@@ -3701,25 +3744,27 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                           gap: '10px'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <Edit3 size={15} color="#0284c7" />
-                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#0369a1' }}>
+                            <Edit3 size={15} color="#c2410c" aria-hidden="true" />
+                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#9a3412' }}>
                               All Lead Information is Editable — Modify specifications, personnel assignment, commercial values, or contact details.
                             </span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <button
-                              className="btn-ghost"
-                              style={{ padding: '5px 12px', fontSize: '11.5px', border: '1px solid #cbd5e1' }}
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '5px 12px', fontSize: '11.5px' }}
                               onClick={handleCancelLeadEdits}
                             >
                               Discard / Cancel
                             </button>
                             <button
+                              type="button"
                               className="btn-lime"
                               style={{ padding: '5px 16px', fontSize: '11.5px', display: 'flex', alignItems: 'center', gap: '5px' }}
                               onClick={handleSaveLeadEdits}
                             >
-                              <Save size={13} />
+                              <Save size={13} aria-hidden="true" />
                               <span>Save All Changes</span>
                             </button>
                           </div>
@@ -3727,20 +3772,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
                         {/* Card 1: Requirement Scope & Technical Specifications */}
                         <div style={{
-                          background: '#ffffff',
+                          background: 'var(--bg-card)',
                           padding: '16px 18px',
                           borderRadius: 'var(--radius-sm)',
-                          border: '1px solid #bfdbfe',
-                          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+                          border: '1px solid rgba(94, 32, 4, 0.12)',
+                          boxShadow: 'var(--shadow-sm)',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '12px'
                         }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px' }}>
-                            <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#0284c7', fontWeight: 700, letterSpacing: '0.04em' }}>
-                              1. Requirement Scope & Engineering Tolerances
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '8px' }}>
+                            <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#c2410c', fontWeight: 700, letterSpacing: '0.04em' }}>
+                              1. Requirement Scope &amp; Engineering Tolerances
                             </span>
-                            <span style={{ fontSize: '11px', color: '#64748b' }}>Technical Specifications</span>
+                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Technical Specifications</span>
                           </div>
 
                           <div className="form-group">
@@ -3796,20 +3841,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px' }}>
                           {/* Card 2: Client & Procurement Contacts */}
                           <div style={{
-                            background: '#ffffff',
+                            background: 'var(--bg-card)',
                             padding: '16px 18px',
                             borderRadius: 'var(--radius-sm)',
-                            border: '1px solid #bfdbfe',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+                            border: '1px solid rgba(94, 32, 4, 0.12)',
+                            boxShadow: 'var(--shadow-sm)',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: '12px'
                           }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px' }}>
-                              <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#0284c7', fontWeight: 700, letterSpacing: '0.04em' }}>
-                                2. Client & Procurement Contacts
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '8px' }}>
+                              <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#c2410c', fontWeight: 700, letterSpacing: '0.04em' }}>
+                                2. Client &amp; Procurement Contacts
                               </span>
-                              <User size={13} color="#0284c7" />
+                              <User size={13} color="#c2410c" aria-hidden="true" />
                             </div>
 
                             <div className="form-group">
@@ -3875,35 +3920,35 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
                           {/* Card 3: Commercial Parameters & Personnel Assignment */}
                           <div style={{
-                            background: '#ffffff',
+                            background: 'var(--bg-card)',
                             padding: '16px 18px',
                             borderRadius: 'var(--radius-sm)',
-                            border: '1px solid #bfdbfe',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+                            border: '1px solid rgba(94, 32, 4, 0.12)',
+                            boxShadow: 'var(--shadow-sm)',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: '12px'
                           }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px' }}>
-                              <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#0284c7', fontWeight: 700, letterSpacing: '0.04em' }}>
-                                3. Commercial & Personnel Assignment
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '8px' }}>
+                              <span style={{ fontSize: '11.5px', textTransform: 'uppercase', color: '#c2410c', fontWeight: 700, letterSpacing: '0.04em' }}>
+                                3. Commercial &amp; Personnel Assignment
                               </span>
-                              <Calendar size={13} color="#0284c7" />
+                              <Calendar size={13} color="#c2410c" aria-hidden="true" />
                             </div>
 
                             <div className="form-group">
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                                <label className="form-label" style={{ fontWeight: 700, color: '#14532d', margin: 0, display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                  <Users size={12} color="#15803d" />
+                                <label className="form-label" style={{ fontWeight: 700, color: 'var(--color-primary-dark)', margin: 0, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                  <Users size={12} color="#15803d" aria-hidden="true" />
                                   <span>Assigned Team Members ({editAssignedTo.length}) *</span>
                                 </label>
-                                <span style={{ fontSize: '11px', color: '#64748b' }}>
+                                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                                   Primary: <strong style={{ color: '#15803d' }}>{editOwner}</strong>
                                 </span>
                               </div>
 
                               {/* Multi-Select Pills in Edit Mode */}
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', maxHeight: '140px', overflowY: 'auto' }}>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px', background: 'var(--bg-card-subtle)', borderRadius: '8px', border: '1px solid var(--border-subtle)', maxHeight: '140px', overflowY: 'auto' }}>
                                 {assigneeOptions.map(name => {
                                   const isSelected = editAssignedTo.includes(name);
                                   const isPrimary = editOwner === name;
@@ -3928,9 +3973,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                                         borderRadius: '9999px',
                                         fontSize: '11px',
                                         fontWeight: isPrimary ? 700 : 500,
-                                        background: isSelected ? (isPrimary ? '#dcfce7' : '#f0fdf4') : '#ffffff',
-                                        color: isSelected ? (isPrimary ? '#14532d' : '#15803d') : '#64748b',
-                                        border: isSelected ? (isPrimary ? '1.5px solid #16a34a' : '1px solid #86efac') : '1px solid #cbd5e1',
+                                        background: isSelected ? (isPrimary ? '#fff4ec' : '#ecfdf5') : 'var(--bg-card)',
+                                        color: isSelected ? (isPrimary ? '#9a3412' : '#15803d') : 'var(--text-muted)',
+                                        border: isSelected ? (isPrimary ? '1.5px solid #fd6702' : '1px solid rgba(21, 128, 61, 0.35)') : '1px solid rgba(94, 32, 4, 0.14)',
                                         cursor: 'pointer',
                                         display: 'flex',
                                         alignItems: 'center',
@@ -3946,7 +3991,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                                             setEditOwner(name);
                                           }}
                                           title="Designate as Primary Lead"
-                                          style={{ color: '#0284c7', fontSize: '9px', textDecoration: 'underline', marginLeft: '3px' }}
+                                          style={{ color: '#c2410c', fontSize: '9px', textDecoration: 'underline', marginLeft: '3px' }}
                                         >
                                           Set Lead
                                         </span>
@@ -4045,25 +4090,26 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                       <>
                         {/* Technical Scope Highlight Box */}
                         <div style={{
-                          background: '#f8fafc',
+                          background: 'var(--bg-card-subtle)',
                           padding: '16px 18px',
                           borderRadius: 'var(--radius-sm)',
-                          border: '1px solid rgba(15,23,42,0.06)',
+                          border: '1px solid var(--border-subtle)',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '8px'
                         }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span style={{ fontSize: '10.5px', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700 }}>
-                              Requirement Scope & Tolerances
+                              Requirement Scope &amp; Tolerances
                             </span>
                             <button
+                              type="button"
                               className="btn-ghost"
-                              style={{ padding: '3px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px', border: '1px solid rgba(15,23,42,0.08)' }}
+                              style={{ padding: '3px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px', border: '1px solid rgba(94, 32, 4, 0.12)' }}
                               onClick={() => setIsEditingLead(true)}
                               title="Edit requirement scope and tolerances"
                             >
-                              <Edit3 size={11} />
+                              <Edit3 size={11} aria-hidden="true" />
                               <span>Edit Scope</span>
                             </button>
                           </div>
@@ -4083,16 +4129,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                                 uploadedBy: lead.owner,
                                 contextTitle: `Lead: ${lead.companyName}`
                               })}
-                              style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', color: '#0369a1', fontSize: '11.5px', background: '#f0f9ff', padding: '6px 10px', borderRadius: '4px', width: 'fit-content', cursor: 'pointer', border: '1px solid #bae6fd' }}
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', color: '#0369a1', fontSize: '11.5px', background: '#f0f9ff', padding: '6px 10px', borderRadius: '6px', width: 'fit-content', cursor: 'pointer', border: '1px solid #bae6fd' }}
                               title="Click to preview or download drawing"
                             >
-                              <Paperclip size={13} color="#0284c7" />
+                              <Paperclip size={13} color="#0369a1" aria-hidden="true" />
                               <span>Drawing / Spec Attachment: <strong>{lead.drawingRef}</strong></span>
                               <span style={{ fontSize: '10px', background: '#e0f2fe', color: '#0369a1', padding: '1px 5px', borderRadius: '4px', fontWeight: 700, marginLeft: '4px' }}>View</span>
                             </div>
                           )}
                           {lead.notes && lead.notes !== lead.technicalScope && lead.notes !== lead.rfqTitle && (
-                            <div style={{ fontSize: '11.5px', color: '#64748b', background: '#ffffff', padding: '6px 10px', borderRadius: '4px', border: '1px solid #e2e8f0', marginTop: '2px' }}>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', background: 'var(--bg-card)', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)', marginTop: '2px' }}>
                               <strong>Engineering Notes: </strong>{lead.notes}
                             </div>
                           )}
@@ -4102,7 +4148,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px' }}>
                           {/* Client Information */}
                           <div style={{
-                            background: '#ffffff',
+                            background: 'var(--bg-card)',
                             padding: '16px',
                             borderRadius: 'var(--radius-sm)',
                             border: '1px solid var(--border-subtle)',
@@ -4112,11 +4158,12 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                           }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                               <span style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700 }}>
-                                Client & Procurement Contacts
+                                Client &amp; Procurement Contacts
                               </span>
                               <button
+                                type="button"
                                 className="btn-ghost"
-                                style={{ padding: '2px 6px', fontSize: '10.5px', border: '1px solid rgba(15,23,42,0.08)' }}
+                                style={{ padding: '2px 6px', fontSize: '10.5px', border: '1px solid rgba(94, 32, 4, 0.12)' }}
                                 onClick={() => setIsEditingLead(true)}
                               >
                                 Edit
@@ -4159,8 +4206,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                                 Commercial Parameters & Assignment
                               </span>
                               <button
+                                type="button"
                                 className="btn-ghost"
-                                style={{ padding: '2px 6px', fontSize: '10.5px', border: '1px solid rgba(15,23,42,0.08)' }}
+                                style={{ padding: '2px 6px', fontSize: '10.5px', border: '1px solid rgba(94, 32, 4, 0.12)' }}
                                 onClick={() => setIsEditingLead(true)}
                               >
                                 Edit

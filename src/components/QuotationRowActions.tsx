@@ -82,7 +82,7 @@ export const QuotationRowActions: React.FC<QuotationRowActionsProps> = ({
     <div className="quote-actions-row">
       <button
         type="button"
-        className={`sales-row-primary-btn ${quotation.status === 'Accepted' ? 'btn-primary' : 'btn-lime'}`}
+        className={`sales-row-primary-btn ${!canLaunchProject ? '' : quotation.status === 'Accepted' ? 'btn-primary' : 'btn-lime'}`.trim()}
         disabled={!canLaunchProject}
         onClick={() => canLaunchProject && onUploadPo(quotation)}
         title={
@@ -90,7 +90,6 @@ export const QuotationRowActions: React.FC<QuotationRowActionsProps> = ({
             ? 'Upload Customer PO PDF & Initiate Project'
             : `Cannot start project from "${quotation.status}" quote — finalize & approve quote first`
         }
-        style={!canLaunchProject ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
       >
         <Rocket size={12} aria-hidden="true" />
         <span>{quotation.status === 'Accepted' ? 'Initiate Project' : 'Upload PO & Start'}</span>

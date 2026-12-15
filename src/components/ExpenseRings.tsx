@@ -27,9 +27,9 @@ export const ExpenseRings: React.FC = () => {
   // Donut geometry (Radius 39, Circumference = 245.04)
   const donutR = 39;
   const donutC = 2 * Math.PI * donutR;
-  const gapPx = 2.5; // micro gap between segments
-  const totalGaps = categories.length * gapPx;
-  const availableLength = donutC - totalGaps;
+  const totalPercentActive = categories.filter(c => c.percent > 0).length;
+  const gapPx = totalPercentActive > 1 ? 2.5 : 0; // micro gap only when multiple segments exist
+  const availableLength = donutC - totalPercentActive * gapPx;
 
   // Concentric Rings geometry (Expanded radii: 44, 36.5, 29 with 4.5px stroke for 79px+ clear aperture)
   const radii = [44, 36.5, 29];
@@ -38,16 +38,13 @@ export const ExpenseRings: React.FC = () => {
   let cumulativeOffset = 0;
 
   return (
-    <article className="bento-card col-5 radial-breakdown-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minInlineSize: 0 }}>
+    <article className="bento-card col-5 radial-breakdown-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', gap: '14px', minInlineSize: 0 }}>
       {/* Header */}
-      <div className="card-header-row" style={{ marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+      <div className="card-header-row" style={{ marginBottom: 0, flexWrap: 'wrap', gap: '8px' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
-            <h2 className="card-title">Where Money Is Spent</h2>
-            <span className="status-pill info" style={{ fontSize: '10px' }}>{expenseData.scopeLabel}</span>
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
-            Breakdown by main work costs
+          <h2 className="card-title">Where Money Is Spent</h2>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+            {expenseData.scopeLabel} · Breakdown by main work costs
           </div>
         </div>
 
@@ -57,7 +54,8 @@ export const ExpenseRings: React.FC = () => {
             <button
               type="button"
               className={`segmented-pill ${viewMode === 'donut' ? 'active' : ''}`}
-              style={{ fontSize: '10px', padding: '3px 8px' }}
+              aria-pressed={viewMode === 'donut'}
+              style={{ fontSize: '10.5px', padding: '3px 9px' }}
               onClick={() => setViewMode('donut')}
               title="Segmented Donut Share"
             >
@@ -66,7 +64,8 @@ export const ExpenseRings: React.FC = () => {
             <button
               type="button"
               className={`segmented-pill ${viewMode === 'rings' ? 'active' : ''}`}
-              style={{ fontSize: '10px', padding: '3px 8px' }}
+              aria-pressed={viewMode === 'rings'}
+              style={{ fontSize: '10.5px', padding: '3px 9px' }}
               onClick={() => setViewMode('rings')}
               title="Activity Rings"
             >
@@ -100,12 +99,13 @@ export const ExpenseRings: React.FC = () => {
                 cy="50"
                 r={donutR}
                 fill="none"
-                stroke="rgba(15, 23, 42, 0.06)"
+                stroke="rgba(94, 32, 4, 0.08)"
                 strokeWidth="7"
               />
 
-              {/* Segmented Proportional Arcs */}
+              {/* Segmented Proportional Arcs (skip 0% segments so round caps never draw a phantom dot) */}
               {categories.map((cat, idx) => {
+                if (cat.percent <= 0) return null;
                 const segLength = (cat.percent / 100) * availableLength;
                 const dashArray = `${segLength} ${donutC - segLength}`;
                 const currentOffset = -cumulativeOffset;
@@ -140,13 +140,14 @@ export const ExpenseRings: React.FC = () => {
                   cy="50" 
                   r={r} 
                   fill="none" 
-                  stroke="rgba(15, 23, 42, 0.06)" 
+                  stroke="rgba(94, 32, 4, 0.08)" 
                   strokeWidth="4.5" 
                 />
               ))}
 
               {/* Active Concentric Arcs */}
               {categories.map((cat, idx) => {
+                if (cat.percent <= 0) return null;
                 const r = radii[idx];
                 const c = ringCircumferences[idx];
                 const offset = c * (1 - Math.min(1, cat.percent / 100));
@@ -175,9 +176,16 @@ export const ExpenseRings: React.FC = () => {
           <div className="donut-center-kpi">
             <span className="donut-center-label">Outflow</span>
             <span className="donut-center-val">
-              ₹{(expenseData.totalExpense / 100000).toFixed(1)}L
+              {expenseData.totalExpense === 0
+                ? '₹0'
+                : expenseData.totalExpense >= 100000
+                  ? `₹${(expenseData.totalExpense / 100000).toFixed(1)}L`
+                  : `₹${Math.round(expenseData.totalExpense).toLocaleString('en-IN')}`}
             </span>
-            <span className="donut-center-trend" style={{ color: '#059669' }}>
+            <span
+              className="donut-center-trend"
+              style={{ color: expenseData.totalExpense > 0 ? 'var(--color-brand-terracotta)' : 'var(--text-muted)' }}
+            >
               <span>{period === 'Today' ? 'Today' : period === 'Week' ? '7 Days' : 'Month'}</span>
             </span>
           </div>

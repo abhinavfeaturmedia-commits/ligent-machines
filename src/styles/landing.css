@@ -1805,7 +1805,12 @@
    12. NATIVE <dialog> MODALS & MOBILE NAVIGATION DRAWER
    ========================================================================= */
 /* MANDATORY scroll-containment rules from modern-web-guidance */
-dialog:modal {
+dialog:modal:not(.lm-drawer-dialog):not(.mobile-drawer-dialog) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-inline-size: calc(100dvw - 24px);
+  max-block-size: calc(100dvh - 24px);
   overscroll-behavior: contain;
 }
 

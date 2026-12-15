@@ -212,7 +212,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
             <button
               type="button"
-              className="btn-lime"
+              className="btn-primary"
               style={{ fontSize: '12px', padding: '6px 14px', borderRadius: '9999px' }}
               onClick={onOpenDirectorBriefing}
             >
@@ -341,10 +341,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {
             id: 'jobs',
             label: 'Active Jobs',
-            value: `${displayActiveProjects} Projects`,
+            value: `${displayActiveProjects}`,
+            valueUnit: displayActiveProjects === 1 ? 'Project' : 'Projects',
             sublabel: isConsolidated ? 'Running across workshop & sites' : `Active in ${businessScope}`,
             badgeText: `${displayActiveProjects} Live`,
-            badgeTone: 'info',
+            badgeTone: displayActiveProjects > 0 ? 'info' : 'neutral',
             icon: <Compass size={14} aria-hidden="true" />,
             iconBg: '#f0f9ff',
             iconColor: '#0284c7'
@@ -379,15 +380,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               return {
                 id: v.unit.id,
                 label: v.unit.name,
+                accentDotColor: v.unit.color || '#fd6702',
                 sublabel: `${liveStaffCount} staff • ${v.activeProjectsCount} active jobs`,
                 valueText: `₹${(v.invoicedRevenue / 100000).toFixed(1)}L`,
-                percent: Math.round((v.invoicedRevenue / maxDivRevenue) * 100),
-                color: v.unit.color || '#fd6702',
-                secondaryPercent: v.invoicedRevenue > 0 ? Math.min(100, Math.round((v.totalCosts / maxDivRevenue) * 100)) : 0,
+                percent: v.invoicedRevenue > 0 ? Math.round((v.invoicedRevenue / maxDivRevenue) * 100) : 0,
+                color: '#fd6702',
+                secondaryPercent: v.totalCosts > 0 ? Math.min(100, Math.round((v.totalCosts / maxDivRevenue) * 100)) : 0,
                 secondaryColor: '#5e2004',
                 secondaryLabel: `Costs ₹${(v.totalCosts / 100000).toFixed(1)}L`,
                 statusText: `${v.marginPercent}% Profit`,
-                statusTone: v.status === 'At Risk' ? 'alert' : v.marginPercent >= 20 ? 'completed' : 'info',
+                statusTone: v.status === 'At Risk' ? 'alert' : v.marginPercent >= 20 ? 'completed' : 'neutral',
                 isSelected: businessScope === v.unit.name,
                 onClick: () => industrialStore.setBusinessScope(businessScope === v.unit.name ? 'ALL' : v.unit.name)
               };
@@ -441,7 +443,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 className="btn-ghost"
-                style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: '9999px' }}
+                style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.1)', borderRadius: '9999px' }}
                 onClick={() => onNavigateToTab('projects')}
               >
                 <span>All Jobs ({projects.length})</span>
@@ -450,8 +452,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {projects.length === 0 ? (
-              <div style={{ padding: '24px 16px', textAlign: 'center', background: '#f8fafc', borderRadius: 'var(--radius-md)', border: '1px dashed rgba(15, 23, 42, 0.12)', fontSize: '12px', color: 'var(--text-muted)' }}>
-                No active jobs found in {isConsolidated ? 'any division' : businessScope}.
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: '150px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  padding: '24px 18px',
+                  textAlign: 'center',
+                  background: 'var(--bg-card-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px dashed rgba(94, 32, 4, 0.16)',
+                  fontSize: '12.5px',
+                  color: 'var(--text-muted)'
+                }}
+              >
+                <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#ffffff', border: '1px solid rgba(94, 32, 4, 0.09)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-brand-terracotta)' }}>
+                  <Compass size={16} aria-hidden="true" />
+                </div>
+                <div style={{ fontWeight: 600, color: 'var(--color-primary-dark)' }}>
+                  No active jobs in {isConsolidated ? 'any division' : businessScope}
+                </div>
+                <div style={{ fontSize: '11.5px', maxWidth: '300px', lineHeight: 1.4 }}>
+                  Verify a client PO from Sales &amp; Quotes to launch a live workshop or site project here.
+                </div>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -492,7 +519,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 className="btn-ghost"
-                style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(15,23,42,0.08)', borderRadius: '9999px' }}
+                style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.1)', borderRadius: '9999px' }}
                 onClick={() => onNavigateToTab({ tab: 'finance', subTab: 'incentives' })}
               >
                 <span>Savings</span>

@@ -94,6 +94,7 @@ export const CashflowChart: React.FC = () => {
   };
 
   const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
+  const hasCashflowActivity = points.some(p => p.income > 0 || p.expense > 0);
 
   return (
     <article className="bento-card col-7" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minInlineSize: 0 }}>
@@ -103,27 +104,26 @@ export const CashflowChart: React.FC = () => {
           {/* Header peak badge */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h2 className="card-title">Money In vs. Money Out</h2>
-            <span className="status-pill info" style={{ fontSize: '10px' }}>{cashflowData.scopeLabel}</span>
-            <div className="cashflow-peak-pill" title="Highest inflow in this period">
-              <span className="peak-dot" />
-              <span>
-                {peakPoint && peakPoint.income > 0
-                  ? `Peak: ${formatGridLabel(peakPoint.income)} (${peakPoint.day})`
-                  : 'No inflows in period'}
-              </span>
-            </div>
+            {peakPoint && peakPoint.income > 0 && (
+              <div className="cashflow-peak-pill" title="Highest inflow in this period">
+                <span className="peak-dot" />
+                <span>Peak: {formatGridLabel(peakPoint.income)} ({peakPoint.day})</span>
+              </div>
+            )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '3px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Cash Balance (In Minus Out)</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+              {cashflowData.scopeLabel} · Cash Balance (In Minus Out)
+            </span>
             <span style={{ fontFamily: 'var(--font-family-number)', fontFeatureSettings: '"tnum" 1', fontSize: '18px', fontWeight: 700, color: 'var(--color-primary-dark)', letterSpacing: '-0.02em' }}>
               ₹{cashflowData.totalBalance.toLocaleString('en-IN')}
             </span>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           {/* Legend dots */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11px', color: 'var(--text-secondary)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '11px', fontSize: '11px', color: 'var(--text-secondary)' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
               <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#fd6702' }} />
               Income
@@ -139,7 +139,8 @@ export const CashflowChart: React.FC = () => {
             <button
               type="button"
               className={`segmented-pill ${activePeriod === '7d' ? 'active' : ''}`}
-              style={{ fontSize: '10px', padding: '3px 9px' }}
+              aria-pressed={activePeriod === '7d'}
+              style={{ fontSize: '10.5px', padding: '3px 9px' }}
               onClick={() => setActivePeriod('7d')}
               title="Last 7 Days"
             >
@@ -148,7 +149,8 @@ export const CashflowChart: React.FC = () => {
             <button
               type="button"
               className={`segmented-pill ${activePeriod === '30d' ? 'active' : ''}`}
-              style={{ fontSize: '10px', padding: '3px 9px' }}
+              aria-pressed={activePeriod === '30d'}
+              style={{ fontSize: '10.5px', padding: '3px 9px' }}
               onClick={() => setActivePeriod('30d')}
               title="This Month (4 Weeks)"
             >
@@ -157,7 +159,8 @@ export const CashflowChart: React.FC = () => {
             <button
               type="button"
               className={`segmented-pill ${activePeriod === 'fy' ? 'active' : ''}`}
-              style={{ fontSize: '10px', padding: '3px 9px' }}
+              aria-pressed={activePeriod === 'fy'}
+              style={{ fontSize: '10.5px', padding: '3px 9px' }}
               onClick={() => setActivePeriod('fy')}
               title="FY 2026-27 (4 Quarters)"
             >
@@ -187,7 +190,7 @@ export const CashflowChart: React.FC = () => {
               <stop offset="100%" stopColor="#fd6702" stopOpacity="0.00" />
             </linearGradient>
             <filter id="appleShadow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#0f172a" floodOpacity="0.08" />
+              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#240d03" floodOpacity="0.08" />
             </filter>
           </defs>
 
@@ -201,58 +204,74 @@ export const CashflowChart: React.FC = () => {
                   y1={y}
                   x2={width - paddingRight}
                   y2={y}
-                  stroke="rgba(15, 23, 42, 0.05)"
+                  stroke={hasCashflowActivity ? 'rgba(94, 32, 4, 0.06)' : 'rgba(94, 32, 4, 0.04)'}
                   strokeDasharray="4 4"
                 />
-                <text
-                  x={paddingLeft - 8}
-                  y={y + 3}
-                  textAnchor="end"
-                  fontSize="9"
-                  fontFamily="var(--font-family-number)"
-                  fontWeight="500"
-                  fill="var(--text-tertiary)"
-                >
-                  {formatGridLabel(level)}
-                </text>
+                {hasCashflowActivity && (
+                  <text
+                    x={paddingLeft - 8}
+                    y={y + 3}
+                    textAnchor="end"
+                    fontSize="9"
+                    fontFamily="var(--font-family-number)"
+                    fontWeight="500"
+                    fill="var(--text-tertiary)"
+                  >
+                    {formatGridLabel(level)}
+                  </text>
+                )}
               </g>
             );
           })}
 
-          {/* Animated Shaded Emerald Area */}
-          <path
-            key={`area-${activePeriod}`}
-            d={incomeArea}
-            fill="url(#appleIncomeGrad)"
-            className="chart-animated-area"
-          />
+          {hasCashflowActivity ? (
+            <>
+              {/* Animated Shaded Area */}
+              <path
+                key={`area-${activePeriod}`}
+                d={incomeArea}
+                fill="url(#appleIncomeGrad)"
+                className="chart-animated-area"
+              />
 
-          {/* Animated Expense Curve (Deep Mahogany) */}
-          <path
-            key={`expense-${activePeriod}`}
-            d={expenseLine}
-            fill="none"
-            stroke="#5e2004"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="chart-animated-stroke"
-          />
+              {/* Animated Expense Curve (Deep Mahogany) */}
+              <path
+                key={`expense-${activePeriod}`}
+                d={expenseLine}
+                fill="none"
+                stroke="#5e2004"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="chart-animated-stroke"
+              />
 
-          {/* Animated Income Curve (Ligent Flame Orange) */}
-          <path
-            key={`income-${activePeriod}`}
-            d={incomeLine}
-            fill="none"
-            stroke="#fd6702"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="chart-animated-stroke"
-          />
+              {/* Animated Income Curve (Ligent Flame Orange) */}
+              <path
+                key={`income-${activePeriod}`}
+                d={incomeLine}
+                fill="none"
+                stroke="#fd6702"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="chart-animated-stroke"
+              />
+            </>
+          ) : (
+            <line
+              x1={paddingLeft}
+              y1={height - paddingY}
+              x2={width - paddingRight}
+              y2={height - paddingY}
+              stroke="rgba(94, 32, 4, 0.16)"
+              strokeWidth="1.5"
+              strokeDasharray="4 4"
+            />
+          )}
 
           {/* Magnetic Vertical Tracking Indicator & Glowing Halos */}
-          {hoverIndex !== null && (
+          {hasCashflowActivity && hoverIndex !== null && (
             <g>
               {/* Vertical Guide Line */}
               <line
@@ -337,8 +356,40 @@ export const CashflowChart: React.FC = () => {
           })}
         </svg>
 
+        {/* Calm Empty Period Overlay when zero cashflow transactions exist */}
+        {!hasCashflowActivity && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: '14px 20px 34px 44px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none'
+            }}
+          >
+            <div
+              style={{
+                background: 'rgba(252, 248, 245, 0.94)',
+                border: '1px dashed rgba(94, 32, 4, 0.16)',
+                borderRadius: 'var(--radius-md)',
+                padding: '10px 16px',
+                textAlign: 'center',
+                maxWidth: '340px'
+              }}
+            >
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-primary-dark)' }}>
+                No inflows or expenses in this window
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
+                Cashflow curves appear automatically as customer bills are collected and supplier POs post.
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Floating Apple Porcelain Glassmorphism Tooltip */}
-        {hoveredPoint && hoverIndex !== null && (
+        {hasCashflowActivity && hoveredPoint && hoverIndex !== null && (
           <div
             style={{
               position: 'absolute',
