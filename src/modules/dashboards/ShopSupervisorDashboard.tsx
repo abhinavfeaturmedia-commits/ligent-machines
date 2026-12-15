@@ -86,17 +86,21 @@ export const ShopSupervisorDashboard: React.FC<ShopSupervisorDashboardProps> = (
   const handleSubmitQuickProof = (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickTaskTarget) return;
+    if (!proofFile) {
+      showToast('Please attach a real photo or inspection sheet before marking this step done.', 'warning', 'Photo Required');
+      return;
+    }
     const res = industrialStore.addStageTaskProof(
       quickTaskTarget.projectId,
       quickTaskTarget.stageId,
       quickTaskTarget.task.id,
       {
-        name: proofFile?.name || `${quickTaskTarget.task.title.slice(0, 24)}_Floor_Proof.jpg`,
-        type: proofFile?.type === 'image' ? 'image' : 'report',
-        size: proofFile?.size || '1.4 MB',
+        name: proofFile.name,
+        type: proofFile.type === 'image' ? 'image' : 'report',
+        size: proofFile.size || '1.0 MB',
         uploadedBy: currentUser.name,
         alsoSignOff: true,
-        fileData: proofFile?.dataUrl
+        fileData: proofFile.dataUrl
       }
     );
     if (res.success) {
@@ -445,7 +449,7 @@ export const ShopSupervisorDashboard: React.FC<ShopSupervisorDashboardProps> = (
               <button type="button" className="btn-secondary" onClick={() => setQuickTaskTarget(null)}>
                 Cancel
               </button>
-              <button type="submit" className="btn-lime">
+              <button type="submit" className="btn-lime" disabled={!proofFile} style={{ opacity: proofFile ? 1 : 0.6 }}>
                 <Upload size={14} aria-hidden="true" />
                 <span>Save Photo &amp; Mark Done</span>
               </button>

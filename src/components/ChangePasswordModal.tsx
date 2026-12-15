@@ -162,6 +162,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   if (errorMsg) setErrorMsg('');
                 }}
                 aria-invalid={errorMsg ? 'true' : undefined}
+                aria-describedby={errorMsg ? errorId : undefined}
                 placeholder="Enter your current password"
               />
               <button
@@ -198,7 +199,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   if (errorMsg) setErrorMsg('');
                 }}
                 aria-invalid={errorMsg ? 'true' : undefined}
-                aria-describedby="pwd-change-hint"
+                aria-describedby={errorMsg ? `pwd-change-hint ${errorId}` : 'pwd-change-hint'}
                 placeholder="At least 8 characters"
               />
               <button

@@ -357,10 +357,32 @@ export const InboxModule: React.FC<InboxModuleProps> = ({ onNavigateToTab }) => 
       onNavigateToTab('dashboard');
       return;
     }
-    if (notif.metadata?.projectCode && targetRoute === 'projects') {
-      onNavigateToTab({ tab: 'projects', projectCode: notif.metadata.projectCode });
-    } else if (notif.metadata?.projectCode && targetRoute === 'finance') {
-      onNavigateToTab({ tab: 'finance', projectCode: notif.metadata.projectCode });
+    const meta = notif.metadata;
+    const resolvedInvoiceRef = meta?.invoiceId || meta?.invoiceNumber;
+    const resolvedQuoteRef = meta?.quotationId || meta?.quotationNumber;
+    const resolvedSubTab =
+      meta?.subTab ||
+      (targetRoute === 'finance' && resolvedInvoiceRef ? 'invoices' : undefined) ||
+      (targetRoute === 'procurement' && meta?.poNumber ? 'pos' : undefined) ||
+      (targetRoute === 'commercial' && resolvedQuoteRef ? 'quotes' : undefined);
+
+    if (
+      meta?.projectCode ||
+      resolvedSubTab ||
+      resolvedInvoiceRef ||
+      meta?.poNumber ||
+      resolvedQuoteRef ||
+      meta?.leadId
+    ) {
+      onNavigateToTab({
+        tab: targetRoute,
+        subTab: resolvedSubTab,
+        projectCode: meta?.projectCode,
+        invoiceId: resolvedInvoiceRef,
+        poNumber: meta?.poNumber,
+        quotationId: resolvedQuoteRef,
+        leadId: meta?.leadId,
+      });
     } else {
       onNavigateToTab(targetRoute);
     }

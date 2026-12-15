@@ -13,6 +13,7 @@ import {
   Boxes
 } from 'lucide-react';
 import { industrialStore } from '../../services/store';
+import { canRoleAuthorizeApproval } from '../../services/rbac';
 import { BusinessScope, NavigationIntent } from '../../types';
 import { PriorityStrip, KpiSummaryGrid } from '../../components/dashboards/DashboardPrimitives';
 import { DonutVisualCard, HorizontalBarsCard } from '../../components/dashboards/RoleCharts';
@@ -55,7 +56,10 @@ export const ProjectManagerDashboard: React.FC<ProjectManagerDashboardProps> = (
     : 0;
 
   const pendingTeamApprovals = approvals.filter(
-    a => a.status === 'Pending' && (a.type === 'Material Allocation' || a.type === 'Project Purchase Request' || a.type === 'Internal Purchase Request (IPR)')
+    a =>
+      a.status === 'Pending' &&
+      canRoleAuthorizeApproval('Project Manager', a) &&
+      a.requester !== currentUser.name
   );
   const pendingRequisitions = requisitions.filter(r => r.status === 'Draft' || r.status === 'Yard Stock Reserved');
 

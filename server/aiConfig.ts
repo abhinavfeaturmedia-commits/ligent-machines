@@ -196,44 +196,48 @@ export function chooseBestFreeModelsForDocument(params: {
   }
 
   if (['XLSX', 'XLS', 'ODS', 'CSV', 'TSV'].includes(fmt)) {
+    const isMassiveSheet = params.rawTextLength > 100_000;
+    const primary = isMassiveSheet ? 'nvidia/nemotron-3.5-super-vl:free' : 'recursive/flint-v1.1:free';
+    const second = isMassiveSheet ? 'nvidia/nemotron-3-ultra-550b-a55b:free' : 'google/gemma-4-31b-it:free';
+    const third = isMassiveSheet ? 'google/gemma-4-31b-it:free' : 'nvidia/nemotron-3.5-super-vl:free';
     return {
-      primaryModel: 'nvidia/nemotron-3.5-super-vl:free',
-      primaryModels: [
-        'nvidia/nemotron-3.5-super-vl:free',
-        'google/gemma-4-31b-it:free',
-        'recursive/flint-v1.1:free',
-      ],
-      backupModels: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free'],
-      categoryLabel: 'Structured Spreadsheet BOQ',
-      rationale: `Routed ${docLabel} to NVIDIA Nemotron 3.5 Super VL (131K output + strict JSON) with Nemotron Ultra & Gemma 4 fallback for multi-sheet tables.`,
+      primaryModel: primary,
+      primaryModels: [primary, second, third],
+      backupModels: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free', 'openrouter/free'],
+      categoryLabel: isMassiveSheet ? 'Large Multi-Sheet BOQ (1M Ctx)' : 'Structured Spreadsheet BOQ',
+      rationale: isMassiveSheet
+        ? `Routed oversized spreadsheet ${docLabel} to 1M-context Nemotron 3.5 Super VL & Ultra for multi-sheet BOQ extraction.`
+        : `Routed structured spreadsheet ${docLabel} to fast JSON-first Recursive Flint 1.1 with Gemma 4 & Nemotron VL fallback.`,
     };
   }
 
   if (['PDF', 'DOCX', 'DOC', 'HTML', 'HTM', 'XML'].includes(fmt)) {
     return {
-      primaryModel: 'nvidia/nemotron-3.5-super-vl:free',
+      primaryModel: 'google/gemma-4-31b-it:free',
       primaryModels: [
-        'nvidia/nemotron-3.5-super-vl:free',
         'google/gemma-4-31b-it:free',
+        'nvidia/nemotron-3.5-super-vl:free',
         'recursive/flint-v1.1:free',
       ],
       backupModels: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free'],
-      categoryLabel: 'Technical Document / Spec',
-      rationale: `Routed ${docLabel} to NVIDIA Nemotron 3.5 Super VL & Gemma 4 31B with Nemotron Ultra 550B fallback for deep document comprehension.`,
+      categoryLabel: 'Digital Technical Document / Spec',
+      rationale: `Routed text-selectable ${docLabel} to Google Gemma 4 31B Instruct (best PDF/Word accuracy) with Nemotron fallback.`,
     };
   }
 
   // WhatsApp, Email, Plain Text, JSON
+  const shortMessage = params.rawTextLength > 0 && params.rawTextLength <= 16_000;
+  const textPrimary = shortMessage ? 'google/gemma-4-26b-a4b-it:free' : 'google/gemma-4-31b-it:free';
   return {
-    primaryModel: 'nvidia/nemotron-3.5-super-vl:free',
+    primaryModel: textPrimary,
     primaryModels: [
-      'nvidia/nemotron-3.5-super-vl:free',
+      textPrimary,
       'google/gemma-4-31b-it:free',
-      'google/gemma-4-26b-a4b-it:free',
-    ],
-    backupModels: ['nvidia/nemotron-3.5-lightning:free', 'recursive/flint-v1.1:free'],
+      'recursive/flint-v1.1:free',
+    ].filter((m, idx, arr) => arr.indexOf(m) === idx),
+    backupModels: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3.5-super-vl:free'],
     categoryLabel: 'WhatsApp / Email / Structured Text',
-    rationale: `Routed ${docLabel} to NVIDIA Nemotron 3.5 Super VL & Gemma 4 with Nemotron Lightning fallback to parse informal WhatsApp/email messages.`,
+    rationale: `Routed ${docLabel} text message to ${shortMessage ? 'fast Gemma 4 26B MoE' : 'Gemma 4 31B'} with Flint & Nemotron Lightning fallback.`,
   };
 }
 

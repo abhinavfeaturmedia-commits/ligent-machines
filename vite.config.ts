@@ -9,10 +9,11 @@ const DEV_API_ROUTES: Record<string, string> = {
   '/api/session/me': '/api/session/me.ts',
   '/api/account/change-password': '/api/account/change-password.ts',
   '/api/admin/users': '/api/admin/users.ts',
+  '/api/admin/audit': '/api/admin/audit.ts',
   '/api/public/rfq': '/api/public/rfq.ts',
   '/api/workspace/state': '/api/workspace/state.ts',
   '/api/ai/settings': '/api/ai/settings.ts',
-  '/api/ai/extract-rfq': '/api/ai/extract-rfq.ts',
+  '/api/ai/extract-rfq': '/api/ai/extract-document.ts',
   '/api/ai/extract-document': '/api/ai/extract-document.ts',
 };
 
@@ -124,12 +125,29 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    target: 'es2022',
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'react-vendor': ['react', 'react-dom'],
-          'icons-vendor': ['lucide-react'],
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(normalized)) {
+            return 'react-vendor';
+          }
+          if (normalized.includes('/node_modules/better-auth/')) {
+            return 'auth-vendor';
+          }
+          if (normalized.includes('/node_modules/pdfjs-dist/')) {
+            return 'pdf-vendor';
+          }
+          if (normalized.includes('/node_modules/xlsx/')) {
+            return 'xlsx-vendor';
+          }
+          if (normalized.includes('/node_modules/mammoth/')) {
+            return 'docx-vendor';
+          }
+          return undefined;
         },
       },
     },

@@ -21,13 +21,14 @@ import {
   FileSpreadsheet,
   Printer
 } from 'lucide-react';
-import { PurchaseOrder, SupplierQuote, PurchaseRequisition, NavigationIntent, DocumentTermRow } from '../types';
+import { PurchaseOrder, SupplierQuoteRecord, PurchaseRequisition, NavigationIntent, DocumentTermRow } from '../types';
 import { industrialStore } from '../services/store';
 import { canAccessTab, getAllowedSubTabs, getRolePolicy } from '../services/rbac';
 import { useToast } from '../components/ui/ToastContext';
 import { UnifiedIprQueuePanel } from '../components/UnifiedIprQueuePanel';
 import { CrmDatePicker } from '../components/ui/CrmDatePicker';
 import { PrintPOModal } from '../components/PrintPOModal';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 import { computeDocumentTaxSummary, resolveGstStateInfo } from '../utils/documentFormatting';
 
 interface ProcurementModuleProps {
@@ -47,11 +48,27 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(industrialStore.getPurchaseOrders());
   const [suppliers, setSuppliers] = useState(industrialStore.getSuppliers());
   const [requisitions, setRequisitions] = useState<PurchaseRequisition[]>(industrialStore.getRequisitions());
+  const [supplierQuotes, setSupplierQuotes] = useState<SupplierQuoteRecord[]>(industrialStore.getSupplierQuotes());
   const [projects, setProjects] = useState(industrialStore.getProjects());
   const [isNewPoOpen, setIsNewPoOpen] = useState(false);
   const [isNewPrOpen, setIsNewPrOpen] = useState(false);
+  const [isAddQuoteOpen, setIsAddQuoteOpen] = useState(false);
+  const [awardedQuoteId, setAwardedQuoteId] = useState<string | null>(null);
   const [sourcePr, setSourcePr] = useState<{ id: string; prNumber: string } | null>(null);
   const [printPoTarget, setPrintPoTarget] = useState<PurchaseOrder | null>(null);
+  const [focusedPoFilter, setFocusedPoFilter] = useState<string | null>(null);
+  const [focusedProjectFilter, setFocusedProjectFilter] = useState<string | null>(null);
+
+  // Add Supplier Quote Form State
+  const [sqProjectCode, setSqProjectCode] = useState('');
+  const [sqItemName, setSqItemName] = useState('');
+  const [sqUom, setSqUom] = useState('MT');
+  const [sqQty, setSqQty] = useState(1);
+  const [sqVendorName, setSqVendorName] = useState('');
+  const [sqUnitPrice, setSqUnitPrice] = useState(0);
+  const [sqLeadTimeDays, setSqLeadTimeDays] = useState(7);
+  const [sqPaymentTerms, setSqPaymentTerms] = useState('30 Days Net');
+  const [sqWarrantyTerms, setSqWarrantyTerms] = useState('');
 
   const sysSettings = industrialStore.getSystemSettings();
 
@@ -74,10 +91,10 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   const [poTermsList, setPoTermsList] = useState<DocumentTermRow[]>([
     { term: 'Taxes', condition: 'As Applicable' }
   ]);
-  const [projectCode, setProjectCode] = useState('LGT-FAB-2026-018');
+  const [projectCode, setProjectCode] = useState(projects[0]?.code || '');
   const [poStageId, setPoStageId] = useState('');
   const [poItems, setPoItems] = useState([
-    { itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)', hsnSac: '7208', uom: 'Plates', qty: 5, unitPrice: 85000, discountPercent: 0, taxRate: 18 }
+    { itemName: '', hsnSac: '', uom: 'Nos', qty: 1, unitPrice: 0, discountPercent: 0, taxRate: 18 }
   ]);
 
   const applySupplierDefaults = (name: string) => {
@@ -93,13 +110,13 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   };
 
   // Requisition Form State
-  const [prProjectCode, setPrProjectCode] = useState('LGT-CIV-2026-004');
-  const [prRequester, setPrRequester] = useState('Siddharth Rao (Site Engg)');
-  const [prItemName, setPrItemName] = useState('Fe500D TMT Reinforcement Steel Bars');
-  const [prQty, setPrQty] = useState(10);
-  const [prUom, setPrUom] = useState('MT');
+  const [prProjectCode, setPrProjectCode] = useState(projects[0]?.code || '');
+  const [prRequester, setPrRequester] = useState(industrialStore.getCurrentUser()?.name || '');
+  const [prItemName, setPrItemName] = useState('');
+  const [prQty, setPrQty] = useState(1);
+  const [prUom, setPrUom] = useState('Nos');
   const [prDateRequired, setPrDateRequired] = useState(new Date(Date.now() + 10 * 86400000).toISOString().split('T')[0]);
-  const [prNotes, setPrNotes] = useState('Reinforcement steel for foundation slab');
+  const [prNotes, setPrNotes] = useState('');
 
   const refresh = () => {
     const nextRole = industrialStore.getCurrentRole();
@@ -109,7 +126,13 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
     setPurchaseOrders(industrialStore.getPurchaseOrders());
     setSuppliers(industrialStore.getSuppliers());
     setRequisitions(industrialStore.getRequisitions());
-    setProjects(industrialStore.getProjects());
+    setSupplierQuotes(industrialStore.getSupplierQuotes());
+    const nextProjs = industrialStore.getProjects();
+    setProjects(nextProjs);
+    if (nextProjs.length > 0) {
+      setProjectCode(prev => (prev && nextProjs.some(p => p.code === prev) ? prev : nextProjs[0].code));
+      setPrProjectCode(prev => (prev && nextProjs.some(p => p.code === prev) ? prev : nextProjs[0].code));
+    }
   };
 
   useEffect(() => {
@@ -123,6 +146,13 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
     if (!navIntent) return;
     if (navIntent.subTab === 'pos' || navIntent.subTab === 'requisitions' || navIntent.subTab === 'iprs' || navIntent.subTab === 'comparison') {
       setActiveTab(navIntent.subTab);
+    }
+    if (navIntent.poNumber) {
+      setActiveTab('pos');
+      setFocusedPoFilter(navIntent.poNumber);
+    }
+    if (navIntent.projectCode) {
+      setFocusedProjectFilter(navIntent.projectCode);
     }
     if (navIntent.prItemName) {
       setActiveTab('requisitions');
@@ -157,33 +187,37 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
     document.body.removeChild(link);
   };
 
-  const supplierQuotes: SupplierQuote[] = [
-    {
-      supplierName: 'Steel Authority of India Ltd (SAIL)',
-      unitPrice: 85000,
-      totalPrice: 425000,
-      deliveryDays: 10,
-      paymentTerms: '30 Days Net',
-      warranty: 'Mill Test Certificate 3.1 Included',
-      isRecommended: true
-    },
-    {
-      supplierName: 'Jindal Steel & Power Ltd (JSPL)',
-      unitPrice: 88500,
-      totalPrice: 442500,
-      deliveryDays: 7,
-      paymentTerms: '15 Days Net',
-      warranty: 'Standard Mill Warranty'
-    },
-    {
-      supplierName: 'Tata Steel Industrial Plates',
-      unitPrice: 92000,
-      totalPrice: 460000,
-      deliveryDays: 5,
-      paymentTerms: '100% Advance against PI',
-      warranty: 'Lloyds Certified Plates'
+  const lowestActiveRateByItem = supplierQuotes.reduce<Record<string, number>>((acc, q) => {
+    if (q.status === 'Archived') return acc;
+    const key = `${q.itemName.toLowerCase()}::${q.projectCode || ''}`;
+    acc[key] = acc[key] === undefined ? q.unitPrice : Math.min(acc[key], q.unitPrice);
+    return acc;
+  }, {});
+
+  const handleSaveSupplierQuote = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = industrialStore.addSupplierQuote({
+      projectCode: sqProjectCode || projectCode || undefined,
+      itemName: sqItemName,
+      uom: sqUom,
+      qty: Number(sqQty),
+      vendorName: sqVendorName || suppliers[0]?.vendorName || '',
+      unitPrice: Number(sqUnitPrice),
+      leadTimeDays: Number(sqLeadTimeDays),
+      paymentTerms: sqPaymentTerms,
+      warrantyTerms: sqWarrantyTerms || undefined
+    });
+    if (!res.success) {
+      showToast(res.error || 'Could not save supplier quote.', 'warning');
+      return;
     }
-  ];
+    setIsAddQuoteOpen(false);
+    setSqItemName('');
+    setSqUnitPrice(0);
+    setSqWarrantyTerms('');
+    refresh();
+    showToast('Vendor quotation saved to comparison matrix.', 'success');
+  };
 
   // Calculation for live budget check in multi-line PO modal (governed by live SystemSettings)
   const budgetLockThreshold = industrialStore.getSystemSettings().budgetLockThreshold || 100;
@@ -201,11 +235,11 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   );
   const poTotal = poTaxSummary.grandTotal;
   const targetProject = projects.find(p => p.code === projectCode);
-  const approvedBudget = targetProject ? targetProject.budgetApproved : 3800000;
-  const currentSpent = targetProject ? (targetProject.actualCost + targetProject.committedCost) : 3070000;
+  const approvedBudget = targetProject ? targetProject.budgetApproved : 0;
+  const currentSpent = targetProject ? (targetProject.actualCost + targetProject.committedCost) : 0;
   const resultingSpent = currentSpent + poTotal;
-  const resultingUtilization = Number(((resultingSpent / approvedBudget) * 100).toFixed(1));
-  const isOverBudget = resultingUtilization > budgetLockThreshold;
+  const resultingUtilization = approvedBudget > 0 ? Number(((resultingSpent / approvedBudget) * 100).toFixed(1)) : 0;
+  const isOverBudget = approvedBudget > 0 && resultingUtilization > budgetLockThreshold;
 
   // Real-time Stock Check for Requisition Modal
   const prStockCheck = industrialStore.checkStockAvailability(prItemName, prQty);
@@ -276,6 +310,11 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
       })
     });
 
+    if (awardedQuoteId && newPo) {
+      industrialStore.awardSupplierQuote(awardedQuoteId, newPo.poNumber);
+      setAwardedQuoteId(null);
+    }
+
     refresh();
     setIsNewPoOpen(false);
     setPoStageId('');
@@ -333,13 +372,20 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
   const handleConvertPrToPo = (pr: PurchaseRequisition) => {
     setSourcePr({ id: pr.id, prNumber: pr.prNumber });
     setProjectCode(pr.projectCode);
+    const matchingQuote = supplierQuotes
+      .filter(sq => sq.status !== 'Archived' && sq.itemName.toLowerCase().includes(pr.itemName.toLowerCase()))
+      .sort((a, b) => a.unitPrice - b.unitPrice)[0];
+    if (matchingQuote) {
+      applySupplierDefaults(matchingQuote.vendorName);
+      setAwardedQuoteId(matchingQuote.id);
+    }
     setPoItems([
       {
         itemName: pr.itemName,
         hsnSac: '',
         uom: pr.uom,
         qty: pr.stockAvailability.deficitQty > 0 ? pr.stockAvailability.deficitQty : pr.qtyRequired,
-        unitPrice: 85000,
+        unitPrice: matchingQuote ? matchingQuote.unitPrice : 0,
         discountPercent: 0,
         taxRate: 18
       }
@@ -502,14 +548,34 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                 Deterministic budget checking: orders exceeding 100% of approved baseline are locked automatically.
               </div>
             </div>
-            <button
-              className="btn-secondary"
-              onClick={exportPurchaseOrdersCSV}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '8px 14px' }}
-            >
-              <Download size={14} />
-              <span>Export CSV</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {focusedPoFilter && (
+                <button
+                  type="button"
+                  className="apple-filter-pill active"
+                  onClick={() => setFocusedPoFilter(null)}
+                >
+                  PO: {focusedPoFilter} ×
+                </button>
+              )}
+              {focusedProjectFilter && (
+                <button
+                  type="button"
+                  className="apple-filter-pill active"
+                  onClick={() => setFocusedProjectFilter(null)}
+                >
+                  Project: {focusedProjectFilter} ×
+                </button>
+              )}
+              <button
+                className="btn-secondary"
+                onClick={exportPurchaseOrdersCSV}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '8px 14px' }}
+              >
+                <Download size={14} />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="table-container">
@@ -528,7 +594,13 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
                 </tr>
               </thead>
               <tbody>
-                {purchaseOrders.map(po => {
+                {purchaseOrders
+                  .filter(po => {
+                    if (focusedPoFilter && po.poNumber !== focusedPoFilter && po.id !== focusedPoFilter) return false;
+                    if (focusedProjectFilter && po.projectCode !== focusedProjectFilter) return false;
+                    return true;
+                  })
+                  .map(po => {
                   const isLocked = po.status === 'Locked: Overrun';
                   return (
                     <tr key={po.id} style={{ background: isLocked ? 'rgba(239, 68, 68, 0.04)' : undefined }}>
@@ -756,111 +828,258 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
       {/* View 3: Supplier Quote Comparison Matrix */}
       {activeTab === 'comparison' && (
         <div className="bento-card col-12" style={{ padding: '22px' }}>
-          <div className="card-header-row" style={{ marginBottom: '20px' }}>
+          <div className="card-header-row" style={{ marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
             <div>
-              <h2 className="card-title">Commercial Comparison: 40mm Boiler Steel Plates</h2>
+              <h2 className="card-title">Live Supplier Quote Comparison Matrix</h2>
               <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                Multi-vendor quote evaluation matrix for Project LGT-FAB-2026-018.
+                Side-by-side vendor bid comparison saved to the ERP ledger — compare unit rate, lead time, and award directly into a Purchase Order.
               </div>
             </div>
+            <button
+              type="button"
+              className="btn-lime"
+              onClick={() => {
+                setSqProjectCode(projects[0]?.code || '');
+                setSqVendorName(suppliers[0]?.vendorName || '');
+                setIsAddQuoteOpen(true);
+              }}
+            >
+              <Plus size={14} />
+              <span>Add Supplier Quote</span>
+            </button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-            {supplierQuotes.map((sq, i) => (
-              <div 
-                key={i} 
-                className="bento-card"
-                style={{
-                  border: sq.isRecommended ? '1.5px solid var(--color-emerald)' : '1px solid var(--border-subtle)',
-                  background: sq.isRecommended ? 'rgba(5, 150, 105, 0.03)' : 'var(--bg-card)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '16px',
-                  padding: '20px'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div>
-                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                      {sq.supplierName}
-                    </h3>
-                    <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
-                      Verified Vendor
+          {supplierQuotes.length === 0 ? (
+            <div style={{ padding: '32px 20px', textAlign: 'center', border: '1px dashed var(--border-subtle)', borderRadius: '14px', color: 'var(--text-secondary)' }}>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)' }}>No vendor quotations logged yet</div>
+              <div style={{ fontSize: '12.5px', marginTop: '4px' }}>
+                Click <strong>Add Supplier Quote</strong> above to compare multiple vendor quotes side by side before issuing a PO.
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '16px' }}>
+              {supplierQuotes.map(sq => {
+                const key = `${sq.itemName.toLowerCase()}::${sq.projectCode || ''}`;
+                const isLowestRate = sq.status !== 'Archived' && lowestActiveRateByItem[key] === sq.unitPrice;
+                const totalPrice = Number((sq.qty * sq.unitPrice).toFixed(2));
+                const isAwarded = sq.status === 'Awarded';
+
+                return (
+                  <div
+                    key={sq.id}
+                    className="bento-card"
+                    style={{
+                      border: isAwarded
+                        ? '1.5px solid var(--color-emerald)'
+                        : isLowestRate
+                          ? '1.5px solid #84cc16'
+                          : '1px solid var(--border-subtle)',
+                      background: isAwarded
+                        ? 'rgba(5, 150, 105, 0.04)'
+                        : sq.status === 'Archived'
+                          ? 'var(--bg-canvas)'
+                          : 'var(--bg-card)',
+                      opacity: sq.status === 'Archived' ? 0.68 : 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '14px',
+                      padding: '20px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                      <div>
+                        <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em', margin: 0 }}>
+                          {sq.vendorName}
+                        </h3>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '3px', fontWeight: 600 }}>
+                          {sq.itemName}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                          {sq.projectCode || 'General Inventory'} · {sq.qty} {sq.uom} · {sq.quotedDate}
+                        </div>
+                      </div>
+                      {isAwarded ? (
+                        <span className="status-pill completed" style={{ fontSize: '10.5px' }}>
+                          <CheckCircle2 size={11} style={{ marginRight: '4px' }} />
+                          Awarded {sq.awardedPoNumber ? `(${sq.awardedPoNumber})` : ''}
+                        </span>
+                      ) : isLowestRate ? (
+                        <span className="status-pill completed" style={{ fontSize: '10.5px' }}>
+                          <Sparkles size={11} style={{ marginRight: '4px' }} />
+                          Lowest Rate
+                        </span>
+                      ) : (
+                        <span className="status-pill pending" style={{ fontSize: '10.5px' }}>{sq.status}</span>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>Rate per {sq.uom}:</span>
+                        <strong style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--font-mono)' }}>₹{sq.unitPrice.toLocaleString('en-IN')}</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>Basic Quotation Value:</span>
+                        <strong style={{ fontSize: '14px', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                          ₹{totalPrice >= 100000 ? `${(totalPrice / 100000).toFixed(2)} Lakh` : totalPrice.toLocaleString('en-IN')}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>Delivery Lead Time:</span>
+                        <strong style={{ color: 'var(--text-primary)' }}>{sq.leadTimeDays} Days</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>Payment Terms:</span>
+                        <span style={{ color: 'var(--text-secondary)' }}>{sq.paymentTerms}</span>
+                      </div>
+                    </div>
+
+                    {sq.warrantyTerms && (
+                      <div style={{ background: 'var(--bg-canvas)', padding: '10px 12px', borderRadius: '10px', fontSize: '11.5px', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}>
+                        {sq.warrantyTerms}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: '8px', marginTop: 'auto' }}>
+                      {sq.status === 'Active' && (
+                        <>
+                          <button
+                            type="button"
+                            className={isLowestRate ? 'btn-lime' : 'btn-secondary'}
+                            style={{ flex: 1, justifyContent: 'center', padding: '10px' }}
+                            onClick={() => {
+                              applySupplierDefaults(sq.vendorName);
+                              if (sq.projectCode) setProjectCode(sq.projectCode);
+                              setAwardedQuoteId(sq.id);
+                              setPoItems([
+                                {
+                                  itemName: sq.itemName,
+                                  hsnSac: '',
+                                  uom: sq.uom,
+                                  qty: sq.qty,
+                                  unitPrice: sq.unitPrice,
+                                  discountPercent: 0,
+                                  taxRate: 18
+                                }
+                              ]);
+                              setIsNewPoOpen(true);
+                            }}
+                          >
+                            <span>Award & Issue PO</span>
+                            <ArrowRight size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            title="Archive Quote"
+                            onClick={() => {
+                              industrialStore.archiveSupplierQuote(sq.id);
+                              refresh();
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
-                  {sq.isRecommended && (
-                    <span className="status-pill completed" style={{ fontSize: '10.5px' }}>
-                      <Sparkles size={11} style={{ marginRight: '4px' }} />
-                      Recommended
-                    </span>
-                  )}
-                </div>
+                );
+              })}
+            </div>
+          )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Rate per MT:</span>
-                    <strong style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--font-mono)' }}>₹{sq.unitPrice.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Total Quotation:</span>
-                    <strong style={{ fontSize: '14px', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>₹{(sq.totalPrice / 100000).toFixed(2)} Lakh</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Delivery Lead Time:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>{sq.deliveryDays} Days</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Payment Terms:</span>
-                    <span style={{ color: 'var(--text-secondary)' }}>{sq.paymentTerms}</span>
-                  </div>
-                </div>
-
-                <div style={{ background: 'var(--bg-canvas)', padding: '10px 12px', borderRadius: '10px', fontSize: '11.5px', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}>
-                  {sq.warranty}
-                </div>
-
-                <button
-                  className={sq.isRecommended ? "btn-lime" : "btn-secondary"}
-                  style={{ marginTop: 'auto', width: '100%', justifyContent: 'center', padding: '10px' }}
-                  onClick={() => {
-                    applySupplierDefaults(sq.supplierName);
-                    setPoItems([
-                      {
-                        itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)',
-                        hsnSac: '7208',
-                        uom: 'Plates',
-                        qty: 5,
-                        unitPrice: sq.unitPrice,
-                        discountPercent: 0,
-                        taxRate: 18
-                      }
-                    ]);
-                    setIsNewPoOpen(true);
-                  }}
-                >
-                  <span>Select & Issue PO</span>
-                  <ArrowRight size={14} />
-                </button>
+          <NativeModalDialog open={isAddQuoteOpen} onClose={() => setIsAddQuoteOpen(false)} ariaLabelledBy="add-sq-title" style={{ maxWidth: '580px', width: '94vw', padding: 0 }}>
+            <form onSubmit={handleSaveSupplierQuote} style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
+              <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+                <h1 id="add-sq-title" className="modal-title" style={{ margin: 0, fontSize: '16px' }}>Record Supplier Quotation</h1>
+                <button type="button" className="modal-close-btn" aria-label="Close quote modal" onClick={() => setIsAddQuoteOpen(false)}>×</button>
               </div>
-            ))}
-          </div>
+              <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label htmlFor="sq-proj" className="form-label">Project Work Order</label>
+                    <select id="sq-proj" className="form-select" value={sqProjectCode} onChange={e => setSqProjectCode(e.target.value)}>
+                      <option value="">General Inventory / Common</option>
+                      {projects.map(p => <option key={p.id} value={p.code}>{p.code} — {p.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="sq-vnd" className="form-label">Vendor / Supplier *</label>
+                    <input
+                      id="sq-vnd"
+                      list="sq-vendor-suggestions"
+                      required
+                      className="form-input"
+                      value={sqVendorName}
+                      onChange={e => setSqVendorName(e.target.value)}
+                      placeholder="Select or enter supplier name"
+                    />
+                    <datalist id="sq-vendor-suggestions">
+                      {suppliers.map(s => <option key={s.id} value={s.vendorName} />)}
+                    </datalist>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="sq-item" className="form-label">Material / Component Specification *</label>
+                  <input id="sq-item" required className="form-input" value={sqItemName} onChange={e => setSqItemName(e.target.value)} placeholder="e.g. IS 2062 Gr.B MS Plates 25mm" />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr 1fr', gap: '8px' }}>
+                  <div>
+                    <label htmlFor="sq-qty" className="form-label">Qty *</label>
+                    <input id="sq-qty" required type="number" min={1} className="form-input tabular-nums" value={sqQty} onChange={e => setSqQty(Number(e.target.value))} />
+                  </div>
+                  <div>
+                    <label htmlFor="sq-uom" className="form-label">UOM *</label>
+                    <input id="sq-uom" required className="form-input" value={sqUom} onChange={e => setSqUom(e.target.value)} />
+                  </div>
+                  <div>
+                    <label htmlFor="sq-rate" className="form-label">Unit Rate (₹) *</label>
+                    <input id="sq-rate" required type="number" min={1} className="form-input tabular-nums" value={sqUnitPrice} onChange={e => setSqUnitPrice(Number(e.target.value))} />
+                  </div>
+                  <div>
+                    <label htmlFor="sq-lead" className="form-label">Lead (Days)</label>
+                    <input id="sq-lead" required type="number" min={0} className="form-input tabular-nums" value={sqLeadTimeDays} onChange={e => setSqLeadTimeDays(Number(e.target.value))} />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label htmlFor="sq-terms" className="form-label">Payment Terms</label>
+                    <input id="sq-terms" className="form-input" value={sqPaymentTerms} onChange={e => setSqPaymentTerms(e.target.value)} />
+                  </div>
+                  <div>
+                    <label htmlFor="sq-warr" className="form-label">Warranty / MTC Terms</label>
+                    <input id="sq-warr" className="form-input" value={sqWarrantyTerms} onChange={e => setSqWarrantyTerms(e.target.value)} placeholder="e.g. Mill Test Cert 3.1" />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn-secondary" onClick={() => setIsAddQuoteOpen(false)}>Cancel</button>
+                <button type="submit" className="btn-lime">Save to Quote Matrix</button>
+              </div>
+            </form>
+          </NativeModalDialog>
         </div>
       )}
 
       {/* Modal 1: Multi-Line Purchase Order Builder */}
-      {isNewPoOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewPoOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '940px', width: '96vw', maxHeight: '92vh', overflowY: 'auto', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isNewPoOpen}
+        onClose={() => setIsNewPoOpen(false)}
+        ariaLabelledBy="new-po-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '940px', width: '96vw', maxHeight: '92vh', padding: 0, overflow: 'hidden' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '92vh', overflowY: 'auto' }}>
             <div className="modal-header" style={{ position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 10 }}>
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
+                <h1 id="new-po-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
                   Issue Commercial Purchase Order
-                </h2>
+                </h1>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                   Full GST-compliant PO with Vendor, Delivery, HSN/SAC, Taxes, Terms &amp; live budget overrun safeguards.
                 </div>
               </div>
-              <button type="button" className="modal-close-btn" onClick={() => setIsNewPoOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close purchase order builder" onClick={() => setIsNewPoOpen(false)}>×</button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1223,30 +1442,35 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
             </div>
 
             <div className="modal-footer" style={{ marginTop: '10px' }}>
-              <button className="btn-secondary" onClick={() => setIsNewPoOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsNewPoOpen(false)}>
                 Cancel
               </button>
-              <button className={isOverBudget ? "btn-danger" : "btn-lime"} onClick={handleCreatePO}>
+              <button type="button" className={isOverBudget ? "btn-danger" : "btn-lime"} onClick={handleCreatePO}>
                 {isOverBudget ? "Issue Locked PO (Requires Director Approval)" : "Issue Purchase Order"}
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
 
       {/* Modal 2: Raise Material Purchase Requisition (PR) */}
-      {isNewPrOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewPrOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '580px', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isNewPrOpen}
+        onClose={() => setIsNewPrOpen(false)}
+        ariaLabelledBy="new-pr-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '580px', width: '95vw', padding: 0, overflow: 'hidden' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                <h1 id="new-pr-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
                   Raise Material Purchase Requisition (PR)
-                </h2>
+                </h1>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                   Site & Workshop requisitioning. Automatically checks Peenya Central Yard on-hand stock.
                 </div>
               </div>
+              <button type="button" className="modal-close-btn" aria-label="Close material requisition dialog" onClick={() => setIsNewPrOpen(false)}>×</button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1379,16 +1603,15 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({ onNavigate
             </div>
 
             <div className="modal-footer" style={{ marginTop: '10px' }}>
-              <button className="btn-secondary" onClick={() => setIsNewPrOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsNewPrOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-lime" onClick={handleCreatePR}>
+              <button type="button" className="btn-lime" onClick={handleCreatePR}>
                 Submit Material Requisition
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
       {/* Print Branded Ligent PO Modal */}
       <PrintPOModal
         purchaseOrder={printPoTarget}

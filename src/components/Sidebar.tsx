@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Globe, LogOut, Sparkles, X } from 'lucide-react';
 import { industrialStore } from '../services/store';
 import { buildNavFoldersForRole, NavTab } from './navigationConfig';
+import { OptimizedPicture } from './ui/OptimizedPicture';
 
 export type { NavTab };
 
@@ -68,11 +69,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="brand-section" style={{ justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div className="brand-logo-icon" aria-hidden="true">
-                <img
+                <OptimizedPicture
                   src="/website_images/ligent-mark.png"
                   alt=""
-                  width="30"
-                  height="30"
+                  width={30}
+                  height={30}
                 />
               </div>
               <div className="brand-info">

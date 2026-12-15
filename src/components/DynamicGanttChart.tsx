@@ -126,14 +126,39 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
       .map(st => ({
         id: st.id,
         title: st.title,
-        tasks: (st.tasks || []).map(stTask => ({
-          id: stTask.id,
-          title: stTask.title,
-          progress: stTask.completed ? 100 : st.status === 'In Progress' ? 50 : 0,
-          startDate: stTask.startDate || project.startDate,
-          dueDate: stTask.dueDate || project.targetDate,
-          status: stTask.completed ? 'Completed' : st.status === 'In Progress' ? 'In Progress' : 'Not Started',
-        })),
+        tasks: (st.tasks || []).map(stTask => {
+          const stStatus: ProjectTask['status'] = stTask.completed
+            ? 'Completed'
+            : st.status === 'In Progress'
+              ? 'In Progress'
+              : 'Not Started';
+          const fallbackTask: ProjectTask = {
+            id: stTask.id,
+            projectId: project.id,
+            milestoneId: st.id,
+            title: stTask.title,
+            department: project.vertical,
+            owner: stTask.assignedTo || project.owner,
+            assignees: stTask.assignees || (stTask.assignedTo ? [stTask.assignedTo] : []),
+            status: stStatus,
+            priority: 'Medium',
+            startDate: stTask.startDate || project.startDate,
+            dueDate: stTask.dueDate || project.targetDate,
+            durationDays: 1,
+            progressPercent: stTask.completed ? 100 : 0,
+            proofRequired: stTask.proofRequired,
+            proofAttachments: stTask.proofAttachments,
+          };
+          return {
+            id: stTask.id,
+            title: stTask.title,
+            progress: stTask.completed ? 100 : 0,
+            startDate: stTask.startDate || project.startDate,
+            dueDate: stTask.dueDate || project.targetDate,
+            status: stStatus,
+            rawTask: fallbackTask,
+          };
+        }),
       }));
   }, [project]);
 

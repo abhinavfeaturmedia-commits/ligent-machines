@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { industrialStore } from '../services/store';
 import { getRolePolicy, QuickActionId } from '../services/rbac';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
 
 interface QuickActionsModalProps {
   isOpen: boolean;
@@ -34,15 +35,6 @@ export const QuickActionsModal: React.FC<QuickActionsModalProps> = ({
   onOpenGrnModal,
   onOpenSiteExpenseModal
 }) => {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
-
   if (!isOpen) return null;
 
   const currentRole = industrialStore.getCurrentRole();
@@ -50,13 +42,19 @@ export const QuickActionsModal: React.FC<QuickActionsModalProps> = ({
   const hasAction = (id: QuickActionId) => policy.quickActions.includes(id);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ maxWidth: '580px' }} onClick={e => e.stopPropagation()}>
+    <NativeModalDialog
+      open={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="quick-actions-dialog-title"
+      className="modal-card"
+      style={{ maxWidth: '580px', padding: 0 }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
         <div className="modal-header">
           <div>
-            <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+            <h1 id="quick-actions-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
               Quick Shortcuts — {policy.workspaceLabel}
-            </h2>
+            </h1>
             <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
               Common 1-tap actions for {currentRole}
             </div>
@@ -342,6 +340,6 @@ export const QuickActionsModal: React.FC<QuickActionsModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </NativeModalDialog>
   );
 };

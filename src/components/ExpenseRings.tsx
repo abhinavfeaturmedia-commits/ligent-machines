@@ -177,9 +177,8 @@ export const ExpenseRings: React.FC = () => {
             <span className="donut-center-val">
               ₹{(expenseData.totalExpense / 100000).toFixed(1)}L
             </span>
-            <span className="donut-center-trend">
-              <ArrowUpRight size={9.5} strokeWidth={2.5} aria-hidden="true" />
-              <span>1.8%</span>
+            <span className="donut-center-trend" style={{ color: '#059669' }}>
+              <span>{period === 'Today' ? 'Today' : period === 'Week' ? '7 Days' : 'Month'}</span>
             </span>
           </div>
         </div>

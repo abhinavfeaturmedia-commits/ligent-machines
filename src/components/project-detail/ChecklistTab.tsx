@@ -20,6 +20,8 @@ interface ChecklistTabProps {
 export const ChecklistTab: React.FC<ChecklistTabProps> = ({ liveProject, onRefresh }) => {
   const checklist = industrialStore.getProjectChecklist(liveProject.id);
   const users = industrialStore.getUsers();
+  const currentRole = industrialStore.getCurrentRole();
+  const canEditMandatoryGates = currentRole === 'Director' || currentRole === 'Project Manager';
   const [statusFeedback, setStatusFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Add custom checklist item state
@@ -217,14 +219,16 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({ liveProject, onRefre
                     </span>
                     <button
                       type="button"
-                      onClick={() => handleUpdate(item.id, { isRequired: !item.isRequired })}
+                      disabled={!canEditMandatoryGates}
+                      title={canEditMandatoryGates ? 'Toggle Mandatory vs Optional gate' : 'Only Project Manager or Director can change mandatory gates'}
+                      onClick={() => canEditMandatoryGates && handleUpdate(item.id, { isRequired: !item.isRequired })}
                       style={{
                         fontSize: '10px',
                         fontWeight: 700,
                         padding: '2px 7px',
                         borderRadius: '9999px',
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: canEditMandatoryGates ? 'pointer' : 'not-allowed',
                         background: item.isRequired ? '#fee2e2' : '#e2e8f0',
                         color: item.isRequired ? '#991b1b' : '#475569',
                       }}
@@ -298,17 +302,19 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({ liveProject, onRefre
                     <input type="file" onChange={e => handleFileUpload(item.id, e)} style={{ display: 'none' }} />
                   </label>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      industrialStore.deleteChecklistItem(liveProject.id, item.id);
-                      onRefresh();
-                    }}
-                    aria-label={`Delete ${item.title}`}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {canEditMandatoryGates && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        industrialStore.deleteChecklistItem(liveProject.id, item.id);
+                        onRefresh();
+                      }}
+                      aria-label={`Delete ${item.title}`}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
 

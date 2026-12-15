@@ -73,13 +73,24 @@ export const QuotationRowActions: React.FC<QuotationRowActionsProps> = ({
     action();
   };
 
+  const canLaunchProject =
+    quotation.status === 'Sent' ||
+    quotation.status === 'Approved' ||
+    quotation.status === 'Accepted';
+
   return (
     <div className="quote-actions-row">
       <button
         type="button"
         className={`sales-row-primary-btn ${quotation.status === 'Accepted' ? 'btn-primary' : 'btn-lime'}`}
-        onClick={() => onUploadPo(quotation)}
-        title="Upload Customer PO PDF & Initiate Project"
+        disabled={!canLaunchProject}
+        onClick={() => canLaunchProject && onUploadPo(quotation)}
+        title={
+          canLaunchProject
+            ? 'Upload Customer PO PDF & Initiate Project'
+            : `Cannot start project from "${quotation.status}" quote — finalize & approve quote first`
+        }
+        style={!canLaunchProject ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
       >
         <Rocket size={12} aria-hidden="true" />
         <span>{quotation.status === 'Accepted' ? 'Initiate Project' : 'Upload PO & Start'}</span>
@@ -150,6 +161,7 @@ export const QuotationRowActions: React.FC<QuotationRowActionsProps> = ({
             type="button"
             role="menuitem"
             className="sales-action-menu-item"
+            disabled={quotation.status === 'Pending Approval' || quotation.status === 'Rejected' || quotation.costingVerified === false}
             onClick={() => runMenuAction(() => onShare(quotation))}
           >
             <Share2 size={13} color="#c2410c" aria-hidden="true" />

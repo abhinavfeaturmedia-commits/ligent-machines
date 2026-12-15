@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   WEEKDAYS_MON,
+  getTodayIso,
   toIsoDate,
   parseIsoToLocalDate,
   buildMonthGrid
@@ -57,7 +58,7 @@ export const CrmCalendarView: React.FC<CrmCalendarViewProps> = ({
   title,
   subtitle,
   events,
-  initialDate = '2026-10-26',
+  initialDate = getTodayIso(),
   onSelectEvent,
   allowedCategories,
   emptyMessage = 'No scheduled CRM or operational items match the current filter.'

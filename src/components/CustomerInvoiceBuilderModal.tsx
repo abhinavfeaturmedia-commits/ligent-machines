@@ -4,7 +4,7 @@ import { NativeModalDialog } from './project-detail/NativeModalDialog';
 import { CrmDatePicker } from './ui/CrmDatePicker';
 import { CustomerInvoice, CustomerPaymentRecord, InvoiceLineItem, Project } from '../types';
 import { industrialStore } from '../services/store';
-import { computeDocumentTaxSummary, resolveGstStateInfo } from '../utils/documentFormatting';
+import { computeDocumentTaxSummary, INDIAN_STATE_CODES, resolveGstStateInfo } from '../utils/documentFormatting';
 
 export const CustomerInvoiceBuilderModal: React.FC<{
   open: boolean;
@@ -31,6 +31,9 @@ export const CustomerInvoiceBuilderModal: React.FC<{
   const [consigneeAddress, setConsigneeAddress] = useState('');
   const [consigneeGstin, setConsigneeGstin] = useState('');
   const [consigneeStateCode, setConsigneeStateCode] = useState('27');
+  const [customerGstinInput, setCustomerGstinInput] = useState('');
+  const [customerStateCodeInput, setCustomerStateCodeInput] = useState('27');
+  const [customerRegType, setCustomerRegType] = useState<'Registered' | 'Unregistered' | 'Composition' | 'SEZ'>('Registered');
   const [adjustmentsAmount, setAdjustmentsAmount] = useState(0);
   const [adjustmentNote, setAdjustmentNote] = useState('');
   const [lines, setLines] = useState<Array<Omit<InvoiceLineItem, 'id' | 'taxableAmount' | 'taxAmount' | 'totalAmount'>>>([]);
@@ -53,35 +56,32 @@ export const CustomerInvoiceBuilderModal: React.FC<{
     setError('');
   }, [open, initialProjectCode]);
 
+  // Populate buyer info & default PO line items ONLY when opening or switching projects (preserves user-edited lines when toggling invoiceType)
   useEffect(() => {
     if (!open || !targetProj) return;
     const po = industrialStore.getCustomerPOs().find(p => p.id === targetProj.customerPoId || p.poNumber === targetProj.poNumber);
+    const resolvedGstin = (matchedCustomer?.gstin || po?.customerGstin || '').trim().toUpperCase();
+    const resolvedAddress = matchedCustomer?.address || po?.customerAddress || '';
+    const resolvedState = resolveGstStateInfo(
+      resolvedGstin,
+      matchedCustomer?.stateCode,
+      matchedCustomer?.stateName,
+      sellerState.code,
+      resolvedAddress
+    );
+
+    setCustomerGstinInput(resolvedGstin);
+    setCustomerStateCodeInput(resolvedState.code);
+    setCustomerRegType(matchedCustomer?.regType || (resolvedGstin ? 'Registered' : 'Unregistered'));
     setPaymentTerms(po?.paymentTerms || matchedCustomer?.paymentTerms || 'Net 30 Days');
     setPoNumber(targetProj.poNumber || po?.poNumber || '');
     setPoDate(po?.poDate || '');
     setKindAttn(matchedCustomer?.contactPerson || po?.contactPerson || '');
     setConsigneeName(targetProj.customerName);
-    setConsigneeAddress(matchedCustomer?.shippingAddress || matchedCustomer?.address || po?.customerAddress || '');
-    setConsigneeGstin(matchedCustomer?.gstin || po?.customerGstin || '');
-    setConsigneeStateCode(resolveGstStateInfo(matchedCustomer?.gstin || po?.customerGstin, matchedCustomer?.stateCode).code);
+    setConsigneeAddress(matchedCustomer?.shippingAddress || resolvedAddress);
+    setConsigneeGstin(resolvedGstin);
+    setConsigneeStateCode(resolvedState.code);
     setSameAsBuyer(!matchedCustomer?.shippingAddress);
-    if (invoiceType === 'Final Invoice') {
-      const priorPaid = industrialStore
-        .getAllInvoices()
-        .filter(i => i.projectCode === targetProj.code && i.invoiceType !== 'Proforma Invoice')
-        .reduce((s, i) => s + i.amountPaid, 0);
-      setMilestoneTitle('Final Commissioning & Full Project Settlement');
-      setAdjustmentsAmount(priorPaid > 0 ? -priorPaid : 0);
-      setAdjustmentNote(priorPaid > 0 ? 'Less advance / milestone collections received' : '');
-    } else if (invoiceType === 'Proforma Invoice') {
-      setMilestoneTitle('Advance / Stage Billing Proforma');
-      setAdjustmentsAmount(0);
-      setAdjustmentNote('');
-    } else {
-      setMilestoneTitle(targetProj.currentMilestone || 'Milestone Billing Release');
-      setAdjustmentsAmount(0);
-      setAdjustmentNote('');
-    }
 
     const defaultHsn =
       targetProj.vertical === 'Civil Construction' ? '995413' :
@@ -114,10 +114,38 @@ export const CustomerInvoiceBuilderModal: React.FC<{
         },
       ]);
     }
+  }, [open, targetProj?.id]);
+
+  // Adjust milestone heading & advance deduction cleanly on invoiceType switch without wiping line items
+  useEffect(() => {
+    if (!open || !targetProj) return;
+    if (invoiceType === 'Final Invoice') {
+      const priorPaid = industrialStore
+        .getAllInvoices()
+        .filter(i => i.projectCode === targetProj.code && i.invoiceType !== 'Proforma Invoice' && i.status !== 'Converted')
+        .reduce((s, i) => s + i.amountPaid, 0);
+      setMilestoneTitle('Final Commissioning & Full Project Settlement');
+      setAdjustmentsAmount(priorPaid > 0 ? -priorPaid : 0);
+      setAdjustmentNote(priorPaid > 0 ? 'Less advance / milestone collections received' : '');
+    } else if (invoiceType === 'Proforma Invoice') {
+      setMilestoneTitle('Advance / Stage Billing Proforma');
+      setAdjustmentsAmount(0);
+      setAdjustmentNote('');
+    } else {
+      setMilestoneTitle(targetProj.currentMilestone || 'Milestone Billing Release');
+      setAdjustmentsAmount(0);
+      setAdjustmentNote('');
+    }
   }, [open, targetProj?.id, invoiceType]);
 
   const sellerState = resolveGstStateInfo(sysSettings.companyGstin, sysSettings.stateCode, sysSettings.stateName, '27');
-  const buyerState = resolveGstStateInfo(matchedCustomer?.gstin, matchedCustomer?.stateCode, matchedCustomer?.stateName, sellerState.code);
+  const buyerState = resolveGstStateInfo(
+    customerGstinInput,
+    customerStateCodeInput,
+    INDIAN_STATE_CODES[customerStateCodeInput],
+    sellerState.code,
+    matchedCustomer?.address
+  );
   const taxSummary = computeDocumentTaxSummary(
     lines.map(l => ({ qty: l.qty, rate: l.rate, discountPercent: l.discountPercent, taxRate: l.taxRate })),
     sellerState.code,
@@ -152,6 +180,10 @@ export const CustomerInvoiceBuilderModal: React.FC<{
       challanDate: challanDate || undefined,
       deliveryDetails: deliveryDetails.trim() || undefined,
       kindAttn: kindAttn.trim() || undefined,
+      customerGstin: customerGstinInput.trim() || undefined,
+      customerRegType,
+      customerStateCode: buyerState.code,
+      customerStateName: buyerState.name,
       ...(sameAsBuyer
         ? {}
         : {
@@ -261,6 +293,51 @@ export const CustomerInvoiceBuilderModal: React.FC<{
             </div>
           </div>
 
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+            <div>
+              <label htmlFor="cib-gstin" className="form-label">Buyer GSTIN (blank if Unregistered)</label>
+              <input
+                id="cib-gstin"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={customerGstinInput}
+                placeholder="e.g. 29AAACT2727Q1ZW"
+                onChange={e => {
+                  const val = e.target.value.toUpperCase();
+                  setCustomerGstinInput(val);
+                  if (/^\d{2}[A-Z0-9]{5,}/.test(val)) {
+                    setCustomerStateCodeInput(val.slice(0, 2));
+                    setCustomerRegType('Registered');
+                  } else if (!val.trim()) {
+                    setCustomerRegType('Unregistered');
+                  }
+                }}
+              />
+            </div>
+            <div>
+              <label htmlFor="cib-pos" className="form-label">Place of Supply (Buyer State) *</label>
+              <select
+                id="cib-pos"
+                className="form-select"
+                value={buyerState.code}
+                onChange={e => setCustomerStateCodeInput(e.target.value)}
+              >
+                {Object.entries(INDIAN_STATE_CODES).map(([code, name]) => (
+                  <option key={code} value={code}>{code} — {name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cib-reg" className="form-label">GST Registration Type</label>
+              <select id="cib-reg" className="form-select" value={customerRegType} onChange={e => setCustomerRegType(e.target.value as any)}>
+                <option value="Registered">Registered</option>
+                <option value="Unregistered">Unregistered (URP)</option>
+                <option value="Composition">Composition</option>
+                <option value="SEZ">SEZ Supply</option>
+              </select>
+            </div>
+          </div>
+
           <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
@@ -359,25 +436,31 @@ export const CustomerPaymentModal: React.FC<{
   onRecorded: (msg: string) => void;
 }> = ({ invoice, onClose, onRecorded }) => {
   const [amount, setAmount] = useState(0);
+  const [tdsDeducted, setTdsDeducted] = useState(0);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
   const [paymentMode, setPaymentMode] = useState<CustomerPaymentRecord['paymentMode']>('NEFT');
   const [transactionRef, setTransactionRef] = useState('');
   const [notes, setNotes] = useState('');
+  const [payError, setPayError] = useState('');
 
   useEffect(() => {
     if (!invoice) return;
     setAmount(invoice.balanceDue);
+    setTdsDeducted(0);
     setPaymentDate(new Date().toISOString().split('T')[0]);
     setTransactionRef(`UTR/${new Date().getFullYear()}/${Math.floor(100000 + Math.random() * 899999)}`);
     setNotes('');
+    setPayError('');
   }, [invoice]);
 
   if (!invoice) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setPayError('');
     const res = industrialStore.recordCustomerInvoicePayment(invoice.id, {
       amount: Number(amount),
+      tdsDeducted: Number(tdsDeducted) || 0,
       paymentDate,
       paymentMode,
       transactionRef: transactionRef.trim() || 'BANK-TRANSFER',
@@ -386,6 +469,8 @@ export const CustomerPaymentModal: React.FC<{
     if (res.success) {
       onRecorded(res.message);
       onClose();
+    } else {
+      setPayError(res.message);
     }
   };
 
@@ -408,8 +493,10 @@ export const CustomerPaymentModal: React.FC<{
         </div>
 
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {payError && <div role="alert" style={{ padding: '8px 10px', borderRadius: '6px', background: '#fef2f2', color: '#991b1b', fontSize: '12px', fontWeight: 600 }}>{payError}</div>}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <div><label className="form-label">Collection Amount (₹) *</label><input required type="number" min={1} className="form-input tabular-nums" value={amount} onChange={e => setAmount(Number(e.target.value))} /></div>
+            <div><label className="form-label">Collection Amount (₹) *</label><input required type="number" min={1} max={invoice.balanceDue} step="any" className="form-input tabular-nums" value={amount} onChange={e => setAmount(Number(e.target.value))} /></div>
+            <div><label className="form-label">TDS Deducted by Client (₹)</label><input type="number" min={0} max={invoice.balanceDue} step="any" className="form-input tabular-nums" value={tdsDeducted} onChange={e => setTdsDeducted(Number(e.target.value))} /></div>
             <div><label className="form-label">Receipt Date *</label><CrmDatePicker required align="end" aria-label="Receipt Date" value={paymentDate} onChange={setPaymentDate} /></div>
             <div>
               <label className="form-label">Payment Mode *</label>
@@ -417,15 +504,15 @@ export const CustomerPaymentModal: React.FC<{
                 <option value="NEFT">NEFT</option><option value="RTGS">RTGS</option><option value="UPI">UPI</option><option value="Cheque">Cheque</option><option value="Bank Transfer">Bank Transfer</option>
               </select>
             </div>
-            <div><label className="form-label">UTR / Reference *</label><input required className="form-input" value={transactionRef} onChange={e => setTransactionRef(e.target.value)} /></div>
           </div>
+          <div><label className="form-label">UTR / Reference *</label><input required className="form-input" value={transactionRef} onChange={e => setTransactionRef(e.target.value)} /></div>
           <div><label className="form-label">Notes</label><input className="form-input" value={notes} onChange={e => setNotes(e.target.value)} /></div>
 
           {invoice.paymentHistory && invoice.paymentHistory.length > 0 && (
             <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', fontSize: '11px' }}>
               <strong>Previous Collections:</strong>
               {invoice.paymentHistory.map(p => (
-                <div key={p.id} style={{ color: '#475569' }}>• {p.paymentDate}: ₹{p.amount.toLocaleString('en-IN')} ({p.paymentMode} / {p.transactionRef})</div>
+                <div key={p.id} style={{ color: '#475569' }}>• {p.paymentDate}: ₹{p.amount.toLocaleString('en-IN')}{p.tdsDeducted ? ` (+ ₹${p.tdsDeducted.toLocaleString('en-IN')} TDS)` : ''} ({p.paymentMode} / {p.transactionRef})</div>
               ))}
             </div>
           )}

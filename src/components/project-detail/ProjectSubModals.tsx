@@ -183,7 +183,6 @@ export interface ProjectSubModalsProps {
   setNonDirectorReqReason: (v: string) => void;
   onDirectorUpdateBudget: (e: React.FormEvent) => void;
   onNonDirectorRequestBudgetIncrease: (e: React.FormEvent) => void;
-  onDemoFastTrackBudget: () => void;
 
   // 10. Upload PO Proof
   proofModalPo: PurchaseOrder | null;
@@ -1537,10 +1536,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                   />
                 </div>
               </div>
-              <div className="modal-footer" style={{ justifyContent: 'space-between', margin: '4px -24px -22px' }}>
-                <button type="button" className="btn-ghost pdm-btn-compact" onClick={p.onDemoFastTrackBudget}>
-                  Fast-track Override (Demo)
-                </button>
+              <div className="modal-footer" style={{ justifyContent: 'flex-end', margin: '4px -24px -22px' }}>
                 <div className="pdm-actions-row">
                   <button type="button" className="btn-secondary" onClick={() => p.setIsBudgetBreachModalOpen(false)}>
                     Close

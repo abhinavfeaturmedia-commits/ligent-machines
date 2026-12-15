@@ -25,6 +25,7 @@ import { formatLakhs } from './helpers';
 export interface MaterialsTabProps {
   liveProject: Project;
   isDirector: boolean;
+  canApproveMaterial?: boolean;
   isOverBudget: boolean;
   isWarning: boolean;
   totalSpent: number;
@@ -57,6 +58,7 @@ export interface MaterialsTabProps {
 export const MaterialsTab: React.FC<MaterialsTabProps> = ({
   liveProject,
   isDirector,
+  canApproveMaterial = false,
   isOverBudget,
   isWarning,
   totalSpent,
@@ -248,23 +250,27 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                 </div>
                 <div className="pdm-kpi-foot" style={{ paddingTop: '6px', borderTop: '1px solid rgba(15, 23, 42, 0.06)' }}>
                   <span>By {pr.requester}</span>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="btn-secondary pdm-btn-compact"
-                      onClick={() => onRejectPurchaseRequest(pr)}
-                    >
-                      Reject
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-lime pdm-btn-compact"
-                      onClick={() => onApprovePurchaseRequest(pr)}
-                    >
-                      <Check size={11} aria-hidden="true" />
-                      <span>Approve PO</span>
-                    </button>
-                  </div>
+                  {canApproveMaterial ? (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary pdm-btn-compact"
+                        onClick={() => onRejectPurchaseRequest(pr)}
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-lime pdm-btn-compact"
+                        onClick={() => onApprovePurchaseRequest(pr)}
+                      >
+                        <Check size={11} aria-hidden="true" />
+                        <span>Approve PO</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="status-pill warning" style={{ fontSize: '10px' }}>Awaiting Plant Head</span>
+                  )}
                 </div>
               </article>
             ))}
@@ -285,23 +291,27 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                 </div>
                 <div className="pdm-kpi-foot" style={{ paddingTop: '6px', borderTop: '1px solid rgba(15, 23, 42, 0.06)' }}>
                   <span>By {al.requester}</span>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="btn-secondary pdm-btn-compact"
-                      onClick={() => onRejectStockAllocation(al)}
-                    >
-                      Reject
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-lime pdm-btn-compact"
-                      onClick={() => onApproveStockAllocation(al)}
-                    >
-                      <Check size={11} aria-hidden="true" />
-                      <span>Approve Stock</span>
-                    </button>
-                  </div>
+                  {canApproveMaterial ? (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary pdm-btn-compact"
+                        onClick={() => onRejectStockAllocation(al)}
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-lime pdm-btn-compact"
+                        onClick={() => onApproveStockAllocation(al)}
+                      >
+                        <Check size={11} aria-hidden="true" />
+                        <span>Approve Stock</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="status-pill warning" style={{ fontSize: '10px' }}>Awaiting Plant Head</span>
+                  )}
                 </div>
               </article>
             ))}

@@ -398,7 +398,7 @@ async function handleDelete(request: Request): Promise<Response> {
   });
   if ('errorResponse' in sessionCheck) return sessionCheck.errorResponse;
 
-  const url = new URL(request.url);
+  const url = new URL(request.url, 'http://localhost');
   const body = await readJsonBody<{ userId?: string }>(request);
   const userId = (body?.userId || url.searchParams.get('userId') || '').trim();
 

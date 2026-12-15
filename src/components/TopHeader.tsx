@@ -24,6 +24,7 @@ import { CrmPopover } from './ui/CrmPopover';
 import { buildSafeAnchorName, anchorTriggerStyle } from '../utils/popoverPosition';
 import { buildNavFoldersForRole, NavTab } from './navigationConfig';
 import { TopNavFolders } from './TopNavFolders';
+import { OptimizedPicture } from './ui/OptimizedPicture';
 
 interface TopHeaderProps {
   activeTab: NavTab;
@@ -83,6 +84,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   ).length;
   const businessUnits = industrialStore.getBusinessUnits();
   const isDirector = industrialStore.isDirector();
+  const canSwitchDivision = isDirector || currentUser.assignedBusiness === 'ALL';
   const navFolders = buildNavFoldersForRole(currentRole);
 
   useEffect(() => {
@@ -171,11 +173,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             aria-label="Go to Home Overview"
           >
             <div className="brand-logo-icon top-brand-mark" aria-hidden="true">
-              <img
+              <OptimizedPicture
                 src="/website_images/ligent-mark.png"
                 alt=""
-                width="24"
-                height="24"
+                width={24}
+                height={24}
               />
             </div>
             <div className="brand-info">
@@ -199,7 +201,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         {/* Right: 2-Line Division + Circle Tools (Search, Alerts, Profile) + Primary Quick Add CTA */}
         <div className="header-actions-group top-capsule-actions">
           {/* 1. COMPACT 2-LINE DIVISION SWITCHER */}
-          {isDirector ? (
+          {canSwitchDivision ? (
             <div style={{ position: 'relative' }}>
               <button
                 ref={businessTriggerRef}

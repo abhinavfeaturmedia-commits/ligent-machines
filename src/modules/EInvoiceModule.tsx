@@ -37,6 +37,10 @@ import { CustomerInvoice, EInvoiceApiConfig, EInvoiceApiProvider, EWayBillRecord
 import { industrialStore } from '../services/store';
 import { einvoiceService, PROVIDER_CAPABILITIES, GenerateEInvoiceRequest } from '../services/einvoiceService';
 import { PrintInvoiceModal } from '../components/PrintInvoiceModal';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
+import { LigentPrintDialog } from '../components/print/LigentDocumentShell';
+import { isLocalGstSupply, isStatutoryTaxInvoice, resolveGstStateInfo } from '../utils/documentFormatting';
+import { generateQrSvgDataUri } from '../utils/qrGenerator';
 import { useToast } from '../components/ui/ToastContext';
 
 interface EInvoiceModuleProps {
@@ -72,6 +76,9 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
   // View Official NIC JSON Modal
   const [jsonModalContent, setJsonModalContent] = useState<string | null>(null);
   const [jsonModalTitle, setJsonModalTitle] = useState('');
+
+  // Registered IRN Inspection Dialog
+  const [registeredIrnTarget, setRegisteredIrnTarget] = useState<CustomerInvoice | null>(null);
 
   // Print Invoice Modal Linkage
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<CustomerInvoice | null>(null);
@@ -117,8 +124,14 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
   useEffect(() => {
     if (preSelectedInvoiceId) {
       const inv = industrialStore.getInvoices().find(i => i.id === preSelectedInvoiceId || i.invoiceNumber === preSelectedInvoiceId);
-      if (inv) {
-        openGenerateModal(inv);
+      if (inv && isStatutoryTaxInvoice(inv)) {
+        if (inv.irnStatus === 'Generated') {
+          setRegisteredIrnTarget(inv);
+        } else {
+          openGenerateModal(inv);
+        }
+      } else if (inv) {
+        showToast(`${inv.invoiceNumber} is a ${inv.invoiceType || 'Proforma'} draft. Convert it to a Tax Invoice before E-Invoicing.`, 'warning');
       }
       onClearIntent?.();
     }
@@ -133,6 +146,10 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
   };
 
   const openGenerateModal = (inv: CustomerInvoice) => {
+    if (!isStatutoryTaxInvoice(inv)) {
+      showToast(`${inv.invoiceNumber} is a Proforma / Converted draft and is ineligible for IRP E-Invoicing.`, 'warning');
+      return;
+    }
     setSelectedInvoiceForGen(inv);
     const sysSettings = industrialStore.getSystemSettings();
     const matchedCustomer = lookupCustomerForInvoice(inv);
@@ -159,16 +176,29 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
 
   const handleExecuteGeneration = async () => {
     if (!selectedInvoiceForGen) return;
-    setIsGenerating(true);
+    if (!isStatutoryTaxInvoice(selectedInvoiceForGen)) {
+      showToast('Proforma Invoices cannot be submitted for E-Invoicing. Convert to Tax Invoice first.', 'error');
+      return;
+    }
 
     const sysSettings = industrialStore.getSystemSettings();
     const matchedCustomer = lookupCustomerForInvoice(selectedInvoiceForGen);
-    const buyerGstin = matchedCustomer?.gstin && matchedCustomer.gstin !== 'PENDING-GSTIN-UPDATE'
-      ? matchedCustomer.gstin
-      : '27AABCT2727Q1ZW';
-    const buyerStateCode = buyerGstin.slice(0, 2) || '27';
+    const buyerGstin = (selectedInvoiceForGen.customerGstin || matchedCustomer?.gstin || '').trim().toUpperCase();
+    if (!buyerGstin || buyerGstin === 'PENDING-GSTIN-UPDATE' || buyerGstin.length < 15) {
+      showToast(`Valid 15-character Buyer GSTIN is missing for ${selectedInvoiceForGen.customerName}. Update Customer Master before B2B IRN generation.`, 'error');
+      return;
+    }
+
+    setIsGenerating(true);
     const sellerGstin = apiConfig.gstin || sysSettings.companyGstin || '27AACCL8889K1ZN';
-    const sellerStateCode = sellerGstin.slice(0, 2) || '27';
+    const sellerState = resolveGstStateInfo(sellerGstin, sysSettings.stateCode, sysSettings.stateName, '27');
+    const buyerState = resolveGstStateInfo(
+      buyerGstin,
+      selectedInvoiceForGen.customerStateCode || matchedCustomer?.stateCode,
+      selectedInvoiceForGen.customerStateName || matchedCustomer?.stateName,
+      sellerState.code,
+      genForm.dispatchTo
+    );
 
     try {
       const req: GenerateEInvoiceRequest = {
@@ -177,11 +207,11 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
         sellerLegalName: sysSettings.companyName || 'Ligent Machines Pvt. Ltd.',
         sellerAddress: genForm.dispatchFrom,
         sellerPincode: '410501',
-        sellerStateCode,
+        sellerStateCode: sellerState.code,
         buyerGstin,
         buyerAddress: genForm.dispatchTo,
         buyerPincode: '410501',
-        buyerStateCode,
+        buyerStateCode: buyerState.code,
         hsnCode: genForm.hsnCode,
         itemDescription: genForm.itemDescription,
         generateEwayBill: genForm.generateEwb,
@@ -256,17 +286,31 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
   };
 
   const handleViewJson = (inv: CustomerInvoice) => {
+    const sysSettings = industrialStore.getSystemSettings();
+    const matchedCustomer = lookupCustomerForInvoice(inv);
+    const sellerGstin = apiConfig.gstin || sysSettings.companyGstin || '27AACCL8889K1ZN';
+    const sellerState = resolveGstStateInfo(sellerGstin, sysSettings.stateCode, sysSettings.stateName, '27');
+    const buyerGstin = (inv.customerGstin || matchedCustomer?.gstin || '').trim().toUpperCase();
+    const buyerAddress = inv.customerAddress || inv.dispatchTo || matchedCustomer?.address || 'Client Industrial Site';
+    const buyerState = resolveGstStateInfo(
+      buyerGstin,
+      inv.customerStateCode || matchedCustomer?.stateCode,
+      inv.customerStateName || matchedCustomer?.stateName,
+      sellerState.code,
+      buyerAddress
+    );
+
     const req: GenerateEInvoiceRequest = {
       invoice: inv,
-      sellerGstin: apiConfig.gstin || '27AACCL8889K1ZN',
-      sellerLegalName: 'Ligent Machines Pvt. Ltd.',
-      sellerAddress: inv.dispatchFrom || apiConfig.plantAddress || 'Ground floor, Gat No. 463, Nighoje Road, Moi. Near Bhosale ESSAR petrol pump, Pune - 410501, Maharashtra',
+      sellerGstin,
+      sellerLegalName: sysSettings.companyName || 'Ligent Machines Pvt. Ltd.',
+      sellerAddress: inv.dispatchFrom || apiConfig.plantAddress || sysSettings.companyAddress,
       sellerPincode: '410501',
-      sellerStateCode: '27',
-      buyerGstin: '27AABCT2727Q1ZW',
-      buyerAddress: inv.dispatchTo || 'Client Industrial Site',
+      sellerStateCode: sellerState.code,
+      buyerGstin: buyerGstin || 'UNREGISTERED',
+      buyerAddress,
       buyerPincode: '410501',
-      buyerStateCode: '27',
+      buyerStateCode: buyerState.code,
       hsnCode: inv.hsnCode || '998898',
       itemDescription: inv.milestoneTitle,
       generateEwayBill: Boolean(inv.ewbNumber),
@@ -294,8 +338,11 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
     return matchesSearch && matchesStatus;
   });
 
+  // Only statutory Tax Invoices & Final Invoices are eligible for B2B E-Invoicing (exclude Proforma & Converted drafts)
+  const statutoryInvoices = invoices.filter(isStatutoryTaxInvoice);
+
   // Filter Invoices
-  const filteredInvoices = invoices.filter(inv => {
+  const filteredInvoices = statutoryInvoices.filter(inv => {
     const matchesSearch = 
       inv.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inv.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -311,13 +358,24 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
     return matchesSearch && matchesStatus;
   });
 
-  // KPI Calculations
-  const totalIrns = invoices.filter(i => i.irnStatus === 'Generated').length;
+  // KPI Calculations (Statutory Tax/Final invoices only)
+  const totalIrns = statutoryInvoices.filter(i => i.irnStatus === 'Generated').length;
   const activeEwbs = ewayBills.filter(e => e.status === 'ACTIVE').length;
-  const pendingGenCount = invoices.filter(i => i.irnStatus !== 'Generated').length;
-  const totalTrackedValue = invoices.reduce((sum, i) => sum + i.totalAmount, 0);
+  const pendingGenCount = statutoryInvoices.filter(i => i.irnStatus !== 'Generated').length;
+  const totalTrackedValue = statutoryInvoices.reduce((sum, i) => sum + i.totalAmount, 0);
 
   const activeProviderMeta = PROVIDER_CAPABILITIES.find(p => p.id === apiConfig.provider) || PROVIDER_CAPABILITIES[0];
+  const isSimulatedMode = apiConfig.provider === 'simulation';
+  const isSandboxMode = apiConfig.provider === 'nic_sandbox' || apiConfig.environment === 'sandbox';
+  const hasLiveCredentials = Boolean(apiConfig.gstin?.trim() && apiConfig.clientId?.trim());
+  const gatewayBadgeLabel = isSimulatedMode
+    ? 'SIMULATION'
+    : isSandboxMode
+      ? 'SANDBOX'
+      : hasLiveCredentials
+        ? 'CONFIGURED'
+        : 'NOT CONFIGURED';
+  const gatewayBadgeClass = !isSimulatedMode && !isSandboxMode && hasLiveCredentials ? 'completed' : 'warning';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -332,7 +390,7 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
               <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-primary-dark)' }}>
                 {activeProviderMeta.name}
               </span>
-              <span className="status-pill completed" style={{ fontSize: '10px', padding: '1px 7px' }}>LIVE</span>
+              <span className={`status-pill ${gatewayBadgeClass}`} style={{ fontSize: '10px', padding: '1px 7px' }}>{gatewayBadgeLabel}</span>
               <span className="data-code" style={{ fontSize: '11px' }}>GSTIN {apiConfig.gstin}</span>
             </div>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -379,7 +437,7 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
             </div>
           </div>
           <div className="apple-kpi-val">
-            {totalIrns} <span style={{ fontSize: '13px', color: 'var(--text-tertiary)', fontWeight: 500 }}>/ {invoices.length} Invoices</span>
+            {totalIrns} <span style={{ fontSize: '13px', color: 'var(--text-tertiary)', fontWeight: 500 }}>/ {statutoryInvoices.length} Tax Bills</span>
           </div>
           <span className="apple-kpi-sub" style={{ color: '#0284c7' }}>
             IRP Cryptographic Signatures Registered
@@ -428,7 +486,7 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
             onClick={() => setActiveTab('invoices')}
           >
             <FileText size={13} style={{ marginRight: '6px' }} />
-            <span>Pending &amp; Registered Bills ({invoices.length})</span>
+            <span>Pending &amp; Registered Bills ({statutoryInvoices.length})</span>
             {pendingGenCount > 0 && (
               <span 
                 style={{
@@ -1198,13 +1256,15 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
       )}
 
       {/* MODAL 1: GENERATE E-INVOICE & E-WAY BILL WIZARD */}
-      {isGenerateModalOpen && selectedInvoiceForGen && (
-        <div className="modal-backdrop" onClick={() => setIsGenerateModalOpen(false)}>
-          <div 
-            className="modal-card" 
-            style={{ maxWidth: '780px', maxHeight: '90vh', overflowY: 'auto' }} 
-            onClick={e => e.stopPropagation()}
-          >
+      <NativeModalDialog
+        open={Boolean(isGenerateModalOpen && selectedInvoiceForGen)}
+        onClose={() => setIsGenerateModalOpen(false)}
+        ariaLabelledBy="gen-einvoice-title"
+        className="modal-card"
+        style={{ maxWidth: '780px', width: '95vw', maxHeight: '90vh', padding: 0, overflow: 'hidden' }}
+      >
+        {selectedInvoiceForGen && (
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh', overflowY: 'auto' }}>
             {/* Header */}
             <div className="modal-header" style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1212,15 +1272,15 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
                   <Zap size={18} />
                 </div>
                 <div>
-                  <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
-                    Statutory E-Invoice & E-Way Bill Generator
-                  </h3>
+                  <h1 id="gen-einvoice-title" style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
+                    Statutory E-Invoice &amp; E-Way Bill Generator
+                  </h1>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                     Target Invoice: <strong>{selectedInvoiceForGen.invoiceNumber}</strong> • Milestone: {selectedInvoiceForGen.milestoneTitle}
                   </div>
                 </div>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsGenerateModalOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close E-Invoice wizard" onClick={() => setIsGenerateModalOpen(false)}>×</button>
             </div>
 
             {/* Modal Body */}
@@ -1240,9 +1300,22 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
                   </div>
                 </div>
                 <div>
-                  <span style={{ color: 'var(--text-muted)' }}>GST Breakdown (18%):</span>
+                  <span style={{ color: 'var(--text-muted)' }}>GST Breakdown:</span>
                   <div style={{ fontWeight: 700, color: '#16a34a', marginTop: '2px' }}>
-                    ₹{selectedInvoiceForGen.taxAmount.toLocaleString('en-IN')} (CGST+SGST)
+                    ₹{selectedInvoiceForGen.taxAmount.toLocaleString('en-IN')} ({
+                      isLocalGstSupply(
+                        resolveGstStateInfo(apiConfig.gstin || industrialStore.getSystemSettings().companyGstin, undefined, undefined, '27').code,
+                        resolveGstStateInfo(
+                          selectedInvoiceForGen.customerGstin || lookupCustomerForInvoice(selectedInvoiceForGen)?.gstin,
+                          selectedInvoiceForGen.customerStateCode || lookupCustomerForInvoice(selectedInvoiceForGen)?.stateCode,
+                          selectedInvoiceForGen.customerStateName,
+                          resolveGstStateInfo(apiConfig.gstin || industrialStore.getSystemSettings().companyGstin, undefined, undefined, '27').code,
+                          genForm.dispatchTo
+                        ).code
+                      )
+                        ? 'CGST + SGST Local'
+                        : 'IGST Interstate'
+                    })
                   </div>
                 </div>
               </div>
@@ -1427,23 +1500,29 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
 
       {/* MODAL 2: UPDATE VEHICLE (PART-B) */}
-      {isVehicleUpdateOpen && selectedEwbForVehicleUpdate && (
-        <div className="modal-backdrop" onClick={() => setIsVehicleUpdateOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '500px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={Boolean(isVehicleUpdateOpen && selectedEwbForVehicleUpdate)}
+        onClose={() => setIsVehicleUpdateOpen(false)}
+        ariaLabelledBy="update-vehicle-title"
+        className="modal-card"
+        style={{ maxWidth: '500px', width: '94vw', padding: 0 }}
+      >
+        {selectedEwbForVehicleUpdate && (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
             <div className="modal-header" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
               <div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
+                <h1 id="update-vehicle-title" style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
                   Update Vehicle (Part-B)
-                </h3>
+                </h1>
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                   E-Way Bill #{selectedEwbForVehicleUpdate.ewbNumber}
                 </div>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsVehicleUpdateOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close vehicle update modal" onClick={() => setIsVehicleUpdateOpen(false)}>×</button>
             </div>
 
             <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '12px' }}>
@@ -1488,43 +1567,32 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
             </div>
 
             <div className="modal-footer" style={{ borderTop: '1px solid var(--border-subtle)', padding: '12px 20px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button className="btn-secondary" onClick={() => setIsVehicleUpdateOpen(false)}>Cancel</button>
-              <button className="btn-primary" onClick={handleUpdateVehicleSubmit}>Save Part-B Update</button>
+              <button type="button" className="btn-secondary" onClick={() => setIsVehicleUpdateOpen(false)}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={handleUpdateVehicleSubmit}>Save Part-B Update</button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
 
-      {/* MODAL 3: OFFICIAL PRINTABLE E-WAY BILL SLIP */}
-      {isPrintEwbOpen && selectedEwbForPrint && (
-        <div className="modal-backdrop" onClick={() => setIsPrintEwbOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '780px', maxHeight: '92vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header" style={{ position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 10, borderBottom: '1px solid var(--border-subtle)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span className="status-pill completed">Official Statutory Document</span>
-                <span style={{ fontSize: '13px', fontWeight: 700 }}>E-Way Bill #{selectedEwbForPrint.ewbNumber}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button 
-                  className="btn-primary" 
-                  style={{ padding: '6px 14px', fontSize: '12px' }} 
-                  onClick={() => window.print()}
-                >
-                  <Printer size={15} />
-                  <span>Print EWB Driver Slip</span>
-                </button>
-                <button className="modal-close-btn" onClick={() => setIsPrintEwbOpen(false)}>×</button>
-              </div>
-            </div>
-
+      {/* MODAL 3: OFFICIAL PRINTABLE E-WAY BILL SLIP (Routed through LigentPrintDialog Portal) */}
+      {selectedEwbForPrint && (
+        <LigentPrintDialog
+          open={Boolean(isPrintEwbOpen && selectedEwbForPrint)}
+          onClose={() => setIsPrintEwbOpen(false)}
+          ariaLabelledBy="ewb-print-dialog-title"
+          badgeText="E-Way Bill · Rule 138"
+          documentCode={selectedEwbForPrint.ewbNumber}
+          fileNameBase={`Ligent_EWB_${selectedEwbForPrint.ewbNumber}`}
+          printButtonLabel="Print EWB Driver Slip"
+        >
             {/* Official Print Body */}
-            <div style={{ padding: '32px 36px', background: '#ffffff', color: '#0f172a', fontFamily: 'var(--font-family-sans)' }}>
+            <div className="ligent-doc-page" style={{ padding: '24px 28px', background: '#ffffff', color: '#0f172a', fontFamily: 'var(--font-family-sans)' }}>
               {/* Slip Header */}
               <div style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '12px', marginBottom: '16px' }}>
-                <h2 style={{ fontSize: '18px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>
+                <div style={{ fontSize: '13px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>
                   Government of India • Goods and Services Tax
-                </h2>
-                <h1 style={{ fontSize: '20px', fontWeight: 900, margin: '4px 0 0', color: '#047857' }}>
+                </div>
+                <h1 id="ewb-print-dialog-title" style={{ fontSize: '20px', fontWeight: 900, margin: '4px 0 0', color: '#047857' }}>
                   E-WAY BILL CONSIGNMENT SLIP
                 </h1>
                 <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
@@ -1646,29 +1714,34 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
                   Truck driver must carry this physical copy or QR code during highway transit.
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <strong>Ligent Machines Logistics & Dispatch Control</strong><br />
-                  Peenya Central Yard, Bengaluru
+                  <strong>{industrialStore.getSystemSettings().companyName} Logistics</strong><br />
+                  {industrialStore.getSystemSettings().companyAddress}
                 </div>
               </div>
             </div>
-          </div>
-        </div>
+        </LigentPrintDialog>
       )}
 
       {/* MODAL 4: OFFICIAL NIC JSON VIEWER */}
-      {jsonModalContent && (
-        <div className="modal-backdrop" onClick={() => setJsonModalContent(null)}>
-          <div className="modal-card" style={{ maxWidth: '680px', maxHeight: '85vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={Boolean(jsonModalContent)}
+        onClose={() => setJsonModalContent(null)}
+        ariaLabelledBy="nic-json-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '680px', width: '95vw', maxHeight: '85vh', padding: 0, overflow: 'hidden' }}
+      >
+        {jsonModalContent && (
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '85vh', overflowY: 'auto' }}>
             <div className="modal-header" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
               <div>
-                <h3 style={{ fontSize: '15px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
+                <h1 id="nic-json-dialog-title" style={{ fontSize: '15px', fontWeight: 800, margin: 0, color: 'var(--color-primary-dark)' }}>
                   {jsonModalTitle}
-                </h3>
+                </h1>
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                   Complies with Government IRP E-Invoice Schema v1.03
                 </div>
               </div>
-              <button className="modal-close-btn" onClick={() => setJsonModalContent(null)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close JSON viewer" onClick={() => setJsonModalContent(null)}>×</button>
             </div>
 
             <div style={{ padding: '16px' }}>
@@ -1690,6 +1763,7 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
 
             <div className="modal-footer" style={{ borderTop: '1px solid var(--border-subtle)', padding: '12px 18px', display: 'flex', justifyContent: 'space-between' }}>
               <button
+                type="button"
                 className="btn-secondary"
                 onClick={() => {
                   navigator.clipboard.writeText(jsonModalContent);
@@ -1702,15 +1776,18 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
               </button>
 
               <button
+                type="button"
                 className="btn-primary"
                 onClick={() => {
-                  const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(jsonModalContent);
+                  const blob = new Blob([jsonModalContent], { type: 'application/json;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
                   const downloadAnchor = document.createElement('a');
-                  downloadAnchor.setAttribute('href', dataStr);
+                  downloadAnchor.setAttribute('href', url);
                   downloadAnchor.setAttribute('download', `EInvoice_Schema_v103.json`);
                   document.body.appendChild(downloadAnchor);
                   downloadAnchor.click();
                   downloadAnchor.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
                   showToast('NIC JSON downloaded successfully.', 'success');
                 }}
                 style={{ fontSize: '12px' }}
@@ -1720,8 +1797,8 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
 
       {/* PRINT INVOICE MODAL LINKAGE */}
       <PrintInvoiceModal
@@ -1729,6 +1806,71 @@ export const EInvoiceModule: React.FC<EInvoiceModuleProps> = ({ onNavigateToTab,
         isOpen={isPrintInvoiceOpen}
         onClose={() => setIsPrintInvoiceOpen(false)}
       />
+
+      {/* REGISTERED IRN & OFFLINE QR DETAILS MODAL */}
+      <NativeModalDialog open={Boolean(registeredIrnTarget)} onClose={() => setRegisteredIrnTarget(null)} ariaLabelledBy="reg-irn-title" style={{ maxWidth: '580px', width: '94vw', padding: 0 }}>
+        {registeredIrnTarget && (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+              <div>
+                <h1 id="reg-irn-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
+                  Registered E-Invoice (IRN) — {registeredIrnTarget.invoiceNumber}
+                </h1>
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#64748b' }}>
+                  {registeredIrnTarget.customerName} · {registeredIrnTarget.generatedVia === 'simulation' ? 'Offline Simulation Record' : `Provider: ${registeredIrnTarget.generatedVia || 'IRP'}`}
+                </p>
+              </div>
+              <button type="button" className="modal-close-btn" aria-label="Close IRN details" onClick={() => setRegisteredIrnTarget(null)}>×</button>
+            </div>
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', gap: '16px', alignItems: 'center', background: '#f8fafc', padding: '14px', borderRadius: '10px', border: '1px solid var(--border-subtle)' }}>
+                <img
+                  src={
+                    registeredIrnTarget.signedQrCode && !registeredIrnTarget.signedQrCode.includes('api.qrserver.com')
+                      ? registeredIrnTarget.signedQrCode
+                      : generateQrSvgDataUri(`IRN:${registeredIrnTarget.irn || ''}|DOC:${registeredIrnTarget.invoiceNumber}|VAL:${registeredIrnTarget.totalAmount}`)
+                  }
+                  alt="Registered IRP B2B QR Code"
+                  style={{ width: '92px', height: '92px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', flexShrink: 0 }}
+                />
+                <div style={{ flex: 1, minWidth: 0, fontSize: '12px' }}>
+                  <div style={{ fontWeight: 700, color: '#065f46' }}>64-Char IRN Hash</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', wordBreak: 'break-all', marginTop: '3px', color: '#0f172a' }}>
+                    {registeredIrnTarget.irn}
+                  </div>
+                  <div style={{ marginTop: '6px', color: '#475569' }}>
+                    Ack No: <strong>{registeredIrnTarget.ackNo}</strong> · Date: <strong>{registeredIrnTarget.ackDate}</strong>
+                  </div>
+                  {registeredIrnTarget.ewbNumber && (
+                    <div style={{ marginTop: '4px', color: '#047857', fontWeight: 600 }}>
+                      Linked E-Way Bill: {registeredIrnTarget.ewbNumber} (Valid until {registeredIrnTarget.ewbValidUpto})
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" className="btn-secondary" onClick={() => handleViewJson(registeredIrnTarget)}>
+                <Download size={13} />
+                <span>View NIC JSON</span>
+              </button>
+              <button
+                type="button"
+                className="btn-lime"
+                onClick={() => {
+                  const inv = registeredIrnTarget;
+                  setRegisteredIrnTarget(null);
+                  setSelectedInvoiceForPrint(inv);
+                  setIsPrintInvoiceOpen(true);
+                }}
+              >
+                <Printer size={13} />
+                <span>Print Tax Invoice</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </NativeModalDialog>
     </div>
   );
 };

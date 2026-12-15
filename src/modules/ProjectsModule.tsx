@@ -35,6 +35,7 @@ import { FileAttachmentPicker, AttachedFileMeta, detectFileType } from '../compo
 import { useToast } from '../components/ui/ToastContext';
 import { CrmCalendarView, CrmCalendarEvent } from '../components/ui/CrmCalendarView';
 import { CrmDatePicker } from '../components/ui/CrmDatePicker';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 
 interface ProjectsModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -70,22 +71,23 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
   const [statusFilter, setStatusFilter] = useState<'all' | 'at-risk'>('all');
   const [showSavingsOnly, setShowSavingsOnly] = useState(false);
   const [selectedProjectForDetail, setSelectedProjectForDetail] = useState<Project | null>(null);
+  const [projectDetailInitialTab, setProjectDetailInitialTab] = useState<'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'billing'>('overview');
 
   // Kanban State (FR-012)
   const [tasks, setTasks] = useState<KanbanTask[]>(industrialStore.getKanbanTasks());
   const [isNewTaskOpen, setIsNewTaskOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskProj, setNewTaskProj] = useState('LGT-FAB-2026-018');
-  const [newTaskOwner, setNewTaskOwner] = useState('Raghavan S.');
+  const [newTaskProj, setNewTaskProj] = useState(() => industrialStore.getProjects()[0]?.code || '');
+  const [newTaskOwner, setNewTaskOwner] = useState(() => industrialStore.getCurrentUser()?.name || '');
   const [newTaskPriority, setNewTaskPriority] = useState<'Critical' | 'High' | 'Medium' | 'Low'>('High');
   const [newTaskPredecessor, setNewTaskPredecessor] = useState('');
-  const [newTaskDueDate, setNewTaskDueDate] = useState('2026-10-28');
+  const [newTaskDueDate, setNewTaskDueDate] = useState(() => new Date().toISOString().split('T')[0]);
 
   // Change Order State (FR-014)
   const [changeOrders, setChangeOrders] = useState<ScopeChangeOrder[]>(industrialStore.getScopeChangeOrders());
   const [isNewScoOpen, setIsNewScoOpen] = useState(false);
   const [newScoTitle, setNewScoTitle] = useState('');
-  const [newScoProj, setNewScoProj] = useState('LGT-FAB-2026-018');
+  const [newScoProj, setNewScoProj] = useState(() => industrialStore.getProjects()[0]?.code || '');
   const [newScoRef, setNewScoRef] = useState('');
   const [newScoCost, setNewScoCost] = useState(150000);
   const [newScoDays, setNewScoDays] = useState(5);
@@ -94,7 +96,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
   const [vaultDocs, setVaultDocs] = useState<EngineeringDocument[]>(industrialStore.getVaultDocs());
   const [isNewDocOpen, setIsNewDocOpen] = useState(false);
   const [newDocTitle, setNewDocTitle] = useState('');
-  const [newDocProj, setNewDocProj] = useState('LGT-FAB-2026-018');
+  const [newDocProj, setNewDocProj] = useState(() => industrialStore.getProjects()[0]?.code || '');
   const [newDocCategory, setNewDocCategory] = useState<EngineeringDocument['category']>('CAD Drawing');
   const [newDocRev, setNewDocRev] = useState('Rev A');
   const [newVaultAttachedFile, setNewVaultAttachedFile] = useState<AttachedFileMeta | null>(null);
@@ -110,12 +112,12 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
 
   const [currentRole, setCurrentRole] = useState(industrialStore.getCurrentRole());
   const policy = getRolePolicy(currentRole);
-  const allowedSubTabs = getAllowedSubTabs(currentRole, 'projects') || ['cockpit', 'kanban', 'calendar', 'change-orders', 'vault'];
+  const allowedSubTabs = getAllowedSubTabs(currentRole, 'projects') || ['cockpit', 'kanban', 'gantt', 'calendar', 'change-orders', 'vault'];
 
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
       const nextRole = industrialStore.getCurrentRole();
-      const nextAllowed = getAllowedSubTabs(nextRole, 'projects') || ['cockpit', 'kanban', 'calendar', 'change-orders', 'vault'];
+      const nextAllowed = getAllowedSubTabs(nextRole, 'projects') || ['cockpit', 'kanban', 'gantt', 'calendar', 'change-orders', 'vault'];
       setCurrentRole(nextRole);
       setViewMode(prev => (nextAllowed.includes(prev) ? prev : 'cockpit'));
       setProjects(industrialStore.getProjects());
@@ -129,25 +131,52 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
   // Deep-link handling from Command Palette, Sales, Inbox, or Dashboard
   useEffect(() => {
     if (!navIntent) return;
-    if (navIntent.subTab === 'cockpit' || navIntent.subTab === 'kanban' || navIntent.subTab === 'gantt' || navIntent.subTab === 'calendar' || navIntent.subTab === 'change-orders' || navIntent.subTab === 'vault') {
-      setViewMode(navIntent.subTab);
+    const requestedSubTab =
+      navIntent.subTab === 'cockpit' ||
+      navIntent.subTab === 'kanban' ||
+      navIntent.subTab === 'gantt' ||
+      navIntent.subTab === 'calendar' ||
+      navIntent.subTab === 'change-orders' ||
+      navIntent.subTab === 'vault'
+        ? navIntent.subTab
+        : undefined;
+
+    if (requestedSubTab) {
+      setViewMode(requestedSubTab);
     }
     if (navIntent.statusFilter === 'at-risk' || navIntent.statusFilter === 'all') {
       setStatusFilter(navIntent.statusFilter);
-      setViewMode('cockpit');
+      if (!requestedSubTab) {
+        setViewMode('cockpit');
+      }
     }
     if (navIntent.projectCode) {
       const targetProj = industrialStore.getProjects().find(
         p => p.code === navIntent.projectCode || p.id === navIntent.projectCode
       );
       if (targetProj) {
-        if (navIntent.subTab === 'gantt') {
+        if (requestedSubTab === 'gantt') {
           setViewMode('gantt');
           setSelectedGanttProjectId(targetProj.id);
+        } else if (requestedSubTab && requestedSubTab !== 'cockpit') {
+          setViewMode(requestedSubTab);
         } else {
           setViewMode('cockpit');
+          setProjectDetailInitialTab(navIntent.modalTab || 'overview');
           setSelectedProjectForDetail(targetProj);
         }
+      }
+    }
+    if (navIntent.openCreateModal) {
+      if (requestedSubTab === 'change-orders') {
+        setViewMode('change-orders');
+        setIsNewScoOpen(true);
+      } else if (requestedSubTab === 'vault') {
+        setViewMode('vault');
+        setIsNewDocOpen(true);
+      } else {
+        setViewMode('kanban');
+        setIsNewTaskOpen(true);
       }
     }
     onClearIntent?.();
@@ -212,23 +241,22 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
     setBlockerAttachedFile(null);
   };
 
-  // Advance Milestone (persisted via industrialStore stage progression engine)
+  // Post-advance refresh & Finance invoicing prompt (Stage advance already executed inside ProjectDetailModal)
   const handleAdvanceMilestone = async (proj: Project) => {
-    const result = industrialStore.advanceProjectStage(proj.id);
-    setProjects(industrialStore.getProjects());
+    const updatedList = industrialStore.getProjects();
+    setProjects(updatedList);
+    const liveProj = updatedList.find(p => p.id === proj.id) || proj;
 
-    if (result.success) {
-      showToast(`Milestone verified for ${proj.code} (${result.newMilestone} • ${result.progress}%).`, 'success');
-      if (result.progress >= 50 && onNavigateToTab && canAccessTab(currentRole, 'finance')) {
-        const goFinance = await confirmAction({
-          title: 'Milestone Verified — Check Invoicing?',
-          message: `Stage "${result.newMilestone}" (${result.progress}%) is verified for ${proj.code}. Would you like to open Finance & Cost Control to check customer milestone invoicing?`,
-          confirmLabel: 'Open Finance',
-          cancelLabel: 'Stay Here'
-        });
-        if (goFinance) {
-          onNavigateToTab({ tab: 'finance', subTab: 'invoices', projectCode: proj.code });
-        }
+    showToast(`Milestone verified for ${liveProj.code} (${liveProj.currentMilestone} • ${liveProj.progressPercent}%).`, 'success');
+    if (liveProj.progressPercent >= 50 && onNavigateToTab && canAccessTab(currentRole, 'finance')) {
+      const goFinance = await confirmAction({
+        title: 'Milestone Verified — Check Invoicing?',
+        message: `Stage "${liveProj.currentMilestone}" (${liveProj.progressPercent}%) is verified for ${liveProj.code}. Would you like to open Finance & Cost Control to check customer milestone invoicing?`,
+        confirmLabel: 'Open Finance',
+        cancelLabel: 'Stay Here'
+      });
+      if (goFinance) {
+        onNavigateToTab({ tab: 'finance', subTab: 'invoices', projectCode: liveProj.code });
       }
     }
   };
@@ -276,27 +304,29 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
     showToast(`Task ${newTask.taskCode} added to Kanban board.`, 'success');
   };
 
-  // Change Orders: Create and auto-expand baseline budget
+  // Change Orders: Create & route for Director approval unless Director initiated directly
   const handleCreateSco = () => {
-    if (!newScoTitle || !newScoRef) {
+    if (!newScoTitle.trim() || !newScoRef.trim()) {
       showToast('Scope Change title and Customer Authorization Reference are mandatory.', 'warning');
       return;
     }
 
-    const newSco: ScopeChangeOrder = {
-      id: `sco-${Date.now()}`,
-      scoNumber: `LGT-SCO-2026-00${changeOrders.length + 1}`,
+    const actor = industrialStore.getCurrentUser()?.name || 'Project Manager';
+    const createdSco = industrialStore.addScopeChangeOrder({
       projectCode: newScoProj,
-      title: newScoTitle,
-      customerApprovalRef: newScoRef,
-      costImpact: newScoCost,
-      scheduleDaysImpact: newScoDays,
-      submittedBy: 'Kavita Menon (Project Lead)',
-      status: 'Approved & Applied',
-      date: new Date().toISOString().split('T')[0]
-    };
+      title: newScoTitle.trim(),
+      customerApprovalRef: newScoRef.trim(),
+      costImpact: Number(newScoCost) || 0,
+      scheduleDaysImpact: Number(newScoDays) || 0,
+      submittedBy: actor
+    });
 
-    industrialStore.addScopeChangeOrder(newSco);
+    showToast(
+      createdSco.status === 'Approved & Applied'
+        ? `Scope Change Order ${createdSco.scoNumber} approved & baseline updated.`
+        : `Scope Change Order ${createdSco.scoNumber} submitted for Director approval.`,
+      createdSco.status === 'Approved & Applied' ? 'success' : 'info'
+    );
 
     setIsNewScoOpen(false);
     setNewScoTitle('');
@@ -1314,7 +1344,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
                       <div style={{ fontWeight: 600 }}>+{sco.scheduleDaysImpact} Working Days</div>
                     </td>
                     <td>
-                      <span className="status-pill completed">
+                      <span className={`status-pill ${sco.status === 'Approved & Applied' ? 'completed' : sco.status === 'Rejected' ? 'blocked' : 'warning'}`}>
                         {sco.status}
                       </span>
                     </td>
@@ -1411,11 +1441,18 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
       )}
 
       {/* Blocker Modal */}
-      {blockerModalProj && (
-        <div className="modal-backdrop" onClick={() => setBlockerModalProj(null)}>
-          <div className="modal-card" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={Boolean(blockerModalProj)}
+        onClose={() => setBlockerModalProj(null)}
+        ariaLabelledBy="proj-blocker-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '480px', width: '94vw', padding: 0 }}
+      >
+        {blockerModalProj && (
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
             <div className="modal-header">
-              <h3>Report Site Blocker for {blockerModalProj.code}</h3>
+              <h1 id="proj-blocker-dialog-title">Report Site Blocker for {blockerModalProj.code}</h1>
+              <button type="button" className="modal-close-btn" aria-label="Close blocker dialog" onClick={() => setBlockerModalProj(null)}>×</button>
             </div>
             <div className="modal-body">
               <div className="form-group">
@@ -1445,23 +1482,29 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setBlockerModalProj(null)}>
+              <button type="button" className="btn-secondary" onClick={() => setBlockerModalProj(null)}>
                 Cancel
               </button>
-              <button className="btn-danger" onClick={handleLogBlocker}>
+              <button type="button" className="btn-danger" onClick={handleLogBlocker}>
                 Log Blocker & Escalate
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
 
       {/* New Task with Dependency Modal */}
-      {isNewTaskOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewTaskOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '520px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isNewTaskOpen}
+        onClose={() => setIsNewTaskOpen(false)}
+        ariaLabelledBy="proj-task-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '520px', width: '94vw', padding: 0 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh', overflowY: 'auto' }}>
             <div className="modal-header">
-              <h3>Create Task with Predecessor Dependency</h3>
+              <h1 id="proj-task-dialog-title">Create Task with Predecessor Dependency</h1>
+              <button type="button" className="modal-close-btn" aria-label="Close task dialog" onClick={() => setIsNewTaskOpen(false)}>×</button>
             </div>
             <div className="modal-body">
               <div className="form-group">
@@ -1517,24 +1560,29 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsNewTaskOpen(false)}>Cancel</button>
-              <button className="btn-lime" onClick={handleCreateTask}>Add to Kanban</button>
+              <button type="button" className="btn-secondary" onClick={() => setIsNewTaskOpen(false)}>Cancel</button>
+              <button type="button" className="btn-lime" onClick={handleCreateTask}>Add to Kanban</button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
 
       {/* New Scope Change Order Modal */}
-      {isNewScoOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewScoOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '540px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isNewScoOpen}
+        onClose={() => setIsNewScoOpen(false)}
+        ariaLabelledBy="proj-sco-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '540px', width: '94vw', padding: 0 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh', overflowY: 'auto' }}>
             <div className="modal-header">
               <div>
-                <h3>Raise Scope Change Order (SCO)</h3>
+                <h1 id="proj-sco-dialog-title">Raise Scope Change Order (SCO)</h1>
                 <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                   Officially expands approved budget and schedule baseline with client authorization
                 </span>
               </div>
+              <button type="button" className="modal-close-btn" aria-label="Close scope change dialog" onClick={() => setIsNewScoOpen(false)}>×</button>
             </div>
             <div className="modal-body">
               <div className="form-group">
@@ -1594,19 +1642,24 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsNewScoOpen(false)}>Cancel</button>
-              <button className="btn-lime" onClick={handleCreateSco}>Apply Scope Change</button>
+              <button type="button" className="btn-secondary" onClick={() => setIsNewScoOpen(false)}>Cancel</button>
+              <button type="button" className="btn-lime" onClick={handleCreateSco}>Apply Scope Change</button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
 
       {/* New Document Modal */}
-      {isNewDocOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewDocOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isNewDocOpen}
+        onClose={() => setIsNewDocOpen(false)}
+        ariaLabelledBy="proj-doc-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '480px', width: '94vw', padding: 0 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh', overflowY: 'auto' }}>
             <div className="modal-header">
-              <h3>Upload Technical Document to Vault</h3>
+              <h1 id="proj-doc-dialog-title">Upload Technical Document to Vault</h1>
+              <button type="button" className="modal-close-btn" aria-label="Close vault upload dialog" onClick={() => setIsNewDocOpen(false)}>×</button>
             </div>
             <div className="modal-body">
               <div className="form-group">
@@ -1662,18 +1715,21 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onNavigateToTab,
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsNewDocOpen(false)}>Cancel</button>
-              <button className="btn-lime" onClick={handleUploadDoc}>Save to Vault</button>
+              <button type="button" className="btn-secondary" onClick={() => setIsNewDocOpen(false)}>Cancel</button>
+              <button type="button" className="btn-lime" onClick={handleUploadDoc}>Save to Vault</button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
 
       {/* Project 360° Detail Modal */}
       {selectedProjectForDetail && (
         <ProjectDetailModal
           project={selectedProjectForDetail}
-          onClose={() => setSelectedProjectForDetail(null)}
+          defaultTab={projectDetailInitialTab}
+          onClose={() => {
+            setSelectedProjectForDetail(null);
+            setProjectDetailInitialTab('overview');
+          }}
           onNavigateToTab={onNavigateToTab}
           onAdvanceMilestone={handleAdvanceMilestone}
         />

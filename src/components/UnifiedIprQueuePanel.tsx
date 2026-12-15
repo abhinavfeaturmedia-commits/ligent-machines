@@ -23,6 +23,9 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
   const projects = industrialStore.getProjects();
   const suppliers = industrialStore.getSuppliers();
   const users = industrialStore.getUsers();
+  const currentRole = industrialStore.getCurrentRole();
+  const canLogVendorInvoice = ['Director', 'Procurement Officer', 'Project Manager', 'Finance Lead'].includes(currentRole);
+  const canVerifyAndPayIpr = ['Director', 'Finance Lead'].includes(currentRole);
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | InternalPurchaseRequest['status']>('ALL');
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -30,6 +33,10 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
   // Raise IPR quick dialog
   const [isRaiseOpen, setIsRaiseOpen] = useState(false);
   const [projId, setProjId] = useState(projects[0]?.id || '');
+  const [poLineItemId, setPoLineItemId] = useState('');
+  const [milestoneId, setMilestoneId] = useState('');
+  const [taskId, setTaskId] = useState('');
+  const [responsiblePerson, setResponsiblePerson] = useState(projects[0]?.owner.split('(')[0].trim() || '');
   const [category, setCategory] = useState<IprCategory>('Material');
   const [description, setDescription] = useState('');
   const [qty, setQty] = useState(1);
@@ -59,12 +66,16 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
   const [paidAmt, setPaidAmt] = useState(0);
 
   const selectedProj = projects.find(p => p.id === projId || p.code === projId);
+  const effectiveOwner = responsiblePerson || selectedProj?.owner.split('(')[0].trim() || users[0]?.name || 'Project Manager';
   const impact = selectedProj
     ? industrialStore.evaluateIprSpendImpact({
         projectIdOrCode: selectedProj.id,
         estimatedTotal: (Number(qty) || 0) * (Number(rate) || 0),
+        poLineItemId: poLineItemId || undefined,
+        milestoneId: milestoneId || undefined,
+        taskId: taskId || undefined,
         department: selectedProj.vertical,
-        responsiblePerson: selectedProj.owner.split('(')[0].trim(),
+        responsiblePerson: effectiveOwner,
       })
     : null;
 
@@ -84,8 +95,11 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
     if (!selectedProj) return;
     const res = industrialStore.createIpr({
       projectIdOrCode: selectedProj.id,
+      poLineItemId: poLineItemId || undefined,
+      milestoneId: milestoneId || undefined,
+      taskId: taskId || undefined,
       department: selectedProj.vertical,
-      responsiblePerson: selectedProj.owner.split('(')[0].trim() || users[0]?.name || 'Project Manager',
+      responsiblePerson: effectiveOwner,
       category,
       description: description.trim(),
       qty: Number(qty),
@@ -262,7 +276,7 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
                   </span>
                 </td>
                 <td style={{ textAlign: 'right' }}>
-                  {ipr.status === 'Approved' && (
+                  {ipr.status === 'Approved' && canLogVendorInvoice && (
                     <button
                       type="button"
                       className="btn-secondary"
@@ -281,7 +295,7 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
                       <Receipt size={12} /> Log Purchase Invoice
                     </button>
                   )}
-                  {ipr.status === 'Procured - Invoice Pending Verification' && (
+                  {ipr.status === 'Procured - Invoice Pending Verification' && canVerifyAndPayIpr && (
                     <button
                       type="button"
                       className="btn-lime"
@@ -320,7 +334,20 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <div>
                 <label htmlFor="u-proj" className="form-label">Project *</label>
-                <select id="u-proj" className="form-select" value={projId} onChange={e => setProjId(e.target.value)}>
+                <select
+                  id="u-proj"
+                  className="form-select"
+                  value={projId}
+                  onChange={e => {
+                    const nextId = e.target.value;
+                    setProjId(nextId);
+                    setPoLineItemId('');
+                    setMilestoneId('');
+                    setTaskId('');
+                    const p = projects.find(pr => pr.id === nextId);
+                    if (p) setResponsiblePerson(p.owner.split('(')[0].trim());
+                  }}
+                >
                   {projects.map(p => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
                 </select>
               </div>
@@ -333,6 +360,51 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
                   <option value="Manpower">Manpower</option>
                   <option value="Other Project Expense">Other Project Expense</option>
                 </select>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div>
+                <label htmlFor="u-po-line" className="form-label">PO Line Item</label>
+                <select id="u-po-line" className="form-select" value={poLineItemId} onChange={e => setPoLineItemId(e.target.value)}>
+                  <option value="">General Project Cost</option>
+                  {(selectedProj?.poLineItems || []).map(l => (
+                    <option key={l.id} value={l.id}>#{l.lineNumber} {l.description}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="u-ms" className="form-label">Milestone</label>
+                <select id="u-ms" className="form-select" value={milestoneId} onChange={e => { setMilestoneId(e.target.value); setTaskId(''); }}>
+                  <option value="">General / Cross-Milestone</option>
+                  {(selectedProj?.milestones || []).map(m => (
+                    <option key={m.id} value={m.id}>{m.title}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="u-task" className="form-label">Task</label>
+                <select id="u-task" className="form-select" value={taskId} onChange={e => setTaskId(e.target.value)}>
+                  <option value="">Any / Unlinked Task</option>
+                  {(selectedProj?.planTasks || [])
+                    .filter(t => !milestoneId || t.milestoneId === milestoneId)
+                    .map(t => (
+                      <option key={t.id} value={t.id}>{t.title}</option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="u-owner" className="form-label">Responsible Owner *</label>
+                <input
+                  id="u-owner"
+                  list="u-owner-list"
+                  required
+                  className="form-input"
+                  value={effectiveOwner}
+                  onChange={e => setResponsiblePerson(e.target.value)}
+                />
+                <datalist id="u-owner-list">
+                  {users.map(u => <option key={u.id} value={u.name} />)}
+                </datalist>
               </div>
             </div>
             <div>
@@ -374,8 +446,8 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
                 <div><label className="form-label">Vendor GSTIN</label><input className="form-input" value={vendorGstin} onChange={e => setVendorGstin(e.target.value)} /></div>
                 <div><label className="form-label">Purchase Invoice No *</label><input required className="form-input" value={invNo} onChange={e => setInvNo(e.target.value)} /></div>
                 <div><label className="form-label">Invoice Date *</label><CrmDatePicker required align="end" aria-label="Invoice Date" value={invDate} onChange={setInvDate} /></div>
-                <div><label className="form-label">Taxable Cost (₹) *</label><input required type="number" className="form-input tabular-nums" value={actualCost} onChange={e => setActualCost(Number(e.target.value))} /></div>
-                <div><label className="form-label">GST Tax (₹)</label><input type="number" className="form-input tabular-nums" value={taxAmount} onChange={e => setTaxAmount(Number(e.target.value))} /></div>
+                <div><label className="form-label">Taxable Cost (₹) *</label><input required type="number" min={1} className="form-input tabular-nums" value={actualCost} onChange={e => setActualCost(Number(e.target.value))} /></div>
+                <div><label className="form-label">GST Tax (₹)</label><input type="number" min={0} className="form-input tabular-nums" value={taxAmount} onChange={e => setTaxAmount(Number(e.target.value))} /></div>
               </div>
               <FileUploadDropzone value={invDoc} onFileSelected={setInvDoc} onClear={() => setInvDoc(null)} title="Attach vendor invoice copy" />
             </div>
@@ -405,7 +477,7 @@ export const UnifiedIprQueuePanel: React.FC<UnifiedIprQueuePanelProps> = ({ mode
                 </div>
               </div>
               <div><label className="form-label">Transaction / UTR Reference *</label><input required className="form-input" value={txnRef} onChange={e => setTxnRef(e.target.value)} /></div>
-              <div><label className="form-label">Paid Amount (₹) *</label><input required type="number" className="form-input tabular-nums" value={paidAmt} onChange={e => setPaidAmt(Number(e.target.value))} /></div>
+              <div><label className="form-label">Paid Amount (₹) *</label><input required type="number" min={1} max={payTarget.procurementRecord?.totalInvoiceAmount ?? payTarget.estimatedTotal} className="form-input tabular-nums" value={paidAmt} onChange={e => setPaidAmt(Number(e.target.value))} /></div>
             </div>
             <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button type="button" className="btn-ghost" onClick={() => setPayTarget(null)}>Cancel</button>

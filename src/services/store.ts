@@ -71,7 +71,8 @@ import {
   PreProjectChecklistItem,
   ProjectClosureReport,
   ProjectPOLineItem,
-  QuotationLineItem
+  QuotationLineItem,
+  SupplierQuoteRecord
 } from '../types';
 import {
   backfillProjectPlanningHierarchy,
@@ -83,13 +84,22 @@ import {
 } from './projectWorkflowHelpers';
 import { computeMultiLevelBudgetSummary, evaluateSpendImpact } from './budgetEngine';
 import { buildProjectClosureReport } from './closureReportEngine';
+import { canRoleAuthorizeApproval } from './rbac';
 import { saveWorkspaceState, type WorkspaceLoadResponse } from './authClient';
+import { PUBLIC_MACHINE_CATALOG, setPublicMachineCatalog } from '../data/machineCatalog';
 import {
   computeDocumentTaxSummary,
   extractPanFromGstin,
   formatTimestampDDMMYYYYHHMMSS,
+  isStatutoryTaxInvoice,
   resolveGstStateInfo
 } from '../utils/documentFormatting';
+import {
+  addDaysToIso,
+  getTodayIso,
+  MONTH_NAMES_SHORT,
+  shiftYearMonth
+} from '../utils/plainDate';
 
 export const DEFAULT_KICKOFF_GATE_GROUPS: KickoffGateGroup[] = [
   {
@@ -218,431 +228,6 @@ export const BUSINESS_UNITS: BusinessUnit[] = [
     badgeText: '#7e22ce',
     headOfBusiness: 'Raghavan S. (Shop Lead)',
     activeEmployeeCount: 11
-  }
-];
-
-export const INITIAL_USERS: UserProfile[] = [
-  {
-    id: 'usr-1',
-    name: 'Andrew Forbat',
-    role: 'Director',
-    assignedBusiness: 'ALL',
-    email: 'a.forbat@ligentmachines.com',
-    avatar: 'AF',
-    designation: 'Managing Director (Executive Group Head)'
-  },
-  {
-    id: 'usr-2',
-    name: 'Naresh G.',
-    role: 'Project Manager',
-    assignedBusiness: 'Civil Construction',
-    email: 'naresh.civil@ligentmachines.com',
-    avatar: 'NG',
-    designation: 'Civil Construction Lead'
-  },
-  {
-    id: 'usr-3',
-    name: 'Deepak Varma',
-    role: 'Shop Supervisor',
-    assignedBusiness: 'Machine Shop',
-    email: 'deepak.cnc@ligentmachines.com',
-    avatar: 'DV',
-    designation: 'Machine Shop & CNC Lead'
-  },
-  {
-    id: 'usr-4',
-    name: 'Kavita Menon',
-    role: 'Project Manager',
-    assignedBusiness: 'Fabrication',
-    email: 'kavita.m@ligentmachines.com',
-    avatar: 'KM',
-    designation: 'Heavy Fabrication Lead'
-  },
-  {
-    id: 'usr-5',
-    name: 'Raghavan S.',
-    role: 'Shop Supervisor',
-    assignedBusiness: 'Machine Repair & Selling',
-    email: 'raghavan.s@ligentmachines.com',
-    avatar: 'RS',
-    designation: 'Machine Repair Workshop Lead'
-  },
-  {
-    id: 'usr-6',
-    name: 'Gururaj P.',
-    role: 'Storekeeper',
-    assignedBusiness: 'Fabrication',
-    email: 'stores.peenya@ligentmachines.com',
-    avatar: 'GP',
-    designation: 'Central Yard & Inventory In-Charge'
-  },
-  {
-    id: 'usr-7',
-    name: 'Gopal Iyer',
-    role: 'Procurement Officer',
-    assignedBusiness: 'Machine Shop',
-    email: 'gopal.procure@ligentmachines.com',
-    avatar: 'GI',
-    designation: 'Procurement & Vendor Officer'
-  },
-  {
-    id: 'usr-8',
-    name: 'Meera Deshmukh',
-    role: 'Finance Lead',
-    assignedBusiness: 'ALL',
-    email: 'meera.finance@ligentmachines.com',
-    avatar: 'MD',
-    designation: 'Group Finance & Accounts Controller'
-  },
-  {
-    id: 'usr-9',
-    name: 'Anand Kumar',
-    role: 'Sales Lead',
-    assignedBusiness: 'ALL',
-    email: 'anand.sales@ligentmachines.com',
-    avatar: 'AK',
-    designation: 'Commercial & BD Lead'
-  },
-  {
-    id: 'usr-10',
-    name: 'Vikram Sethi',
-    role: 'Admin',
-    assignedBusiness: 'ALL',
-    email: 'admin.it@ligentmachines.com',
-    avatar: 'VS',
-    designation: 'System & Governance Administrator'
-  }
-];
-
-// Initial Mock Master Data
-const INITIAL_LEADS: Lead[] = [
-  {
-    id: 'lead-1',
-    companyName: 'Larsen & Toubro Heavy Engineering',
-    contactPerson: 'K. Rajasekaran',
-    email: 'k.rajasekaran@lntheavy.com',
-    phone: '+91 98450 12890',
-    vertical: 'Fabrication',
-    estimatedValue: 4800000,
-    stage: 'Quotation Sent',
-    owner: 'Anand Kumar (Commercial & BD Lead)',
-    assignedTo: [
-      'Anand Kumar (Commercial & BD Lead)',
-      'Kavita Menon (Heavy Fabrication Lead)',
-      'Gopal Iyer (Procurement Officer)'
-    ],
-    nextActionDate: '2026-10-24',
-    notes: 'Requires 40mm boiler grade structural steel fabrication and ultrasonic testing.',
-    rfqNumber: 'RFQ-LNT-2026-049',
-    rfqTitle: '40mm Boiler Shell Fabrication & Submerged Arc Welding',
-    technicalScope: 'SA-516 Gr 70 boiler plate rolling, 100% radiographic weld testing, NACE MR0175 compliance.',
-    targetDeliveryDate: '2026-11-20',
-    priority: 'Critical',
-    leadSource: 'Industrial Tender / GeM',
-    drawingRef: 'DRW-LNT-BOILER-REV3.dwg',
-    location: 'Vadodara Heavy Plant',
-    linkedQuotationId: 'qt-102',
-    linkedQuotationNumber: 'LGT-QT-2026-049',
-    activityLogs: [
-      { id: 'act-1', timestamp: '2026-10-21 11:30', user: 'Anand Kumar', text: 'Initial RFQ inquiry ingested from GeM Tender portal with technical drawings.', type: 'note' },
-      { id: 'act-2', timestamp: '2026-10-22 14:15', user: 'Kavita Menon', text: 'Engineering review completed. SA-516 Gr 70 boiler plate availability verified in Peenya stock.', type: 'call' },
-      { id: 'act-3', timestamp: '2026-10-23 16:45', user: 'Anand Kumar', text: 'Formal Commercial Quotation LGT-QT-2026-049 sent to Mr. K. Rajasekaran for client evaluation.', type: 'quote' }
-    ]
-  },
-  {
-    id: 'lead-2',
-    companyName: 'BEML Mining Equipment Division',
-    contactPerson: 'S. Ramanathan',
-    email: 's.ramanathan@beml.gov.in',
-    phone: '+91 94481 44521',
-    vertical: 'Machine Repair & Selling',
-    estimatedValue: 2400000,
-    stage: 'Won',
-    owner: 'Anand Kumar (Commercial & BD Lead)',
-    assignedTo: [
-      'Anand Kumar (Commercial & BD Lead)',
-      'Raghavan S. (Machine Repair Workshop Lead)'
-    ],
-    nextActionDate: '2026-10-22',
-    notes: '24-month warranty terms confirmed for rebuilt CAT 988K transmission gearboxes.',
-    rfqNumber: 'RFQ-BEML-2026-042',
-    rfqTitle: 'CAT 988K Loader Transmission Overhaul & Dyno Bench Balancing',
-    technicalScope: 'Complete planetary gearbox teardown, replacement of hardened spline shafts, dynamic load balancing.',
-    targetDeliveryDate: '2026-10-22',
-    priority: 'Critical',
-    leadSource: 'Existing Client Maintenance Contract',
-    drawingRef: 'BEML-CAT-TR-042.pdf',
-    location: 'Bengaluru Mining Complex',
-    linkedQuotationId: 'qt-101',
-    linkedQuotationNumber: 'LGT-QT-2026-042',
-    linkedPoNumber: 'PO-BEML-2026-441',
-    convertedProjectCode: 'LGT-REP-2026-042'
-  },
-  {
-    id: 'lead-3',
-    companyName: 'Tata Projects Industrial Infra',
-    contactPerson: 'Vikram Joshi',
-    email: 'vjoshi@tataprojects.com',
-    phone: '+91 97230 89110',
-    vertical: 'Civil Construction',
-    estimatedValue: 7200000,
-    stage: 'RFQ Received',
-    owner: 'Pooja Verma (Sales)',
-    assignedTo: [
-      'Pooja Verma (Sales)',
-      'Naresh G. (Civil Construction Lead)',
-      'Gopal Iyer (Procurement Officer)'
-    ],
-    nextActionDate: '2026-10-26',
-    notes: 'Heavy equipment foundation bed and seismic vibration dampening pits.',
-    rfqNumber: 'RFQ-TATA-2026-081',
-    rfqTitle: 'Heavy Machine Foundation Bed & Bilz Vibration Dampening Pits',
-    technicalScope: 'M35 grade mass concreting, Fe500D rebar cage, Bilz vibration isolators, precision laser alignment.',
-    targetDeliveryDate: '2026-11-28',
-    priority: 'High',
-    leadSource: 'Direct Enterprise Inbound',
-    drawingRef: 'CIV-TATA-FOUNDATION-081.dwg',
-    location: 'Jamshedpur Infra Site'
-  },
-  {
-    id: 'lead-4',
-    companyName: 'Bharat Forge Precision Hub',
-    contactPerson: 'Manoj Shinde',
-    email: 'm.shinde@bharatforge.com',
-    phone: '+91 98220 54100',
-    vertical: 'Machine Shop',
-    estimatedValue: 1850000,
-    stage: 'New',
-    owner: 'Anand Kumar (Commercial & BD Lead)',
-    assignedTo: [
-      'Anand Kumar (Commercial & BD Lead)',
-      'Deepak Varma (Machine Shop & CNC Lead)'
-    ],
-    nextActionDate: '2026-10-21',
-    notes: 'Batch CNC 5-axis profile milling for aerospace grade alloy test coupons.',
-    rfqNumber: 'RFQ-BFP-2026-112',
-    rfqTitle: '5-Axis CNC Profile Milling of Aerospace Alloy Impeller Coupons',
-    technicalScope: 'Inconel 718 aerospace alloy precision machining, surface finish Ra < 0.4um, CMM inspection report.',
-    targetDeliveryDate: '2026-11-15',
-    priority: 'Medium',
-    leadSource: 'Trade Expo Inbound',
-    drawingRef: 'CNC-BFP-IMPELLER-A1.step',
-    location: 'Pune Precision Unit'
-  },
-  {
-    id: 'lead-5',
-    companyName: 'HAL Aerospace Propulsion Division',
-    contactPerson: 'Wg Cdr S. Nair',
-    email: 'snair@hal-india.co.in',
-    phone: '+91 94808 11200',
-    vertical: 'Machine Shop',
-    estimatedValue: 3400000,
-    stage: 'Contacted',
-    owner: 'Deepak Varma (Machine Shop & CNC Lead)',
-    assignedTo: [
-      'Deepak Varma (Machine Shop & CNC Lead)',
-      'Anand Kumar (Commercial & BD Lead)',
-      'Andrew Forbat (Director)'
-    ],
-    nextActionDate: '2026-10-28',
-    notes: 'Wire-EDM and high-speed CNC turning for titanium aero-engine turbine housing.',
-    rfqNumber: 'RFQ-HAL-2026-015',
-    rfqTitle: 'Titanium Aero-Engine Housing Wire-EDM & Finish Boring',
-    technicalScope: 'Ti-6Al-4V Grade 5 titanium wire-EDM profiling, AS9100D aerospace certification required.',
-    targetDeliveryDate: '2026-12-10',
-    priority: 'High',
-    leadSource: 'Defense / Aerospace Vendor Empanelment',
-    drawingRef: 'HAL-ENG-TI-HOUSING.dwg',
-    location: 'HAL Bengaluru Engine Div'
-  }
-];
-
-const INITIAL_QUOTATIONS: Quotation[] = [
-  {
-    id: 'qt-101',
-    quotationNumber: 'LGT-QT-2026-042',
-    leadId: 'lead-2',
-    customerName: 'BEML Mining Equipment Division',
-    contactPerson: 'S. Ramanathan',
-    vertical: 'Machine Repair & Selling',
-    revisionNumber: 2,
-    isCurrent: true,
-    status: 'Sent',
-    date: '2026-10-18',
-    validityDays: 30,
-    items: [
-      {
-        id: 'li-1',
-        description: 'Complete Transmission Overhaul & Dynamic Bench Balancing',
-        uom: 'Job',
-        qty: 1,
-        unitCost: 850000,
-        unitPrice: 1250000,
-        totalCost: 850000,
-        totalPrice: 1250000,
-        marginPercent: 32,
-        taxRate: 18
-      },
-      {
-        id: 'li-2',
-        description: 'Heavy Planetary Gearbox Replacement & Hardened Spline Shaft',
-        uom: 'Set',
-        qty: 2,
-        unitCost: 320000,
-        unitPrice: 475000,
-        totalCost: 640000,
-        totalPrice: 950000,
-        marginPercent: 32.6,
-        taxRate: 18
-      }
-    ],
-    subtotal: 2200000,
-    taxAmount: 396000,
-    totalAmount: 2596000,
-    totalCost: 1490000,
-    grossMarginPercent: 32.2,
-    discountPercent: 5,
-    paymentTerms: '30% Advance, 60% on Factory Acceptance Test, 10% on Commissioning',
-    deliveryWeeks: 4,
-    requiresCommercialApproval: false,
-    sentAt: '2026-10-18 16:30',
-    changeNote: 'Rev 2: Adjusted payment milestone terms per client procurement feedback.'
-  },
-  {
-    id: 'qt-kalashree-0004',
-    quotationNumber: 'LM-QTN-0004',
-    leadId: 'lead-kalashree',
-    customerName: 'Kalashree Automation andSystems',
-    contactPerson: 'Technical Director',
-    vertical: 'Machine Repair & Selling',
-    revisionNumber: 1,
-    isCurrent: true,
-    status: 'Approved',
-    date: '2026-10-20',
-    validityDays: 30,
-    items: [
-      {
-        id: 'li-k1',
-        description: 'FANUC MF SYSTEM APPROX COST (HSN 84592100)',
-        uom: 'NOS',
-        qty: 1,
-        unitCost: 1480000,
-        unitPrice: 1850000,
-        totalCost: 1480000,
-        totalPrice: 1850000,
-        marginPercent: 20.0,
-        taxRate: 18
-      },
-      {
-        id: 'li-k2',
-        description: 'LABOR CHARGES FOR MACHINE DEASSEMBLE AND ASSEMBLE (SAC 998717)',
-        uom: 'NOS',
-        qty: 1,
-        unitCost: 220000,
-        unitPrice: 365000,
-        totalCost: 220000,
-        totalPrice: 365000,
-        marginPercent: 39.7,
-        taxRate: 18
-      },
-      {
-        id: 'li-k3',
-        description: 'LABOR CHARGES OF ELECTRICAL PANEL & LOGIC DEVELOPMENT CHARGES (SAC 998717)',
-        uom: 'NOS',
-        qty: 1,
-        unitCost: 140000,
-        unitPrice: 250000,
-        totalCost: 140000,
-        totalPrice: 250000,
-        marginPercent: 44.0,
-        taxRate: 18
-      }
-    ],
-    subtotal: 2465000,
-    taxAmount: 443700,
-    totalAmount: 2908700,
-    totalCost: 1840000,
-    grossMarginPercent: 25.4,
-    discountPercent: 0,
-    paymentTerms: '30% Advance, 60% on FAT / CNC Integration, 10% on Commissioning',
-    deliveryWeeks: 6,
-    requiresCommercialApproval: false,
-    sentAt: '2026-10-20 11:45',
-    changeNote: 'Official proposal for FANUC 0i-MF CNC retrofit and electrical panel logic development.'
-  },
-  {
-    id: 'qt-100',
-    quotationNumber: 'LGT-QT-2026-042',
-    leadId: 'lead-2',
-    customerName: 'BEML Mining Equipment Division',
-    contactPerson: 'S. Ramanathan',
-    vertical: 'Machine Repair & Selling',
-    revisionNumber: 1,
-    isCurrent: false,
-    status: 'Draft',
-    date: '2026-10-14',
-    validityDays: 30,
-    items: [
-      {
-        id: 'li-01',
-        description: 'Complete Transmission Overhaul & Dynamic Bench Balancing',
-        uom: 'Job',
-        qty: 1,
-        unitCost: 850000,
-        unitPrice: 1350000,
-        totalCost: 850000,
-        totalPrice: 1350000,
-        marginPercent: 37,
-        taxRate: 18
-      }
-    ],
-    subtotal: 2350000,
-    taxAmount: 423000,
-    totalAmount: 2773000,
-    totalCost: 1490000,
-    grossMarginPercent: 36.5,
-    discountPercent: 0,
-    paymentTerms: '50% Advance, 50% on Delivery',
-    deliveryWeeks: 5,
-    requiresCommercialApproval: false,
-    changeNote: 'Initial draft.'
-  },
-  {
-    id: 'qt-102',
-    quotationNumber: 'LGT-QT-2026-049',
-    leadId: 'lead-1',
-    customerName: 'Larsen & Toubro Heavy Engineering',
-    contactPerson: 'K. Rajasekaran',
-    vertical: 'Fabrication',
-    revisionNumber: 1,
-    isCurrent: true,
-    status: 'Pending Approval',
-    date: '2026-10-19',
-    validityDays: 21,
-    items: [
-      {
-        id: 'li-3',
-        description: 'Boiler Shell 40mm Rolled Plates Fabrication & Full Penetration Welding',
-        uom: 'MT',
-        qty: 35,
-        unitCost: 95000,
-        unitPrice: 112000,
-        totalCost: 3325000,
-        totalPrice: 3920000,
-        marginPercent: 15.1,
-        taxRate: 18
-      }
-    ],
-    subtotal: 3920000,
-    taxAmount: 705600,
-    totalAmount: 4625600,
-    totalCost: 3325000,
-    grossMarginPercent: 15.1,
-    discountPercent: 12,
-    paymentTerms: '20% Advance, 70% against Proforma Invoice, 10% on Dispatch',
-    deliveryWeeks: 6,
-    approvalReason: 'Gross Margin (15.1%) is below the 20% vertical threshold, and discount is 12%.',
-    requiresCommercialApproval: true
   }
 ];
 
@@ -966,7 +551,7 @@ export function generateDefaultStages(
   const rawTemplates = (getStoredVerticalStageTemplates(vertical) as VerticalStageTemplateDef[]) || DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical] || [];
   const templates = rawTemplates.length > 0 ? rawTemplates : (DEFAULT_VERTICAL_STAGE_TEMPLATES[vertical] || []);
 
-  let activeIdx = 0;
+  let activeIdx = -1;
   if (isCompleted) {
     activeIdx = templates.length;
   } else if (currentMilestone) {
@@ -979,8 +564,8 @@ export function generateDefaultStages(
   const totalWeight = templates.reduce((acc, t) => acc + (t.budgetWeight || 20), 0) || 100;
 
   return templates.map((sd, sIdx) => {
-    const isPassed = sIdx < activeIdx;
-    const isActive = sIdx === activeIdx;
+    const isPassed = Boolean(isCompleted) || (activeIdx >= 0 && sIdx < activeIdx);
+    const isActive = !isCompleted && activeIdx >= 0 && sIdx === activeIdx;
     const stageStatus: 'Pending' | 'In Progress' | 'Completed' = isPassed ? 'Completed' : (isActive ? 'In Progress' : 'Pending');
 
     const weight = (sd.budgetWeight || 20) / totalWeight;
@@ -990,75 +575,24 @@ export function generateDefaultStages(
       stageBudget = Math.max(0, totalBudget - priorAllocated);
     }
 
-    let stageActual = 0;
-    let stageCommitted = 0;
-
-    if (isPassed) {
-      stageActual = Math.round(stageBudget * 0.94); // Performed within budget with 6% cost savings
-      stageCommitted = 0;
-    } else if (isActive) {
-      stageActual = Math.round(stageBudget * 0.45);
-      stageCommitted = Math.round(stageBudget * 0.22);
-    }
+    const stageActual = 0;
+    const stageCommitted = 0;
 
     const tasks: ProjectStageTask[] = sd.tasks.map((t, tIdx) => {
       const taskAssignee = t.assigneeRole ? (roleMap[t.assigneeRole] || tm1) : ((t as any).assignee || tm1);
-      let completed = false;
-      let completedBy: string | undefined = undefined;
-      let completedAt: string | undefined = undefined;
-
-      if (isPassed) {
-        completed = true;
-        completedBy = taskAssignee;
-        completedAt = '2026-10-15 14:00';
-      } else if (isActive) {
-        // Complete the first task or two if in progress to show live progress
-        if (tIdx < Math.ceil(sd.tasks.length / 2)) {
-          completed = true;
-          completedBy = taskAssignee;
-          completedAt = '2026-10-22 11:30';
-        }
-      }
+      const completed = isPassed;
+      const completedBy = isPassed ? taskAssignee : undefined;
+      const completedAt = isPassed ? '2026-10-15 14:00' : undefined;
 
       // Squad assignees: pair primary assignee with secondary team member
       const secondaryAssignee = taskAssignee === tm1 ? tm2 : (taskAssignee === tm2 ? tm3 : tm1);
       const squad = tIdx % 2 === 0 ? [taskAssignee, secondaryAssignee] : [taskAssignee];
 
-      // Schedule dates and proof requirements
-      let startDate = '2026-10-18';
-      let dueDate = '2026-10-25';
+      // Honest pending schedule dates and explicit proof requirements (zero fake proof files)
+      const startDate = '2026-12-01';
+      const dueDate = '2026-12-08';
       const proofRequired = (tIdx % 2 === 0) || isPassed;
-
-      if (isPassed) {
-        startDate = `2026-10-0${Math.min(9, sIdx * 2 + 1)}`;
-        dueDate = `2026-10-1${Math.min(5, sIdx * 2 + 4)}`;
-      } else if (isActive) {
-        if (completed) {
-          startDate = '2026-10-18';
-          dueDate = '2026-10-22';
-        } else if (tIdx === Math.ceil(sd.tasks.length / 2)) {
-          startDate = '2026-10-20';
-          dueDate = '2026-10-25'; // Past today (2026-10-27) -> Overdue (2d)
-        } else {
-          startDate = '2026-10-24';
-          dueDate = '2026-10-29'; // Due soon!
-        }
-      } else {
-        startDate = `2026-11-0${Math.min(9, (sIdx - activeIdx) * 4 + 1)}`;
-        dueDate = `2026-11-1${Math.min(9, (sIdx - activeIdx) * 4 + 5)}`;
-      }
-
-      let proofAttachments: TaskProofAttachment[] | undefined = undefined;
-      if (completed && proofRequired) {
-        proofAttachments = [{
-          id: `proof-${sIdx + 1}-${tIdx + 1}`,
-          name: `${t.title.split(' ')[0]}_Inspection_Report.pdf`,
-          type: 'report',
-          uploadedAt: completedAt || '2026-10-22 11:30',
-          uploadedBy: completedBy || taskAssignee,
-          size: '2.4 MB'
-        }];
-      }
+      const proofAttachments: TaskProofAttachment[] | undefined = undefined;
 
       return {
         id: `pst-${sIdx + 1}-${tIdx + 1}-${Math.floor(Math.random() * 1000)}`,
@@ -1093,828 +627,6 @@ export function generateDefaultStages(
   });
 }
 
-const INITIAL_PROJECTS: Project[] = [
-  {
-    id: 'proj-1',
-    code: 'LGT-FAB-2026-018',
-    name: 'Turbine Exhaust Casing Fabrication',
-    vertical: 'Fabrication',
-    customerName: 'Tata Projects Ltd.',
-    poNumber: 'PO-TATA-2026-904',
-    poValue: 4800000,
-    owner: 'Kavita Menon (Project Lead)',
-    status: 'Active',
-    startDate: '2026-09-01',
-    targetDate: '2026-11-30',
-    budgetApproved: 3800000,
-    expenseLimit: 3800000,
-    incentivePercentage: 20,
-    incentiveStatus: 'Draft',
-    actualCost: 1950000,
-    committedCost: 1120000,
-    forecastCost: 3680000,
-    progressPercent: 68,
-    currentMilestone: 'NDT Weld Inspection & Stress Relieving',
-    mainBlocker: 'Awaiting raw material certificate for 32mm structural plates from SAIL',
-    teamMembers: ['Kavita Menon (Plant Head)', 'D. Praveen (Welding Inspector)', 'R. Somesh (Fitter)']
-  },
-  {
-    id: 'proj-2',
-    code: 'LGT-REP-2026-042',
-    name: 'CAT 988K Heavy Loader Transmission Overhaul',
-    vertical: 'Machine Repair & Selling',
-    customerName: 'BEML Mining Equipment Division',
-    poNumber: 'PO-BEML-2026-441',
-    poValue: 1000000, // ₹10 Lakh Customer PO value (Benchmark Scenario)
-    owner: 'Raghavan S. (Shop Lead)',
-    status: 'Completed',
-    startDate: '2026-09-15',
-    targetDate: '2026-10-22',
-    budgetApproved: 800000,
-    expenseLimit: 800000, // ₹8 Lakh Director Expense Limit
-    incentivePercentage: 20, // 20% Director Incentive Rate
-    incentiveStatus: 'Claimed', // Claim submitted awaiting Director sign-off!
-    actualCost: 750000, // Finished at ₹7.5 Lakh -> ₹50,000 cost savings achieved!
-    committedCost: 0,
-    forecastCost: 750000,
-    progressPercent: 100,
-    currentMilestone: 'Commissioning & Dyno Testing Sign-off',
-    teamMembers: ['Raghavan S. (Plant Head)', 'Mahesh K. (Project Lead)', 'Vinod Rao (Assembly Tech)'],
-    incentiveDistribution: [
-      { role: 'Plant Head', name: 'Raghavan S.', sharePercent: 40, amount: 4000 },
-      { role: 'Project Lead', name: 'Mahesh K.', sharePercent: 30, amount: 3000 },
-      { role: 'Assembly Tech', name: 'Vinod Rao', sharePercent: 30, amount: 3000 }
-    ]
-  },
-  {
-    id: 'proj-3',
-    code: 'LGT-CIV-2026-009',
-    name: 'Heavy Machine Foundation & Vibrational Isolation Bed',
-    vertical: 'Civil Construction',
-    customerName: 'Jindal Steel & Power',
-    poNumber: 'PO-JSP-2026-118',
-    poValue: 6500000,
-    owner: 'Naresh G. (Civil Engg)',
-    status: 'Active',
-    startDate: '2026-08-10',
-    targetDate: '2026-11-15',
-    budgetApproved: 5200000,
-    expenseLimit: 5200000,
-    incentivePercentage: 20,
-    incentiveStatus: 'Draft',
-    actualCost: 2840000,
-    committedCost: 1850000,
-    forecastCost: 4980000,
-    progressPercent: 75,
-    currentMilestone: 'Heavy Grouting & Anchor Bolt Alignment',
-    teamMembers: ['Naresh G. (Plant Head)', 'Sunil Gowda (Site Engr)', 'L. Murthy (Foreman)']
-  },
-  {
-    id: 'proj-4',
-    code: 'LGT-MCH-2026-077',
-    name: 'Precision Aerospace Impeller Batch Machining',
-    vertical: 'Machine Shop',
-    customerName: 'Bharat Forge Precision Hub',
-    poNumber: 'PO-BFP-2026-782',
-    poValue: 2800000,
-    owner: 'Deepak Varma (Machinist Lead)',
-    status: 'Active',
-    startDate: '2026-10-01',
-    targetDate: '2026-11-20',
-    budgetApproved: 2200000,
-    expenseLimit: 2200000,
-    incentivePercentage: 20,
-    incentiveStatus: 'Draft',
-    actualCost: 1790000,
-    committedCost: 350000,
-    forecastCost: 2180000,
-    progressPercent: 88,
-    currentMilestone: '5-Axis CNC Profile Milling & CMM Inspection',
-    mainBlocker: 'CNC Machine 3 spindle bearing needs calibration check',
-    teamMembers: ['Deepak Varma (Plant Head)', 'C. Hemanth (CNC Operator)', 'S. Rekha (Quality)']
-  }
-];
-
-const INITIAL_INVENTORY: InventoryItem[] = [
-  {
-    id: 'inv-1',
-    code: 'MAT-STL-001',
-    name: 'Structural Steel I-Beam ISMB 400',
-    vertical: 'Fabrication',
-    category: 'Raw Material',
-    uom: 'Meters',
-    onHand: 140,
-    reserved: 40,
-    available: 100,
-    minThreshold: 30,
-    reorderQty: 80,
-    unitCost: 4800,
-    warehouseLocation: 'Peenya Yard - Bay A-1'
-  },
-  {
-    id: 'inv-2',
-    code: 'SP-BRG-22',
-    name: 'SKF Spherical Roller Bearing 22220 EK',
-    vertical: 'Machine Repair & Selling',
-    category: 'Spare Part',
-    uom: 'Nos',
-    onHand: 18,
-    reserved: 4,
-    available: 14,
-    minThreshold: 5,
-    reorderQty: 10,
-    unitCost: 14200,
-    warehouseLocation: 'Bangalore Central - Shelf B-3'
-  },
-  {
-    id: 'inv-3',
-    code: 'HYD-SEAL-80',
-    name: 'High-Pressure Hydraulic Piston Seal 80mm',
-    vertical: 'Machine Repair & Selling',
-    category: 'Spare Part',
-    uom: 'Sets',
-    onHand: 24,
-    reserved: 12,
-    available: 12,
-    minThreshold: 8,
-    reorderQty: 20,
-    unitCost: 3400,
-    warehouseLocation: 'Peenya Yard - Rack H-04'
-  },
-  {
-    id: 'inv-4',
-    code: 'CNC-SPD-BT40',
-    name: 'Precision CNC Milling Spindle Unit BT40',
-    vertical: 'Machine Shop',
-    category: 'Tooling',
-    uom: 'Nos',
-    onHand: 2,
-    reserved: 1,
-    available: 1,
-    minThreshold: 1,
-    reorderQty: 2,
-    unitCost: 185000,
-    warehouseLocation: 'Bangalore Central - Secure Tool Room'
-  },
-  {
-    id: 'inv-5',
-    code: 'WLD-ROD-7018',
-    name: 'E7018 Low Hydrogen Welding Electrodes',
-    vertical: 'Fabrication',
-    category: 'Consumable',
-    uom: 'Kg',
-    onHand: 450,
-    reserved: 150,
-    available: 300,
-    minThreshold: 100,
-    reorderQty: 250,
-    unitCost: 280,
-    warehouseLocation: 'Peenya Yard - Bay D Consumables'
-  },
-  {
-    id: 'inv-6',
-    code: 'CST-CEM-53',
-    name: 'UltraTech 53 Grade OPC Cement Bags',
-    vertical: 'Civil Construction',
-    category: 'Raw Material',
-    uom: 'Bags',
-    onHand: 600,
-    reserved: 200,
-    available: 400,
-    minThreshold: 150,
-    reorderQty: 300,
-    unitCost: 385,
-    warehouseLocation: 'Site Store - Whitefield Plant'
-  }
-];
-
-const INITIAL_STOCK_MOVEMENTS: StockMovement[] = [
-  {
-    id: 'sm-1',
-    timestamp: '2026-10-19 09:12',
-    itemId: 'inv-5',
-    itemCode: 'WLD-ROD-7018',
-    itemName: 'E7018 Low Hydrogen Welding Electrodes',
-    movementType: 'Issue to Project',
-    qty: 50,
-    uom: 'Kg',
-    projectCode: 'LGT-FAB-2026-018',
-    referenceNo: 'ISS-2026-109',
-    user: 'Gururaj (Stores)',
-    remarks: 'Issued for casing weld seam second pass.'
-  },
-  {
-    id: 'sm-2',
-    timestamp: '2026-10-18 14:30',
-    itemId: 'inv-2',
-    itemCode: 'SP-BRG-22',
-    itemName: 'SKF Spherical Roller Bearing 22220 EK',
-    movementType: 'Reservation',
-    qty: 2,
-    uom: 'Nos',
-    projectCode: 'LGT-REP-2026-042',
-    referenceNo: 'RES-2026-044',
-    user: 'Raghavan S.',
-    remarks: 'Reserved for BEML loader transmission rebuild.'
-  },
-  {
-    id: 'sm-3',
-    timestamp: '2026-10-17 11:45',
-    itemId: 'inv-1',
-    itemCode: 'MAT-STL-001',
-    itemName: 'Structural Steel I-Beam ISMB 400',
-    movementType: 'Receipt (GRN)',
-    qty: 60,
-    uom: 'Meters',
-    projectCode: 'LGT-FAB-2026-018',
-    referenceNo: 'GRN-2026-088',
-    user: 'Gururaj (Stores)',
-    remarks: 'Received against PO-LGT-091 from Jindal Steel with mill test cert.'
-  }
-];
-
-const INITIAL_PURCHASE_REQUESTS: PurchaseRequest[] = [
-  {
-    id: 'pr-1',
-    requestNumber: 'PR-2026-081',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    itemName: 'High-Pressure Hydraulic Piston Seal 80mm',
-    itemId: 'inv-3',
-    qty: 4,
-    uom: 'Sets',
-    needByDate: '2026-10-25',
-    purpose: 'Hydraulic clamping fixture testing on turbine casing.',
-    stockCheck: {
-      inStock: true,
-      availableQty: 12,
-      location: 'Peenya Yard - Rack H-04',
-      suggestedAction: 'Reserve existing stock'
-    },
-    status: 'Stock Reserved',
-    requester: 'Kavita Menon'
-  },
-  {
-    id: 'pr-2',
-    requestNumber: 'PR-2026-085',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    itemName: 'Carbide End Mills 16mm 4-Flute TiAlN Coated',
-    itemId: 'tool-em-16',
-    qty: 12,
-    uom: 'Nos',
-    needByDate: '2026-10-23',
-    purpose: 'Finishing passes on titanium impeller blades.',
-    stockCheck: {
-      inStock: false,
-      availableQty: 0,
-      location: 'Out of Stock',
-      suggestedAction: 'Send to procurement'
-    },
-    status: 'Pending Purchase Approval',
-    requester: 'Deepak Varma'
-  }
-];
-
-const INITIAL_PURCHASE_ORDERS: PurchaseOrder[] = [
-  {
-    id: 'po-1',
-    poNumber: 'LGT-SPO-2026-112',
-    supplierName: 'Sandvik Coromant India',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    vertical: 'Machine Shop',
-    totalAmount: 144000,
-    status: 'Approved',
-    issueDate: '2026-10-18',
-    expectedDelivery: '2026-10-24',
-    items: [
-      {
-        itemId: 'tool-em-16',
-        itemName: 'Carbide End Mills 16mm 4-Flute TiAlN Coated',
-        qty: 12,
-        unitPrice: 12000,
-        total: 144000
-      }
-    ],
-    budgetCheck: {
-      approvedBudget: 2200000,
-      currentSpentAndCommitted: 2140000,
-      resultingUtilization: 97.2,
-      isOverBudget: false
-    }
-  },
-  {
-    id: 'po-2',
-    poNumber: 'LGT-SPO-2026-115',
-    supplierName: 'Steel Authority of India Ltd (SAIL)',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    vertical: 'Fabrication',
-    totalAmount: 480000,
-    status: 'Locked: Overrun',
-    issueDate: '2026-10-19',
-    expectedDelivery: '2026-10-28',
-    items: [
-      {
-        itemId: 'mat-stl-32',
-        itemName: '32mm Structural Boiler Grade Steel Plates',
-        qty: 6,
-        unitPrice: 80000,
-        total: 480000
-      }
-    ],
-    budgetCheck: {
-      approvedBudget: 3800000,
-      currentSpentAndCommitted: 3070000,
-      resultingUtilization: 104.2, // 104.2% breaches 100%!
-      isOverBudget: true
-    }
-  },
-  {
-    id: 'po-3',
-    poNumber: 'LGT-SPO-2026-118',
-    supplierName: 'UltraTech Cement Distributors',
-    projectId: 'proj-3',
-    projectCode: 'LGT-CIV-2026-009',
-    vertical: 'Civil Construction',
-    totalAmount: 231000,
-    status: 'Approved',
-    issueDate: '2026-10-15',
-    expectedDelivery: '2026-10-22',
-    items: [
-      {
-        itemId: 'inv-6',
-        itemName: 'UltraTech 53 Grade OPC Cement Bags',
-        qty: 600,
-        unitPrice: 385,
-        total: 231000
-      }
-    ],
-    budgetCheck: {
-      approvedBudget: 5200000,
-      currentSpentAndCommitted: 4690000,
-      resultingUtilization: 90.2,
-      isOverBudget: false
-    }
-  },
-  {
-    id: 'po-4',
-    poNumber: 'LGT-SPO-2026-120',
-    supplierName: 'SKF Bearings Distribution Center',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    vertical: 'Machine Repair & Selling',
-    totalAmount: 142000,
-    status: 'Approved',
-    issueDate: '2026-10-16',
-    expectedDelivery: '2026-10-23',
-    items: [
-      {
-        itemId: 'inv-2',
-        itemName: 'SKF Spherical Roller Bearing 22220 EK',
-        qty: 10,
-        unitPrice: 14200,
-        total: 142000
-      }
-    ],
-    budgetCheck: {
-      approvedBudget: 1450000,
-      currentSpentAndCommitted: 1030000,
-      resultingUtilization: 71.0,
-      isOverBudget: false
-    }
-  }
-];
-
-export const INITIAL_INCENTIVE_RECORDS: CostSavingIncentiveRecord[] = [
-  {
-    id: 'inc-rec-1',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    projectName: 'CAT 988K Heavy Loader Transmission Overhaul',
-    vertical: 'Machine Repair & Selling',
-    poNumber: 'PO-BEML-2026-441',
-    poValue: 1000000,
-    expenseLimit: 800000,
-    actualCost: 750000,
-    savingsAchieved: 50000,
-    incentivePercentage: 20,
-    incentiveAmount: 10000,
-    retainedCompanyGain: 40000,
-    status: 'Claimed',
-    claimedBy: 'Raghavan S. (Plant Head)',
-    claimDate: '2026-10-24',
-    distribution: [
-      { role: 'Plant Head', name: 'Raghavan S.', sharePercent: 40, amount: 4000 },
-      { role: 'Project Lead', name: 'Mahesh K.', sharePercent: 30, amount: 3000 },
-      { role: 'Assembly Tech', name: 'Vinod Rao', sharePercent: 30, amount: 3000 }
-    ]
-  }
-];
-
-const INITIAL_APPROVALS: ApprovalRequest[] = [
-  {
-    id: 'appr-ipr-init-3',
-    type: 'Internal Purchase Request (IPR)',
-    title: 'IPR LGT-IPR-2026-003: Synthetic CNC Coolant & Ceramic End Mills (LGT-MCH-2026-077)',
-    requester: 'Deepak Varma',
-    department: 'Machine Shop',
-    projectCode: 'LGT-MCH-2026-077',
-    amount: 84000,
-    triggeredRule: 'Triggers 80%/100% project budget threshold alert (101.1% > 100%).',
-    details: 'Category: Consumables | Qty: 4 Sets | Justification: Required for continuous 5-axis finishing of Inconel test impellers. Threshold Note: Project utilization crossed 80% due to spindle calibration overhead.',
-    status: 'Pending',
-    timestamp: '2026-10-26 11:00',
-    metadata: {
-      type: 'ipr',
-      projectCode: 'LGT-MCH-2026-077',
-      iprId: 'ipr-3',
-      iprNumber: 'LGT-IPR-2026-003',
-      requiredApproverRole: 'Director',
-      totalCost: 84000,
-      purpose: 'Required for continuous 5-axis finishing of Inconel test impellers.'
-    }
-  },
-  {
-    id: 'appr-inc-1',
-    type: 'Cost-Saving Incentive Award',
-    title: 'Cost-Saving Incentive Award (₹10,000 on ₹50,000 Savings) — LGT-REP-2026-042',
-    requester: 'Raghavan S. (Plant Head)',
-    department: 'Machine Repair Workshop',
-    projectCode: 'LGT-REP-2026-042',
-    amount: 10000,
-    triggeredRule: 'Project completed at ₹7.50L against ₹8.00L Director expense limit (+₹50,000 savings achieved). Director 20% incentive rate triggered.',
-    details: 'Customer PO: ₹10.0L | Director Expense Limit: ₹8.0L | Actual Cost: ₹7.5L | Savings: ₹50,000 | Profit Margin: 20.0% -> 25.0% | Team Award: ₹10,000 (Plant Head ₹4k, PM ₹3k, Shop Tech ₹3k) | Company Retained Profit: ₹40,000',
-    status: 'Pending',
-    timestamp: '2026-10-24 11:30',
-    metadata: {
-      type: 'incentive',
-      projectCode: 'LGT-REP-2026-042',
-      poValue: 1000000,
-      expenseLimit: 800000,
-      actualCost: 750000,
-      savingsAchieved: 50000,
-      incentivePercentage: 20,
-      incentiveAmount: 10000,
-      retainedGain: 40000,
-      plantHead: 'Raghavan S.',
-      projectManager: 'Mahesh K.'
-    }
-  },
-  {
-    id: 'appr-1',
-    type: 'Discount & Margin',
-    title: 'Low Gross Margin Approval (15.1%) — L&T Heavy Engineering',
-    requester: 'Anand Kumar (Sales Lead)',
-    department: 'Sales & Commercial',
-    projectCode: 'LGT-QT-2026-049',
-    amount: 3920000,
-    triggeredRule: 'Gross margin is under 20% standard floor and discount is 12%.',
-    details: 'Client agreed to quarterly volume commitments in exchange for 12% pricing discount on boiler shells.',
-    status: 'Pending',
-    timestamp: '2026-10-19 11:20'
-  },
-  {
-    id: 'appr-2',
-    type: 'Budget Overrun Lock',
-    title: 'Budget Overrun Lock (104.2%) — Turbine Casing Steel PO',
-    requester: 'Gopal Iyer (Procurement)',
-    department: 'Procurement & Projects',
-    projectCode: 'LGT-FAB-2026-018',
-    amount: 480000,
-    triggeredRule: 'Total commitments (₹35,50,000) breach 100% of approved budget (₹38,00,000) by ₹1,60,000.',
-    details: 'Raw material price increase by mill. Requires Director authorized budget expansion or variance override.',
-    status: 'Pending',
-    timestamp: '2026-10-19 14:05'
-  },
-  {
-    id: 'appr-3',
-    type: 'High-Value PO',
-    title: 'High-Value Capital Equipment PO (> ₹5 Lakh) — 5-Axis Spindle Unit',
-    requester: 'Siddharth Rao (Site Engg)',
-    department: 'Procurement & Operations',
-    projectCode: 'LGT-MCH-2026-077',
-    amount: 1850000,
-    triggeredRule: 'Mandatory Director authorization: Purchase order exceeds ₹5,00,000 financial authority ceiling.',
-    details: 'Replacement spindle unit for DMG Mori 5-axis vertical machining center. Vendor requires 50% advance against bank guarantee.',
-    status: 'Pending',
-    timestamp: '2026-10-20 09:30'
-  },
-  {
-    id: 'appr-4',
-    type: 'Project Scope Change',
-    title: 'Scope Change Order (SCO-002) — Additional Foundation Anchor Piling',
-    requester: 'Kavita Menon (Project Lead)',
-    department: 'Civil Projects & Execution',
-    projectCode: 'LGT-CIV-2026-004',
-    amount: 620000,
-    triggeredRule: 'Customer Scope Change Order adds +₹6.20 Lakh and +12 schedule days to baseline project.',
-    details: 'Geotechnical soil report revealed unexpected underground water pocket at Peenya Site 2. Customer approved engineering variance ref TATA/GEO/REV-03.',
-    status: 'Pending',
-    timestamp: '2026-10-20 15:45'
-  },
-  {
-    id: 'appr-alloc-1',
-    type: 'Material Allocation',
-    title: 'Material Allocation (50 Kg E7018 Low Hydrogen Electrodes) — LGT-FAB-2026-018',
-    requester: 'Raghavan S. (Shop Supervisor)',
-    department: 'Fabrication Operations',
-    projectCode: 'LGT-FAB-2026-018',
-    amount: 14000,
-    triggeredRule: 'Mandatory Plant Head / Project Head authorization before yard stock consumption.',
-    details: 'Category: Consumable | Part No: WLD-ROD-7018 | Qty: 50 Kg | Rate: ₹280/Kg | Total: ₹14,000 | Purpose: Turbine casing weld seam second pass',
-    status: 'Pending',
-    timestamp: '2026-10-21 10:15',
-    metadata: {
-      type: 'allocation',
-      itemId: 'inv-5',
-      itemCode: 'WLD-ROD-7018',
-      itemName: 'E7018 Low Hydrogen Welding Electrodes',
-      category: 'Consumable',
-      partNo: 'WLD-ROD-7018',
-      qty: 50,
-      uom: 'Kg',
-      rate: 280,
-      totalCost: 14000,
-      purpose: 'Turbine casing weld seam second pass'
-    }
-  },
-  {
-    id: 'appr-purch-1',
-    type: 'Project Purchase Request',
-    title: 'Project Purchase: High-Tensile Anchor Bolts (BLT-HT-M24-200) — LGT-FAB-2026-018',
-    requester: 'Gururaj P. (Storekeeper)',
-    department: 'Fabrication Procurement',
-    projectCode: 'LGT-FAB-2026-018',
-    amount: 41300,
-    triggeredRule: 'Plant Head / Project Head approval required for project purchase authorization.',
-    details: 'Category: Hardware | Material: High-Tensile Grade 8.8 M24 Anchor Bolts | Part No: BLT-HT-M24-200 | Qty: 100 Nos | Rate: ₹350 | GSTIN: 29AAACL1234F1Z8 | Tax (18%): ₹6,300 | Total: ₹41,300 | Supplier: Sundram Fasteners Ltd.',
-    status: 'Pending',
-    timestamp: '2026-10-22 14:30',
-    metadata: {
-      type: 'purchase',
-      category: 'Hardware',
-      material: 'High-Tensile Grade 8.8 M24 Anchor Bolts',
-      partNo: 'BLT-HT-M24-200',
-      qty: 100,
-      uom: 'Nos',
-      rate: 350,
-      gstNumber: '29AAACL1234F1Z8',
-      taxAmount: 6300,
-      totalCost: 41300,
-      supplierName: 'Sundram Fasteners Ltd.',
-      projectCode: 'LGT-FAB-2026-018'
-    }
-  }
-];
-
-const INITIAL_MATERIAL_ALLOCATIONS: MaterialAllocationRecord[] = [
-  {
-    id: 'alloc-1',
-    projectCode: 'LGT-FAB-2026-018',
-    itemId: 'inv-5',
-    itemCode: 'WLD-ROD-7018',
-    itemName: 'E7018 Low Hydrogen Welding Electrodes',
-    category: 'Consumable',
-    qty: 50,
-    uom: 'Kg',
-    unitCost: 280,
-    totalCost: 14000,
-    requester: 'Raghavan S. (Shop Supervisor)',
-    approverRole: 'Plant Head',
-    status: 'Pending Approval',
-    requestDate: '2026-10-21',
-    approvalId: 'appr-alloc-1',
-    purpose: 'Turbine casing weld seam second pass'
-  }
-];
-
-const INITIAL_STANDARDIZED_PURCHASES: StandardizedPurchaseItem[] = [
-  {
-    id: 'pur-1',
-    projectCode: 'LGT-FAB-2026-018',
-    category: 'Hardware',
-    material: 'High-Tensile Grade 8.8 M24 Anchor Bolts',
-    partNo: 'BLT-HT-M24-200',
-    qty: 100,
-    uom: 'Nos',
-    rate: 350,
-    gstNumber: '29AAACL1234F1Z8',
-    taxRate: 18,
-    taxAmount: 6300,
-    totalCost: 41300,
-    supplierName: 'Sundram Fasteners Ltd.',
-    requester: 'Gururaj P. (Storekeeper)',
-    status: 'Pending Plant Head Approval',
-    requestDate: '2026-10-22',
-    approvalId: 'appr-purch-1'
-  }
-];
-
-const INITIAL_INVOICES: CustomerInvoice[] = [
-  {
-    id: 'inv-rec-1',
-    invoiceNumber: 'LGT-INV-2026-038',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    vertical: 'Fabrication',
-    customerName: 'Tata Projects Ltd.',
-    milestoneTitle: 'Fabrication Fit-up & NDT Testing Stage 1',
-    amount: 1450000,
-    taxAmount: 261000,
-    totalAmount: 1711000,
-    issueDate: '2026-09-20',
-    dueDate: '2026-10-15',
-    status: 'Overdue',
-    amountPaid: 0,
-    balanceDue: 1711000,
-    irn: '8f43ad92a64c519d854ef2b73c4901a1820b411d3889025184cb263152431fa9',
-    irnStatus: 'Generated',
-    ackNo: '112026889410',
-    ackDate: '2026-09-20 14:32:00',
-    signedQrCode: 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=IRN:8f43ad92a64c519d854ef2b73c4901a1820b411d3889025184cb263152431fa9|GSTIN:29AAACL8912K1Z4|INV:LGT-INV-2026-038|VAL:1711000',
-    ewbNumber: '241890123341',
-    ewbStatus: 'Active',
-    ewbValidUpto: '2026-10-28 23:59:00',
-    transporterId: '27AABCV1290K1Z2',
-    transporterName: 'VRL Logistics Heavy Haulage',
-    vehicleNumber: 'MH-12-RN-8842',
-    dispatchFrom: 'Chakan Heavy Fabrication Plant, Pune',
-    dispatchTo: 'Tata Projects Site, Dighi Port, Raigad',
-    hsnCode: '998898',
-    distanceKm: 148,
-    generatedVia: 'nic_direct'
-  },
-  {
-    id: 'inv-rec-2',
-    invoiceNumber: 'LGT-INV-2026-041',
-    projectId: 'proj-3',
-    projectCode: 'LGT-CIV-2026-009',
-    vertical: 'Civil Construction',
-    customerName: 'Jindal Steel & Power',
-    milestoneTitle: 'Foundation Excavation & Subgrade Concrete Pour',
-    amount: 2100000,
-    taxAmount: 378000,
-    totalAmount: 2478000,
-    issueDate: '2026-10-02',
-    dueDate: '2026-11-01',
-    status: 'Sent',
-    amountPaid: 1000000,
-    balanceDue: 1478000,
-    irn: '3a9f02c7e1124890bf23da05b1c94481231a44e7829104fae1018849204cd1a2',
-    irnStatus: 'Generated',
-    ackNo: '112026892401',
-    ackDate: '2026-10-02 11:15:22',
-    signedQrCode: 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=IRN:3a9f02c7e1124890bf23da05b1c94481231a44e7829104fae1018849204cd1a2|GSTIN:29AAACL8912K1Z4|INV:LGT-INV-2026-041|VAL:2478000',
-    ewbNumber: '291084772019',
-    ewbStatus: 'Active',
-    ewbValidUpto: '2026-10-27 18:30:00',
-    transporterId: '29AAACT3310J1Z8',
-    transporterName: 'TCI Freight Industrial Division',
-    vehicleNumber: 'KA-04-AB-9120',
-    dispatchFrom: 'Peenya Central Engineering Yard, Bengaluru',
-    dispatchTo: 'JSW Steel Complex, Toranagallu, Ballari',
-    hsnCode: '995413',
-    distanceKm: 312,
-    generatedVia: 'cleartax'
-  },
-  {
-    id: 'inv-rec-3',
-    invoiceNumber: 'LGT-INV-2026-033',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    vertical: 'Machine Repair & Selling',
-    customerName: 'BEML Mining Equipment Division',
-    milestoneTitle: 'Teardown, Inspection & Salvage Assessment',
-    amount: 450000,
-    taxAmount: 81000,
-    totalAmount: 531000,
-    issueDate: '2026-09-25',
-    dueDate: '2026-10-25',
-    status: 'Paid',
-    amountPaid: 531000,
-    balanceDue: 0,
-    irnStatus: 'Not Generated',
-    hsnCode: '998717',
-    dispatchFrom: 'Peenya Central Engineering Yard, Bengaluru',
-    dispatchTo: 'BEML Complex, KGF, Karnataka',
-    distanceKm: 92
-  },
-  {
-    id: 'inv-rec-5',
-    invoiceNumber: 'LGT-INV-2026-039',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    vertical: 'Machine Repair & Selling',
-    customerName: 'BEML Mining Equipment Division',
-    milestoneTitle: 'Final Assembly, Dyno Testing & Commissioning Handover',
-    amount: 550000,
-    taxAmount: 99000,
-    totalAmount: 649000,
-    issueDate: '2026-10-18',
-    dueDate: '2026-10-22',
-    status: 'Paid',
-    amountPaid: 649000,
-    balanceDue: 0,
-    irn: '5c12e87901da34e90fb12349887ab624519cda772138902419ef012398402a11',
-    irnStatus: 'Generated',
-    ackNo: '112026901844',
-    ackDate: '2026-10-18 16:45:10',
-    signedQrCode: 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=IRN:5c12e87901da34e90fb12349887ab624519cda772138902419ef012398402a11|GSTIN:29AAACL8912K1Z4|INV:LGT-INV-2026-039|VAL:649000',
-    ewbNumber: '291077619204',
-    ewbStatus: 'Expired',
-    ewbValidUpto: '2026-10-20 23:59:00',
-    transporterId: '29AABCS8891H1Z6',
-    transporterName: 'SafeXpress Machinery Express',
-    vehicleNumber: 'KA-51-MD-4011',
-    dispatchFrom: 'Peenya Central Engineering Yard, Bengaluru',
-    dispatchTo: 'BEML Complex, KGF, Karnataka',
-    hsnCode: '998717',
-    distanceKm: 95,
-    generatedVia: 'masters_india'
-  },
-  {
-    id: 'inv-rec-4',
-    invoiceNumber: 'LGT-INV-2026-045',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    vertical: 'Machine Shop',
-    customerName: 'Bharat Forge Precision Hub',
-    milestoneTitle: '5-Axis Impeller Roughing & CMM Inspection',
-    amount: 1200000,
-    taxAmount: 216000,
-    totalAmount: 1416000,
-    issueDate: '2026-10-08',
-    dueDate: '2026-11-08',
-    status: 'Sent',
-    amountPaid: 600000,
-    balanceDue: 816000,
-    irnStatus: 'Not Generated',
-    hsnCode: '998719',
-    dispatchFrom: 'Peenya Central Engineering Yard, Bengaluru',
-    dispatchTo: 'Bharat Forge Plant, Mundhwa, Pune',
-    distanceKm: 840
-  },
-  {
-    id: 'inv-gravitech-0100',
-    invoiceNumber: 'LM-0100/26-27',
-    invoiceType: 'Tax Invoice',
-    copyLabel: 'ORIGINAL FOR RECIPIENT',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    poNumber: '',
-    vertical: 'Machine Shop',
-    customerName: 'GRAVITECH ENGINEERING.',
-    customerGstin: '27BMNPM2506H1ZZ',
-    customerPan: 'BMNPM2506H',
-    customerRegType: 'Registered',
-    customerAddress: 'Gat No. 456 Pune Nashik Road krushi Utpanna Bazar Samiti Moshi\nPune\nPUNE - 412105\nMaharashtra',
-    customerStateCode: '27',
-    customerStateName: 'Maharashtra',
-    consigneeName: 'GRAVITECH ENGINEERING.',
-    consigneeAddress: 'Gat No. 456 Pune Nashik Road krushi Utpanna Bazar Samiti Moshi\nPune\nPUNE - 412105\nMaharashtra',
-    consigneeGstin: '27BMNPM2506H1ZZ',
-    consigneePan: 'BMNPM2506H',
-    consigneeRegType: 'Registered',
-    consigneeStateCode: '27',
-    consigneeStateName: 'Maharashtra',
-    paymentTerms: '0 Days',
-    milestoneTitle: 'BANJo-124 Process-OD-Turning',
-    lineItems: [
-      {
-        id: 'invli-grav-1',
-        description: 'BANJo-124\nProcess-OD-Turning',
-        hsnSac: '998717',
-        uom: 'NOS',
-        qty: 7000,
-        rate: 2.5,
-        discountPercent: 0,
-        taxRate: 18,
-        taxableAmount: 17500,
-        taxAmount: 3150,
-        totalAmount: 20650
-      }
-    ],
-    challanNo: '172',
-    challanDate: '2026-09-29',
-    amount: 17500,
-    taxAmount: 3150,
-    totalAmount: 20650,
-    issueDate: '2026-10-01',
-    dueDate: '2026-10-01',
-    issuedTimestamp: '04/10/2026 10:53:22',
-    status: 'Sent',
-    amountPaid: 0,
-    balanceDue: 20650,
-    irnStatus: 'Not Generated',
-    hsnCode: '998717',
-    dispatchFrom: 'Gat No. 463, Nighoje Road, Moi, Pune - 410501',
-    dispatchTo: 'Gat No. 456 Pune-Nashik Road, Krushi Utpanna Bazar Samiti, Moshi, Pune - 412105',
-    distanceKm: 18
-  }
-];
-
 export const DEFAULT_EINVOICE_CONFIG: EInvoiceApiConfig = {
   provider: 'nic_sandbox',
   environment: 'sandbox',
@@ -1931,822 +643,6 @@ export const DEFAULT_EINVOICE_CONFIG: EInvoiceApiConfig = {
   autoSendWhatsappPdf: true,
   plantAddress: 'Ground floor, Gat No. 463, Nighoje Road, Moi. Near Bhosale ESSAR petrol pump, Pune - 410501, Maharashtra'
 };
-
-export const INITIAL_EWAY_BILLS: EWayBillRecord[] = [
-  {
-    id: 'ewb-rec-1',
-    ewbNumber: '241890123341',
-    ewbDate: '2026-09-20 14:35:00',
-    validUpto: '2026-10-28 23:59:00',
-    invoiceId: 'inv-rec-1',
-    invoiceNumber: 'LGT-INV-2026-038',
-    irn: '8f43ad92a64c519d854ef2b73c4901a1820b411d3889025184cb263152431fa9',
-    projectCode: 'LGT-FAB-2026-018',
-    customerName: 'Tata Projects Ltd.',
-    customerGstin: '27AABCT2727Q1ZW',
-    supplierGstin: '29AAACL8912K1Z4',
-    dispatchFromAddress: 'Plot 42-A, 2nd Phase, Peenya Industrial Area, Bengaluru',
-    dispatchFromPincode: '560058',
-    shipToAddress: 'Tata Projects Dighi Port Jetty Works, Raigad, Maharashtra',
-    shipToPincode: '402403',
-    supplyType: 'Outward - Supply',
-    subType: 'Supply',
-    docType: 'Tax Invoice',
-    hsnCode: '998898',
-    itemDescription: 'Fabricated High-Tensile Steel Mooring Arms & Bolted Girders (IS 2062 Grade E350)',
-    totalInvoiceValue: 1711000,
-    taxableAmount: 1450000,
-    cgstAmount: 130500,
-    sgstAmount: 130500,
-    igstAmount: 0,
-    transportMode: 'Road',
-    vehicleType: 'Regular',
-    vehicleNumber: 'MH-12-RN-8842',
-    transporterId: '27AABCV1290K1Z2',
-    transporterName: 'VRL Logistics Heavy Haulage',
-    transporterDocNo: 'LR-VRL-2026-9901',
-    transporterDocDate: '2026-09-20',
-    distanceKm: 148,
-    status: 'ACTIVE',
-    generatedVia: 'nic_direct'
-  },
-  {
-    id: 'ewb-rec-2',
-    ewbNumber: '291084772019',
-    ewbDate: '2026-10-02 11:20:00',
-    validUpto: '2026-10-27 18:30:00',
-    invoiceId: 'inv-rec-2',
-    invoiceNumber: 'LGT-INV-2026-041',
-    irn: '3a9f02c7e1124890bf23da05b1c94481231a44e7829104fae1018849204cd1a2',
-    projectCode: 'LGT-CIV-2026-009',
-    customerName: 'Jindal Steel & Power',
-    customerGstin: '29AAACJ3918B1Z6',
-    supplierGstin: '29AAACL8912K1Z4',
-    dispatchFromAddress: 'Plot 42-A, 2nd Phase, Peenya Industrial Area, Bengaluru',
-    dispatchFromPincode: '560058',
-    shipToAddress: 'JSW Steel Complex, Toranagallu, Ballari, Karnataka',
-    shipToPincode: '583123',
-    supplyType: 'Outward - Supply',
-    subType: 'Supply',
-    docType: 'Tax Invoice',
-    hsnCode: '995413',
-    itemDescription: 'Bilz Heavy-Duty Anti-Vibration Isolation Rails & 80mm Foundation Anchor Plates',
-    totalInvoiceValue: 2478000,
-    taxableAmount: 2100000,
-    cgstAmount: 189000,
-    sgstAmount: 189000,
-    igstAmount: 0,
-    transportMode: 'Road',
-    vehicleType: 'Over Dimensional Cargo (ODC)',
-    vehicleNumber: 'KA-04-AB-9120',
-    transporterId: '29AAACT3310J1Z8',
-    transporterName: 'TCI Freight Industrial Division',
-    transporterDocNo: 'LR-TCI-882104',
-    transporterDocDate: '2026-10-02',
-    distanceKm: 312,
-    status: 'ACTIVE',
-    generatedVia: 'cleartax'
-  },
-  {
-    id: 'ewb-rec-3',
-    ewbNumber: '291077619204',
-    ewbDate: '2026-10-18 16:50:00',
-    validUpto: '2026-10-20 23:59:00',
-    invoiceId: 'inv-rec-5',
-    invoiceNumber: 'LGT-INV-2026-039',
-    irn: '5c12e87901da34e90fb12349887ab624519cda772138902419ef012398402a11',
-    projectCode: 'LGT-REP-2026-042',
-    customerName: 'BEML Mining Equipment Division',
-    customerGstin: '29AAACB1102A1Z1',
-    supplierGstin: '29AAACL8912K1Z4',
-    dispatchFromAddress: 'Plot 42-A, 2nd Phase, Peenya Industrial Area, Bengaluru',
-    dispatchFromPincode: '560058',
-    shipToAddress: 'BEML Heavy Earth Moving Plant, KGF, Karnataka',
-    shipToPincode: '563115',
-    supplyType: 'Outward - Job Work',
-    subType: 'Job Work',
-    docType: 'Tax Invoice',
-    hsnCode: '998717',
-    itemDescription: 'Reconditioned 450HP Hydraulic Piston Pump & Planetary Gearbox Assembly',
-    totalInvoiceValue: 649000,
-    taxableAmount: 550000,
-    cgstAmount: 49500,
-    sgstAmount: 49500,
-    igstAmount: 0,
-    transportMode: 'Road',
-    vehicleType: 'Regular',
-    vehicleNumber: 'KA-51-MD-4011',
-    transporterId: '29AABCS8891H1Z6',
-    transporterName: 'SafeXpress Machinery Express',
-    transporterDocNo: 'SX-8910029',
-    transporterDocDate: '2026-10-18',
-    distanceKm: 95,
-    status: 'EXPIRED',
-    generatedVia: 'masters_india'
-  }
-];
-
-const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'notif-1',
-    type: 'budget',
-    title: 'PO Auto-Locked: Budget Breach',
-    message: 'PO-LGT-SPO-2026-115 on Turbine Casing pushes cost to 104.2% of approved budget.',
-    urgency: 'critical',
-    timestamp: '2:05 PM',
-    createdAt: '2026-10-26T14:05:00',
-    read: false,
-    actionRoute: 'approvals',
-    metadata: {
-      subCategory: 'budget_lock',
-      projectCode: 'LGT-FAB-2026-018',
-      projectName: 'Heavy Boiler Shell & Turbine Casing Fabrication',
-      vertical: 'Fabrication',
-      customerName: 'Tata Projects Ltd.',
-      poNumber: 'LGT-SPO-2026-115'
-    }
-  },
-  {
-    id: 'notif-2',
-    type: 'approval',
-    title: 'Commercial Approval Requested',
-    message: 'Quotation LGT-QT-2026-049 for L&T has 15.1% margin (under 20% limit).',
-    urgency: 'warning',
-    timestamp: '11:20 AM',
-    createdAt: '2026-10-26T11:20:00',
-    read: false,
-    actionRoute: 'approvals',
-    metadata: {
-      subCategory: 'commercial_approval',
-      quotationNumber: 'LGT-QT-2026-049',
-      vertical: 'Fabrication',
-      customerName: 'Larsen & Toubro Heavy Engineering'
-    }
-  },
-  {
-    id: 'notif-3',
-    type: 'invoice',
-    title: 'Invoice Overdue: ₹17.11 Lakh',
-    message: 'Tata Projects invoice LGT-INV-2026-038 is 4 days overdue for collection follow-up.',
-    urgency: 'warning',
-    timestamp: '9:00 AM',
-    createdAt: '2026-10-26T09:00:00',
-    read: false,
-    actionRoute: 'finance',
-    metadata: {
-      subCategory: 'invoice_overdue',
-      projectCode: 'LGT-FAB-2026-018',
-      invoiceNumber: 'LGT-INV-2026-038',
-      vertical: 'Fabrication',
-      customerName: 'Tata Projects Ltd.',
-      amount: 1711000
-    }
-  },
-  {
-    id: 'notif-milestone-0',
-    type: 'milestone',
-    title: 'Milestone Completed: Reassembly & Torque Verification (LGT-REP-2026-042)',
-    message: 'Executive Directorial Update: Stage "Reassembly & Torque Verification" on CAT 988K Heavy Loader Transmission Overhaul (BEML) verified & signed off by Raghavan S. (Shop Lead). Dyno testing cleared.',
-    urgency: 'info',
-    timestamp: '4:45 PM',
-    createdAt: '2026-10-21T16:45:00',
-    read: false,
-    actionRoute: 'projects',
-    recipientRole: 'Director',
-    metadata: {
-      subCategory: 'milestone_completed',
-      projectCode: 'LGT-REP-2026-042',
-      projectName: 'CAT 988K Heavy Loader Transmission Overhaul',
-      stageTitle: 'Reassembly & Torque Verification',
-      completedBy: 'Raghavan S. (Shop Lead)',
-      completedAt: '2026-10-21 16:45',
-      progressPercent: 100,
-      vertical: 'Machine Repair & Selling',
-      customerName: 'BEML Mining Equipment Division'
-    }
-  }
-];
-
-const INITIAL_GRNS: GoodsReceiptNote[] = [
-  {
-    id: 'grn-1',
-    grnNumber: 'GRN-2026-088',
-    poNumber: 'PO-LGT-091',
-    supplierName: 'Jindal Steel & Power Ltd',
-    challanNumber: 'DC-JSPL-9921',
-    receiptDate: '2026-10-17',
-    receivedBy: 'Gururaj P. (Stores)',
-    warehouseLocation: 'Peenya Yard - Bay A-1',
-    items: [
-      {
-        itemName: 'Structural Steel I-Beam ISMB 400',
-        orderedQty: 60,
-        receivedQty: 60,
-        acceptedQty: 60,
-        rejectedQty: 0
-      }
-    ]
-  },
-  {
-    id: 'grn-2',
-    grnNumber: 'GRN-2026-092',
-    poNumber: 'LGT-SPO-2026-112',
-    supplierName: 'Sandvik Coromant India',
-    challanNumber: 'CH-SDV-4100',
-    receiptDate: '2026-10-18',
-    receivedBy: 'Gururaj P. (Stores)',
-    warehouseLocation: 'Bangalore Central - Secure Tool Room',
-    items: [
-      {
-        itemName: 'Carbide End Mills 16mm 4-Flute TiAlN Coated',
-        orderedQty: 12,
-        receivedQty: 12,
-        acceptedQty: 10,
-        rejectedQty: 2,
-        discrepancyNote: '2 units had chipping on cutting edges. Return challan initiated.'
-      }
-    ]
-  }
-];
-
-const INITIAL_EXPENSES: ProjectExpense[] = [
-  {
-    id: 'exp-1',
-    expenseNumber: 'EXP-2026-014',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    vertical: 'Fabrication',
-    category: 'Crane & Rigging Rental',
-    amount: 65000,
-    vendorName: 'Sri Ganesh Heavy Rigging & Cranes',
-    billNumber: 'INV-SGC-441',
-    date: '2026-10-16',
-    receiptUrl: 'Crane_Hire_Challan_Oct16.pdf',
-    approvedBy: 'Kavita Menon (Project Lead)',
-    notes: '50-Ton mobile telescopic crane for positioning upper turbine casing.'
-  },
-  {
-    id: 'exp-2',
-    expenseNumber: 'EXP-2026-018',
-    projectId: 'proj-3',
-    projectCode: 'LGT-CIV-2026-009',
-    vertical: 'Civil Construction',
-    category: 'Fuel & Diesel',
-    amount: 38500,
-    vendorName: 'Indian Oil Depot - Peenya',
-    billNumber: 'IOCL-PEE-8812',
-    date: '2026-10-18',
-    receiptUrl: 'Diesel_Transit_Receipt.pdf',
-    approvedBy: 'Naresh G. (Civil Engg)',
-    notes: '500L HSD diesel for concrete transit mixer and vibratory tamper.'
-  },
-  {
-    id: 'exp-3',
-    expenseNumber: 'EXP-2026-022',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    vertical: 'Machine Shop',
-    category: 'Emergency Hardware',
-    amount: 14500,
-    vendorName: 'Bangalore Fasteners & Tools',
-    billNumber: 'BFT-8831',
-    date: '2026-10-17',
-    approvedBy: 'Deepak Varma',
-    notes: 'Carbide insert mounting screws and coolant nozzle replacements.'
-  },
-  {
-    id: 'exp-4',
-    expenseNumber: 'EXP-2026-025',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    vertical: 'Machine Repair & Selling',
-    category: 'Welding Gas & Consumables',
-    amount: 22000,
-    vendorName: 'Southern Industrial Gases',
-    billNumber: 'SIG-9012',
-    date: '2026-10-15',
-    approvedBy: 'Raghavan S.',
-    notes: 'Argon shielding gas cylinders for precision alloy rebuild.'
-  }
-];
-
-export const INITIAL_CUSTOMERS: CustomerRecord[] = [
-  {
-    id: 'cust-1',
-    companyName: 'Tata Projects Industrial Infra Ltd',
-    vertical: 'Fabrication',
-    gstin: '29AAACT9812K1ZT',
-    pan: 'AAACT9812K',
-    address: 'One Boulevard, Lake Road, Whitefield, Bengaluru - 560066',
-    paymentTerms: '30% Advance, 60% on FAT, 10% on Commissioning',
-    contactPerson: 'Vikram Joshi (VP Procurement)',
-    phone: '+91 97230 89110',
-    email: 'vjoshi@tataprojects.com',
-    creditLimit: 15000000
-  },
-  {
-    id: 'cust-2',
-    companyName: 'BEML Mining & Construction Division',
-    vertical: 'Machine Repair & Selling',
-    gstin: '29AAACB1102P1ZY',
-    pan: 'AAACB1102P',
-    address: 'BEML Soudha, 23/1 4th Main, Sampangirama Nagar, Bengaluru - 560027',
-    paymentTerms: '45 Days Net from Delivery',
-    contactPerson: 'S. Ramanathan (General Manager)',
-    phone: '+91 94481 44521',
-    email: 's.ramanathan@beml.gov.in',
-    creditLimit: 8000000
-  },
-  {
-    id: 'cust-3',
-    companyName: 'Larsen & Toubro Heavy Engineering',
-    vertical: 'Fabrication',
-    gstin: '24AAACL0123L1ZM',
-    pan: 'AAACL0123L',
-    address: 'L&T Knowledge City, NH 8, Vadodara - 390019, Gujarat',
-    paymentTerms: '20% Advance, 70% against Proforma, 10% on Dispatch',
-    contactPerson: 'K. Rajasekaran (Chief Engineer)',
-    phone: '+91 98450 12890',
-    email: 'k.rajasekaran@lntheavy.com',
-    creditLimit: 20000000
-  },
-  {
-    id: 'cust-4',
-    companyName: 'Bharat Forge Precision Hub',
-    vertical: 'Machine Shop',
-    gstin: '27AAACB4419R1Z8',
-    pan: 'AAACB4419R',
-    address: 'Mundhwa, Pune Cantonment, Pune - 411036, Maharashtra',
-    paymentTerms: '30 Days Net from Inspection',
-    contactPerson: 'Manoj Shinde (Quality Head)',
-    phone: '+91 98220 54100',
-    email: 'm.shinde@bharatforge.com',
-    creditLimit: 5000000
-  },
-  {
-    id: 'cust-gravitech',
-    companyName: 'GRAVITECH ENGINEERING',
-    vertical: 'Machine Shop',
-    gstin: '27BMNPM2506H1ZZ',
-    pan: 'BMNPM2506H',
-    address: 'Gat No. 456 Pune-Nashik Road, Krushi Utpanna Bazar Samiti, Moshi, Pune - 412105, Maharashtra',
-    paymentTerms: 'Immediate / 0 Days Due on Delivery',
-    contactPerson: 'Plant Works Manager',
-    phone: '+91 97638 18003',
-    email: 'procurement@gravitecheng.com',
-    creditLimit: 2500000
-  },
-  {
-    id: 'cust-kalashree',
-    companyName: 'Kalashree Automation andSystems',
-    vertical: 'Machine Repair & Selling',
-    gstin: '27BJVPR0946K1ZD',
-    pan: 'BJVPR0946K',
-    address: '54/3 Badrinath Society, Indrayani Nagar Sec. 02, Bhosari, Pune - 411026, Maharashtra',
-    paymentTerms: '30% Advance, 60% on FAT / CNC Integration, 10% on Handover',
-    contactPerson: 'Technical Director',
-    phone: '+91 98220 91844',
-    email: 'contact@kalashreeautomation.com',
-    creditLimit: 5000000
-  }
-];
-
-export const INITIAL_SUPPLIERS: SupplierRecord[] = [
-  {
-    id: 'sup-1',
-    vendorCode: 'VEN-001',
-    vendorName: 'Steel Authority of India Ltd (SAIL)',
-    category: 'Boiler Quality & Structural Steel',
-    gstin: '29AAACS1198M1ZR',
-    pan: 'AAACS1198M',
-    regType: 'Registered',
-    stateCode: '29',
-    stateName: 'Karnataka',
-    address: 'Bokaro & Regional Steel Stockyard, Peenya Phase II, Bengaluru - 560058, Karnataka',
-    email: 'sales.blr@sail.in',
-    paymentTerms: '30 Days Net',
-    msmeRegistration: 'Not Applicable (PSU)',
-    bankName: 'State Bank of India',
-    accountNumber: '318899201124',
-    ifscCode: 'SBIN0000843',
-    leadTimeDays: 10,
-    rating: 4.8,
-    contactPerson: 'D. Sen (Regional Sales Head)',
-    phone: '+91 80 2295 8100'
-  },
-  {
-    id: 'sup-2',
-    vendorCode: 'VEN-002',
-    vendorName: 'Sandvik Coromant Cutting Tools India',
-    category: 'CNC Tooling, Inserts & Milling Cutters',
-    gstin: '27AAACS4412Q1ZX',
-    pan: 'AAACS4412Q',
-    regType: 'Registered',
-    stateCode: '27',
-    stateName: 'Maharashtra',
-    address: 'Mumbai-Pune Road, Dapodi, Pune - 411012, Maharashtra',
-    email: 'tooling.pune@sandvik.com',
-    paymentTerms: '15 Days Net',
-    msmeRegistration: 'UDYAM-MH-26-0044192',
-    bankName: 'HDFC Bank Ltd',
-    accountNumber: '50200019284120',
-    ifscCode: 'HDFC0000042',
-    leadTimeDays: 5,
-    rating: 4.9,
-    contactPerson: 'A. Kulkarni (Technical Sales)',
-    phone: '+91 20 2710 4000'
-  },
-  {
-    id: 'sup-3',
-    vendorCode: 'VEN-003',
-    vendorName: 'SKF India Industrial Bearings',
-    category: 'Spherical Roller Bearings & Housings',
-    gstin: '29AAACS2201F1ZK',
-    pan: 'AAACS2201F',
-    regType: 'Registered',
-    stateCode: '29',
-    stateName: 'Karnataka',
-    address: 'Chinchwad Industrial Estate, Pune / Bengaluru Depot - 411033',
-    email: 'industrial.bearings@skf.com',
-    paymentTerms: '30 Days Net',
-    msmeRegistration: 'UDYAM-KR-03-0019284',
-    bankName: 'Citibank N.A.',
-    accountNumber: '0019284102',
-    ifscCode: 'CITI0000002',
-    leadTimeDays: 7,
-    rating: 4.7,
-    contactPerson: 'R. Keshava (Authorised Distributor)',
-    phone: '+91 80 4119 2200'
-  }
-];
-
-export const INITIAL_KANBAN_TASKS: KanbanTask[] = [
-  {
-    id: 'tsk-1',
-    taskCode: 'TSK-101',
-    projectCode: 'LGT-FAB-2026-018',
-    title: 'Plasma Cutting & Beveling of 40mm Boiler Shell Plates',
-    column: 'Completed',
-    priority: 'High',
-    owner: 'Raghavan S.',
-    dueDate: '2026-10-14'
-  },
-  {
-    id: 'tsk-2',
-    taskCode: 'TSK-102',
-    projectCode: 'LGT-FAB-2026-018',
-    title: 'Submerged Arc Welding (SAW) of Main Longitudinal Seams',
-    column: 'In Progress',
-    priority: 'Critical',
-    owner: 'Gopal S. (Lead Welder)',
-    dueDate: '2026-10-22',
-    predecessorTaskCode: 'TSK-101'
-  },
-  {
-    id: 'tsk-3',
-    taskCode: 'TSK-103',
-    projectCode: 'LGT-FAB-2026-018',
-    title: '100% Radiography & Ultrasonic NDT Inspection of Butt Welds',
-    column: 'Not Started',
-    priority: 'Critical',
-    owner: 'TUV Rheinland Inspector',
-    dueDate: '2026-10-28',
-    predecessorTaskCode: 'TSK-102'
-  },
-  {
-    id: 'tsk-4',
-    taskCode: 'TSK-201',
-    projectCode: 'LGT-REP-2026-042',
-    title: 'Dismantle Planetary Gearbox & Clean Epicyclic Gears',
-    column: 'Completed',
-    priority: 'High',
-    owner: 'Harish Babu',
-    dueDate: '2026-10-12'
-  },
-  {
-    id: 'tsk-5',
-    taskCode: 'TSK-202',
-    projectCode: 'LGT-REP-2026-042',
-    title: 'Precision Line Boring of Bearing Housing Journals',
-    column: 'Blocked',
-    priority: 'Critical',
-    owner: 'Manjunath K.',
-    dueDate: '2026-10-20',
-    predecessorTaskCode: 'TSK-201',
-    blockerNote: 'Specialist boring bar tool insert worn; awaiting replacement tooling from Sandvik'
-  },
-  {
-    id: 'tsk-6',
-    taskCode: 'TSK-301',
-    projectCode: 'LGT-CIV-2026-009',
-    title: 'Deep Excavation & Compaction of Foundation Pit',
-    column: 'Completed',
-    priority: 'Medium',
-    owner: 'Site Eng. Pradeep',
-    dueDate: '2026-10-08'
-  },
-  {
-    id: 'tsk-7',
-    taskCode: 'TSK-302',
-    projectCode: 'LGT-CIV-2026-009',
-    title: 'Fe500D TMT Rebar Binding & Shuttering for Heavy Pedestal',
-    column: 'In Progress',
-    priority: 'High',
-    owner: 'Site Eng. Pradeep',
-    dueDate: '2026-10-24',
-    predecessorTaskCode: 'TSK-301'
-  },
-  {
-    id: 'tsk-8',
-    taskCode: 'TSK-303',
-    projectCode: 'LGT-CIV-2026-009',
-    title: 'M35 Grade Ready-Mix Concrete Monolithic Pour (120 m³)',
-    column: 'Not Started',
-    priority: 'Critical',
-    owner: 'UltraTech Transit Mix',
-    dueDate: '2026-10-30',
-    predecessorTaskCode: 'TSK-302'
-  }
-];
-
-export const INITIAL_CHANGE_ORDERS: ScopeChangeOrder[] = [
-  {
-    id: 'sco-1',
-    scoNumber: 'LGT-SCO-2026-001',
-    projectCode: 'LGT-FAB-2026-018',
-    title: 'Addition of 4x Internal Baffle Gussets & Post-Weld Heat Treatment',
-    customerApprovalRef: 'Tata Projects Letter Ref TP-ENG-CR-892 dated Oct 14',
-    costImpact: 180000,
-    scheduleDaysImpact: 8,
-    submittedBy: 'Kavita Menon (Project Lead)',
-    status: 'Approved & Applied',
-    date: '2026-10-15'
-  },
-  {
-    id: 'sco-2',
-    scoNumber: 'LGT-SCO-2026-002',
-    projectCode: 'LGT-REP-2026-042',
-    title: 'Full Replacement of Hardox 500 Wear Liners on Loader Bucket',
-    customerApprovalRef: 'BEML Mining W.O. Amendment Ref BEML-WO-A3',
-    costImpact: 95000,
-    scheduleDaysImpact: 4,
-    submittedBy: 'Raghavan S. (Shop Supervisor)',
-    status: 'Approved & Applied',
-    date: '2026-10-17'
-  }
-];
-
-export const INITIAL_VAULT_DOCS: EngineeringDocument[] = [
-  {
-    id: 'doc-1',
-    docCode: 'DRW-FAB-018-A',
-    projectCode: 'LGT-FAB-2026-018',
-    title: 'Turbine Casing Fabrication General Arrangement Drawing',
-    category: 'CAD Drawing',
-    revision: 'Rev C (Approved for Construction)',
-    uploadedBy: 'Design Lead Arvind',
-    date: '2026-10-10',
-    fileSize: '14.2 MB (.dwg)'
-  },
-  {
-    id: 'doc-2',
-    docCode: 'MTC-SAIL-891',
-    projectCode: 'LGT-FAB-2026-018',
-    title: 'Mill Test Certificate EN 10204 3.1: 40mm IS 2062 E250 Steel Plates',
-    category: 'Mill Test Certificate',
-    revision: 'Certified Heat #SAIL-78921',
-    uploadedBy: 'Gururaj P. (Storekeeper)',
-    date: '2026-10-12',
-    fileSize: '2.8 MB (.pdf)'
-  },
-  {
-    id: 'doc-3',
-    docCode: 'NDT-RT-042',
-    projectCode: 'LGT-FAB-2026-018',
-    title: '100% Radiographic Testing (RT) Clearance Report of Shell Welds',
-    category: 'NDT Report',
-    revision: 'Pass Grade 1',
-    uploadedBy: 'TUV Inspector S. Rao',
-    date: '2026-10-16',
-    fileSize: '5.1 MB (.pdf)'
-  },
-  {
-    id: 'doc-4',
-    docCode: 'FAT-BEML-001',
-    projectCode: 'LGT-REP-2026-042',
-    title: 'Factory Acceptance Test (FAT) Hydraulic Pressure & Leak Test Sign-off',
-    category: 'FAT Certificate',
-    revision: 'Signed Original',
-    uploadedBy: 'Client Witness V. Joshi',
-    date: '2026-10-18',
-    fileSize: '3.4 MB (.pdf)'
-  }
-];
-
-export const INITIAL_MACHINE_CATALOG: MachineInventoryItem[] = [
-  {
-    id: 'mach-1',
-    name: 'HBM-3 Heavy 4-Axis CNC Horizontal Boring Machine',
-    category: 'Horizontal Boring Machine',
-    year: 2024,
-    origin: 'Skoda / Rebuilt at Pune Works',
-    condition: 'Fully Rebuilt & Laser Calibrated',
-    spindleDia: '110 mm',
-    tableSize: '1600 x 1400 mm (Rotary B-Axis)',
-    travels: 'X: 2500 mm, Y: 1800 mm, Z: 1250 mm',
-    controller: 'Fanuc 0i-MF Plus Dual-Bus',
-    laserAccuracy: '< 0.012mm Renishaw Ballbar Verified',
-    location: 'Pune Workshop Bay #2',
-    priceLakhs: 48.5,
-    image: '/website_images/HBM-3.1-960x647-1-600x500.jpeg',
-    availableForTrial: true
-  },
-  {
-    id: 'mach-2',
-    name: 'VMC-850 High Precision 5-Axis Vertical Machining Center',
-    category: '5-Axis VMC',
-    year: 2025,
-    origin: 'DMG Mori Retrofit / Certified',
-    condition: 'Fully Rebuilt & Laser Calibrated',
-    spindleDia: 'ISO 40 Direct Drive 12,000 RPM',
-    tableSize: '1000 x 600 mm + Tilting Rotary Table',
-    travels: 'X: 850 mm, Y: 550 mm, Z: 500 mm',
-    controller: 'Siemens Sinumerik 828D PPU',
-    laserAccuracy: '±0.005mm Absolute Linear Scale',
-    location: 'Peenya Yard Machine Shop #1',
-    priceLakhs: 36.0,
-    image: '/website_images/IMGP1268-scaled-600x500.jpg',
-    availableForTrial: true
-  },
-  {
-    id: 'mach-3',
-    name: 'Heavy Duty Gap Bed CNC Lathe (3000mm Center)',
-    category: 'Heavy CNC Lathe',
-    year: 2023,
-    origin: 'HMT Rebuilt / Hardened Bedways',
-    condition: 'Pre-Owned Checked',
-    spindleDia: '130 mm Bore (A2-11)',
-    tableSize: 'Swing over bed: 800 mm, Over cross slide: 510 mm',
-    travels: 'Z-Axis Travel: 3,000 mm Between Centers',
-    controller: 'Fanuc 0i-TF Turn Mate i',
-    laserAccuracy: '< 0.015mm Cylindrical Runout',
-    location: 'Pune Workshop Bay #1',
-    priceLakhs: 27.5,
-    image: '/website_images/Duplex-machine-foundation-1-600x500.jpg',
-    availableForTrial: true
-  },
-  {
-    id: 'mach-4',
-    name: 'Liebherr L400 Heavy Production Gear Hobbing Machine',
-    category: 'Gear Hobbing Machine',
-    year: 2024,
-    origin: 'Germany / Rebuilt Mechanicals',
-    condition: 'Fully Rebuilt & Laser Calibrated',
-    spindleDia: 'Direct Drive C-Axis Hob Head',
-    tableSize: 'Max Gear Dia: 400 mm, Module 8 Capacity',
-    travels: 'Axial Travel: 450 mm',
-    controller: 'Heidenhain / Delta CNC Integration',
-    laserAccuracy: 'DIN Class 6 Gear Profile Verified',
-    location: 'Peenya Yard Toolroom',
-    priceLakhs: 42.0,
-    image: '/website_images/Machine-foundation-work-600x500.jpg',
-    availableForTrial: false
-  }
-];
-
-export const INITIAL_CUSTOMER_POS: CustomerPO[] = [
-  {
-    id: 'cpo-001',
-    poNumber: 'PO/TATA/PUNE/2026/884',
-    quotationId: 'qt-1',
-    quotationNumber: 'QT-CIV-2026-001',
-    customerName: 'Tata Motors Commercial Vehicles Ltd',
-    vertical: 'Civil Construction',
-    orderValue: 4200000,
-    poDate: '2026-10-15',
-    deliveryDeadline: '2026-11-28',
-    paymentTerms: '20% Advance, 70% against civil cube test, 10% on retention',
-    differenceFlags: ['Quoted 30% advance vs PO 20% advance'],
-    status: 'Converted to Project',
-    convertedProjectCode: 'LGT-CIV-2026-004'
-  },
-  {
-    id: 'cpo-002',
-    poNumber: 'BEML/KGF/PUR/2026/9112',
-    quotationId: 'qt-2',
-    quotationNumber: 'QT-REP-2026-002',
-    customerName: 'BEML Ltd Mining Division',
-    vertical: 'Machine Repair & Selling',
-    orderValue: 1850000,
-    poDate: '2026-10-18',
-    deliveryDeadline: '2026-11-15',
-    paymentTerms: '100% against dyno load signoff at workshop',
-    differenceFlags: [],
-    status: 'Received'
-  }
-];
-
-export const INITIAL_REQUISITIONS: PurchaseRequisition[] = [
-  {
-    id: 'pr-001',
-    prNumber: 'PR-2026-042',
-    projectCode: 'LGT-CIV-2026-004',
-    requester: 'Siddharth Rao (Site Engg)',
-    itemName: 'Fe500D TMT Reinforcement Steel Bars',
-    qtyRequired: 12,
-    uom: 'MT',
-    dateRequired: '2026-10-28',
-    status: 'Yard Stock Reserved',
-    stockAvailability: {
-      availableInYard: 14.5,
-      deficitQty: 0,
-      yardLocation: 'Peenya Central Yard Bay 3'
-    },
-    notes: 'Allocated for deep pit excavation reinforcement cage'
-  },
-  {
-    id: 'pr-002',
-    prNumber: 'PR-2026-043',
-    projectCode: 'LGT-FAB-2026-018',
-    requester: 'Ganesh Shinde (Fabrication Lead)',
-    itemName: '40mm High Tensile Boiler Steel Plates (SA-516 Gr 70)',
-    qtyRequired: 8,
-    uom: 'Plates',
-    dateRequired: '2026-10-30',
-    status: 'PO Issued',
-    stockAvailability: {
-      availableInYard: 3,
-      deficitQty: 5,
-      yardLocation: 'Pune Fabrication Yard'
-    },
-    linkedPoNumber: 'PO-2026-0088',
-    notes: 'Deficit 5 plates ordered from SAIL on PO-2026-0088'
-  }
-];
-
-export const INITIAL_PROJECT_NOTES: ProjectNote[] = [
-  {
-    id: 'note-1',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    author: 'Kavita Menon',
-    authorRole: 'Project Lead',
-    category: 'Site Progress',
-    content: '50-Ton mobile crane safely positioned the upper turbine casing in Jig 4. Alignment verified within 0.05mm tolerance using laser tracker.',
-    timestamp: '2026-10-22 11:30 AM',
-    attachmentName: 'Laser_Tracker_Alignment_Log.pdf'
-  },
-  {
-    id: 'note-2',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    author: 'D. Praveen',
-    authorRole: 'Welding Inspector',
-    category: 'Quality & Inspection',
-    content: 'Second weld pass on root seam visually inspected. Welder ID #W-04 passed calibration. Awaiting SAIL MTC before advancing to 100% radiography.',
-    timestamp: '2026-10-21 04:15 PM'
-  },
-  {
-    id: 'note-3',
-    projectId: 'proj-1',
-    projectCode: 'LGT-FAB-2026-018',
-    author: 'Andrew Forbat',
-    authorRole: 'Director',
-    category: 'Client Discussion',
-    content: 'Tata Projects GM reviewed dispatch milestone window during morning review call. Confirmed Nov 25 delivery slot if hydro-testing finishes by Nov 18.',
-    timestamp: '2026-10-20 02:00 PM'
-  },
-  {
-    id: 'note-4',
-    projectId: 'proj-2',
-    projectCode: 'LGT-REP-2026-042',
-    author: 'Raghavan S.',
-    authorRole: 'Shop Lead',
-    category: 'Engineering Remark',
-    content: 'Torque converter stator hub splines showed 0.3mm pitting wear. Hardox wear liners replaced under approved Scope Change Order #002.',
-    timestamp: '2026-10-19 10:45 AM'
-  },
-  {
-    id: 'note-5',
-    projectId: 'proj-3',
-    projectCode: 'LGT-CIV-2026-009',
-    author: 'Naresh G.',
-    authorRole: 'Civil Engg',
-    category: 'Site Progress',
-    content: 'Monolithic M35 concrete pour completed at 03:00 AM. Curing ponds established on pedestal base. 7-day cube compression test scheduled.',
-    timestamp: '2026-10-22 09:00 AM'
-  },
-  {
-    id: 'note-6',
-    projectId: 'proj-4',
-    projectCode: 'LGT-MCH-2026-077',
-    author: 'Deepak Varma',
-    authorRole: 'Machinist Lead',
-    category: 'Quality & Inspection',
-    content: '5-Axis impeller roughing cycle finished. CMM touch probe reports vane thickness within ±0.015mm. Machine 3 spindle bearing needs calibration check.',
-    timestamp: '2026-10-23 03:30 PM'
-  }
-];
 
 export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   marginFloor: 20,
@@ -2783,67 +679,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
     'I / we certify that our registration certificate under the GST Act, 2017 is in force on the date on which the supply of goods specified in this Tax Invoice is made by me/us & the transaction of supply covered by this Tax Invoice had been effected by me/us & it shall be accounted for in the turnover of supplies while filing of return & the due tax if any payable on the supplies has been paid or shall be paid. Further certified that the particulars given above are true and correct & the amount indicated represents the prices actually charged and that there is no flow of additional consideration directly or indirectly from the buyer. Interest @ 18% p.a. charged on all outstanding more than one month after invoice has been rendered.'
 };
 
-export const INITIAL_3WAY_MATCHES: ThreeWayMatchRecord[] = [
-  {
-    id: 'match-1',
-    poNumber: 'LGT-PO-2026-001',
-    grnNumber: 'LGT-GRN-2026-01',
-    supplierInvoiceNumber: 'INV-SAIL-8921',
-    supplierName: 'Steel Authority of India Ltd (SAIL)',
-    projectCode: 'LGT-FAB-2026-018',
-    itemName: '40mm High Tensile Boiler Steel Plates (IS 2062)',
-    poQty: 5,
-    poRate: 85000,
-    grnAcceptedQty: 4,
-    grnRejectedQty: 1,
-    invoiceBilledQty: 5,
-    invoiceBilledRate: 85000,
-    totalBilledAmount: 425000,
-    varianceQty: 1,
-    varianceRate: 0,
-    status: 'Discrepancy Flagged',
-    discrepancyReason: 'Quantity Mismatch: Supplier billed 5 MT, but GRN accepted only 4 MT (1 MT rejected for lamination).'
-  },
-  {
-    id: 'match-2',
-    poNumber: 'LGT-SPO-2026-112',
-    grnNumber: 'GRN-2026-092',
-    supplierInvoiceNumber: 'INV-SANDVIK-4412',
-    supplierName: 'Sandvik Coromant India',
-    projectCode: 'LGT-MCH-2026-077',
-    itemName: 'Carbide End Mills 16mm 4-Flute TiAlN Coated',
-    poQty: 12,
-    poRate: 12000,
-    grnAcceptedQty: 12,
-    grnRejectedQty: 0,
-    invoiceBilledQty: 12,
-    invoiceBilledRate: 12000,
-    totalBilledAmount: 144000,
-    varianceQty: 0,
-    varianceRate: 0,
-    status: 'Matched - Approved'
-  },
-  {
-    id: 'match-3',
-    poNumber: 'LGT-SPO-2026-120',
-    grnNumber: 'LGT-GRN-2026-03',
-    supplierInvoiceNumber: 'INV-SKF-00192',
-    supplierName: 'SKF Bearings Distribution Center',
-    projectCode: 'LGT-REP-2026-042',
-    itemName: 'SKF Spherical Roller Bearing 22220 EK',
-    poQty: 10,
-    poRate: 14200,
-    grnAcceptedQty: 10,
-    grnRejectedQty: 0,
-    invoiceBilledQty: 10,
-    invoiceBilledRate: 14200,
-    totalBilledAmount: 142000,
-    varianceQty: 0,
-    varianceRate: 0,
-    status: 'Payment Settled',
-    paymentRef: 'UTR/HDFC/20261018/0091823'
-  }
-];
+export const INITIAL_MACHINE_CATALOG: MachineInventoryItem[] = PUBLIC_MACHINE_CATALOG;
 
 const UNAUTHENTICATED_PROFILE: UserProfile = {
   id: '',
@@ -2888,6 +724,7 @@ class IndustrialStore {
   private systemSettings: SystemSettings = { ...DEFAULT_SYSTEM_SETTINGS };
   private threeWayMatches: ThreeWayMatchRecord[] = [];
   private iprs: InternalPurchaseRequest[] = [];
+  private supplierQuotes: SupplierQuoteRecord[] = [];
   private currentRole: UserRole = 'Sales Lead';
   private currentUserId: string = '';
   private businessScope: BusinessScope = 'ALL';
@@ -2897,9 +734,14 @@ class IndustrialStore {
   private isHydratingSnapshot = false;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private syncStatus: 'idle' | 'saving' | 'saved' | 'error' = 'idle';
+  private syncErrorMessage: string | null = null;
+  private deletedIds: Record<string, string[]> = {};
   private workspaceVersion = 0;
   private lastSavedAt: string | null = null;
   private listeners: (() => void)[] = [];
+  private syncMetaListeners: (() => void)[] = [];
+  private dataRevision = 0;
+  private computedCache = new Map<string, unknown>();
 
   constructor() {
     this.clearLegacyLocalStorage();
@@ -2922,11 +764,13 @@ class IndustrialStore {
   }
 
   private saveToStorage() {
-    this.notify();
     if (!this.isAuthenticatedSession || this.isHydratingSnapshot) {
+      this.notify();
       return;
     }
     this.syncStatus = 'saving';
+    this.notify();
+    this.notifySyncMeta();
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
     }
@@ -2935,12 +779,26 @@ class IndustrialStore {
     }, 450);
   }
 
-  public getSyncMeta(): { status: 'idle' | 'saving' | 'saved' | 'error'; version: number; lastSavedAt: string | null } {
+  public getSyncMeta(): {
+    status: 'idle' | 'saving' | 'saved' | 'error';
+    version: number;
+    lastSavedAt: string | null;
+    errorMessage: string | null;
+  } {
     return {
       status: this.syncStatus,
       version: this.workspaceVersion,
-      lastSavedAt: this.lastSavedAt
+      lastSavedAt: this.lastSavedAt,
+      errorMessage: this.syncErrorMessage
     };
+  }
+
+  private trackDeletedId(collection: string, id?: string) {
+    if (!id) return;
+    const prev = this.deletedIds[collection] || [];
+    if (!prev.includes(id)) {
+      this.deletedIds[collection] = [...prev, id];
+    }
   }
 
   public saveVerticalStageTemplatesToWorkspace(
@@ -2950,23 +808,49 @@ class IndustrialStore {
     this.saveToStorage();
   }
 
-  public async flushWorkspaceSave(keepalive = false): Promise<void> {
+  public async flushWorkspaceSave(
+    keepalive = false,
+    options?: { mode?: 'sync' | 'restore'; strictVersion?: boolean }
+  ): Promise<boolean> {
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
-    if (!this.isAuthenticatedSession) return;
+    if (!this.isAuthenticatedSession) return false;
+    const deletedSnapshot = { ...this.deletedIds };
     try {
-      const res = await saveWorkspaceState(this.getWorkspaceSnapshot(), { keepalive });
+      const res = await saveWorkspaceState(this.getWorkspaceSnapshot(), {
+        keepalive,
+        baseVersion: this.workspaceVersion,
+        mode: options?.mode,
+        strictVersion: options?.strictVersion,
+        deletedIds: deletedSnapshot
+      });
       this.workspaceVersion = res.version;
       this.lastSavedAt = new Date().toISOString();
       this.syncStatus = 'saved';
-      this.notify();
-    } catch (err) {
+      this.syncErrorMessage = null;
+      this.deletedIds = {};
+      this.notifySyncMeta();
+      return true;
+    } catch (err: any) {
       console.error('Failed to persist workspace state to Neon Postgres:', err);
       this.syncStatus = 'error';
-      this.notify();
+      this.syncErrorMessage = err?.message || 'Unable to save workspace changes';
+      this.notifySyncMeta();
+      return false;
     }
+  }
+
+  public async saveWorkspaceStateNow(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isAuthenticatedSession) {
+      return { ok: true };
+    }
+    const ok = await this.flushWorkspaceSave(false);
+    return {
+      ok,
+      error: ok ? undefined : (this.syncErrorMessage || 'Failed to persist changes to Neon Postgres.')
+    };
   }
 
   public getWorkspaceSnapshot(): Record<string, any> {
@@ -3002,6 +886,7 @@ class IndustrialStore {
       systemSettings: this.systemSettings,
       threeWayMatches: this.threeWayMatches,
       iprs: this.iprs,
+      supplierQuotes: this.supplierQuotes,
       verticalStageTemplates: getAllVerticalStageTemplatesSnapshot()
     };
   }
@@ -3034,16 +919,8 @@ class IndustrialStore {
         let actCost = stg.actualCost;
         let comCost = stg.committedCost;
         if (actCost === undefined) {
-          if (stg.status === 'Completed') {
-            actCost = Math.round(bAlloc * 0.94);
-            comCost = 0;
-          } else if (stg.status === 'In Progress') {
-            actCost = Math.round(bAlloc * 0.45);
-            comCost = comCost !== undefined ? comCost : Math.round(bAlloc * 0.20);
-          } else {
-            actCost = 0;
-            comCost = 0;
-          }
+          actCost = 0;
+          comCost = comCost !== undefined ? comCost : 0;
         }
         return {
           ...stg,
@@ -3091,6 +968,7 @@ class IndustrialStore {
     this.machineCatalog = Array.isArray(s.machineCatalog) && s.machineCatalog.length > 0
       ? s.machineCatalog
       : [...INITIAL_MACHINE_CATALOG];
+    setPublicMachineCatalog(this.machineCatalog);
     this.materialRequisitions = Array.isArray(s.materialRequisitions) ? s.materialRequisitions : [];
     this.projectNotes = Array.isArray(s.projectNotes) ? s.projectNotes : [];
     this.materialAllocations = Array.isArray(s.materialAllocations) ? s.materialAllocations : [];
@@ -3111,6 +989,7 @@ class IndustrialStore {
       : { ...DEFAULT_SYSTEM_SETTINGS };
     this.threeWayMatches = Array.isArray(s.threeWayMatches) ? s.threeWayMatches : [];
     this.iprs = Array.isArray(s.iprs) ? s.iprs : [];
+    this.supplierQuotes = Array.isArray(s.supplierQuotes) ? s.supplierQuotes : [];
     hydrateVerticalStageTemplatesSnapshot(s.verticalStageTemplates || null);
 
     this.projects = this.normalizeProjects(Array.isArray(s.projects) ? s.projects : []);
@@ -3142,6 +1021,7 @@ class IndustrialStore {
       this.isHydratingSnapshot = false;
     }
     this.notify();
+    this.notifySyncMeta();
   }
 
   public setStaffDirectory(directory: UserProfile[]): void {
@@ -3163,6 +1043,10 @@ class IndustrialStore {
     if (!this.isAuthenticatedSession) {
       throw new Error('Authentication required to restore workspace data.');
     }
+    if (this.currentRole !== 'Director') {
+      throw new Error('Only the Managing Director can restore workspace backups.');
+    }
+    const previousSnapshot = this.getWorkspaceSnapshot();
     this.isHydratingSnapshot = true;
     try {
       this.applyWorkspaceSnapshot(snapshot);
@@ -3170,7 +1054,17 @@ class IndustrialStore {
       this.isHydratingSnapshot = false;
     }
     this.notify();
-    await this.flushWorkspaceSave();
+    const ok = await this.flushWorkspaceSave(false, { mode: 'restore', strictVersion: true });
+    if (!ok) {
+      this.isHydratingSnapshot = true;
+      try {
+        this.applyWorkspaceSnapshot(previousSnapshot);
+      } finally {
+        this.isHydratingSnapshot = false;
+      }
+      this.notify();
+      throw new Error(this.syncErrorMessage || 'Workspace restore was rejected by the server.');
+    }
   }
 
   public clearSessionAndReset(): void {
@@ -3189,8 +1083,11 @@ class IndustrialStore {
     this.workspaceVersion = 0;
     this.lastSavedAt = null;
     this.syncStatus = 'idle';
+    this.syncErrorMessage = null;
+    this.deletedIds = {};
     this.applyWorkspaceSnapshot({});
     this.notify();
+    this.notifySyncMeta();
   }
 
   private cleanNotificationTimestamp(raw: string): string {
@@ -3410,8 +1307,70 @@ class IndustrialStore {
     };
   }
 
+  subscribeSyncMeta(listener: () => void) {
+    this.syncMetaListeners.push(listener);
+    return () => {
+      this.syncMetaListeners = this.syncMetaListeners.filter(l => l !== listener);
+    };
+  }
+
+  private bumpDataRevision() {
+    this.dataRevision += 1;
+    this.computedCache.clear();
+  }
+
+  private getCachedComputed<T>(key: string, compute: () => T): T {
+    const cacheKey = `${this.dataRevision}:${key}`;
+    if (this.computedCache.has(cacheKey)) {
+      return this.computedCache.get(cacheKey) as T;
+    }
+    const value = compute();
+    this.computedCache.set(cacheKey, value);
+    return value;
+  }
+
+  private getLookupIndexes() {
+    return this.getCachedComputed('lookupIndexes', () => {
+      const projectById = new Map<string, Project>();
+      const projectByCode = new Map<string, Project>();
+      for (const p of this.projects) {
+        projectById.set(p.id, p);
+        projectByCode.set(p.code, p);
+      }
+      const poByNumber = new Map<string, PurchaseOrder>();
+      for (const po of this.purchaseOrders) {
+        poByNumber.set(po.poNumber, po);
+      }
+      const invoiceById = new Map<string, CustomerInvoice>();
+      for (const inv of this.invoices) {
+        invoiceById.set(inv.id, inv);
+      }
+      const inventoryById = new Map<string, InventoryItem>();
+      for (const item of this.inventory) {
+        inventoryById.set(item.id, item);
+      }
+      const quoteByNumber = new Map<string, Quotation>();
+      for (const q of this.quotations) {
+        quoteByNumber.set(q.quotationNumber, q);
+      }
+      return {
+        projectById,
+        projectByCode,
+        poByNumber,
+        invoiceById,
+        inventoryById,
+        quoteByNumber,
+      };
+    });
+  }
+
   private notify() {
+    this.bumpDataRevision();
     this.listeners.forEach(l => l());
+  }
+
+  private notifySyncMeta() {
+    this.syncMetaListeners.forEach(l => l());
   }
 
   // Multi-Business & User Scoping Management
@@ -3519,8 +1478,10 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.purchaseRequests];
     }
+    const { projectByCode, projectById } = this.getLookupIndexes();
     return this.purchaseRequests.filter(pr => {
-      const proj = this.projects.find(p => p.code === pr.projectCode || p.id === pr.projectId);
+      const proj = (pr.projectCode ? projectByCode.get(pr.projectCode) : undefined)
+        ?? (pr.projectId ? projectById.get(pr.projectId) : undefined);
       return proj?.vertical === targetScope;
     });
   }
@@ -3530,9 +1491,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.purchaseOrders];
     }
+    const { projectByCode, projectById } = this.getLookupIndexes();
     return this.purchaseOrders.filter(po => {
       if (po.vertical) return po.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === po.projectCode || p.id === po.projectId);
+      const proj = (po.projectCode ? projectByCode.get(po.projectCode) : undefined)
+        ?? (po.projectId ? projectById.get(po.projectId) : undefined);
       return proj?.vertical === targetScope;
     });
   }
@@ -3545,10 +1508,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.grns];
     }
+    const { poByNumber, projectByCode } = this.getLookupIndexes();
     return this.grns.filter(grn => {
-      const po = this.purchaseOrders.find(p => p.poNumber === grn.poNumber);
+      const po = poByNumber.get(grn.poNumber);
       if (po && po.vertical) return po.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === po?.projectCode);
+      const proj = po?.projectCode ? projectByCode.get(po.projectCode) : undefined;
       return proj?.vertical === targetScope;
     });
   }
@@ -3558,9 +1522,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.expenses];
     }
+    const { projectByCode, projectById } = this.getLookupIndexes();
     return this.expenses.filter(exp => {
       if (exp.vertical) return exp.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === exp.projectCode || p.id === exp.projectId);
+      const proj = (exp.projectCode ? projectByCode.get(exp.projectCode) : undefined)
+        ?? (exp.projectId ? projectById.get(exp.projectId) : undefined);
       return proj?.vertical === targetScope;
     });
   }
@@ -3576,11 +1542,12 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.approvals];
     }
+    const { projectByCode, quoteByNumber } = this.getLookupIndexes();
     return this.approvals.filter(appr => {
       if (!appr.projectCode) return true;
-      const proj = this.projects.find(p => p.code === appr.projectCode);
+      const proj = projectByCode.get(appr.projectCode);
       if (proj) return proj.vertical === targetScope;
-      const quote = this.quotations.find(q => q.quotationNumber === appr.projectCode);
+      const quote = quoteByNumber.get(appr.projectCode);
       if (quote) return quote.vertical === targetScope;
       return true;
     });
@@ -3591,9 +1558,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.invoices];
     }
+    const { projectByCode, projectById } = this.getLookupIndexes();
     return this.invoices.filter(inv => {
       if (inv.vertical) return inv.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === inv.projectCode || p.id === inv.projectId);
+      const proj = (inv.projectCode ? projectByCode.get(inv.projectCode) : undefined)
+        ?? (inv.projectId ? projectById.get(inv.projectId) : undefined);
       return proj?.vertical === targetScope;
     });
   }
@@ -3606,10 +1575,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.ewayBills];
     }
+    const { invoiceById, projectByCode } = this.getLookupIndexes();
     return this.ewayBills.filter(ewb => {
-      const inv = this.invoices.find(i => i.id === ewb.invoiceId);
+      const inv = invoiceById.get(ewb.invoiceId);
       if (inv?.vertical) return inv.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === ewb.projectCode);
+      const proj = ewb.projectCode ? projectByCode.get(ewb.projectCode) : undefined;
       return proj?.vertical === targetScope;
     });
   }
@@ -3701,21 +1671,173 @@ class IndustrialStore {
     return { ...this.systemSettings };
   }
 
+  getSupplierQuotes(): SupplierQuoteRecord[] {
+    return [...this.supplierQuotes];
+  }
+
+  addSupplierQuote(input: {
+    requisitionNumber?: string;
+    projectCode?: string;
+    itemName: string;
+    uom: string;
+    qty: number;
+    vendorName: string;
+    vendorRating?: number;
+    unitPrice: number;
+    leadTimeDays: number;
+    paymentTerms: string;
+    gstComplianceVerified?: boolean;
+    warrantyTerms?: string;
+  }): { success: boolean; quote?: SupplierQuoteRecord; error?: string } {
+    if (!['Director', 'Procurement Officer', 'Project Manager', 'Admin'].includes(this.currentRole)) {
+      return { success: false, error: 'Unauthorized to record supplier quotes.' };
+    }
+    if (!input.itemName.trim() || !input.vendorName.trim() || input.qty <= 0 || input.unitPrice <= 0 || input.leadTimeDays < 0) {
+      return { success: false, error: 'Item name, Vendor name, Qty > 0, and Unit Price > 0 are required.' };
+    }
+    const newQuote: SupplierQuoteRecord = {
+      id: `sq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      requisitionNumber: input.requisitionNumber?.trim() || undefined,
+      projectCode: input.projectCode?.trim() || undefined,
+      itemName: input.itemName.trim(),
+      uom: input.uom.trim() || 'Nos',
+      qty: Number(input.qty),
+      vendorName: input.vendorName.trim(),
+      vendorRating: Number.isFinite(Number(input.vendorRating)) ? Math.min(5, Math.max(1, Number(input.vendorRating))) : 4.5,
+      unitPrice: Number(input.unitPrice),
+      leadTimeDays: Number(input.leadTimeDays),
+      paymentTerms: input.paymentTerms.trim() || '30 Days Net',
+      gstComplianceVerified: input.gstComplianceVerified ?? true,
+      warrantyTerms: input.warrantyTerms?.trim() || undefined,
+      quotedDate: new Date().toISOString().split('T')[0],
+      status: 'Active'
+    };
+    this.supplierQuotes.unshift(newQuote);
+    this.saveToStorage();
+    return { success: true, quote: newQuote };
+  }
+
+  awardSupplierQuote(quoteId: string, awardedPoNumber?: string): { success: boolean; quote?: SupplierQuoteRecord; error?: string } {
+    if (!['Director', 'Procurement Officer', 'Project Manager'].includes(this.currentRole)) {
+      return { success: false, error: 'Unauthorized to award supplier quotes.' };
+    }
+    const target = this.supplierQuotes.find(q => q.id === quoteId);
+    if (!target) return { success: false, error: 'Supplier quote not found.' };
+    this.supplierQuotes = this.supplierQuotes.map(q => {
+      if (q.id === quoteId) {
+        return { ...q, status: 'Awarded' as const, awardedPoNumber: awardedPoNumber || q.awardedPoNumber };
+      }
+      if (
+        q.itemName.toLowerCase() === target.itemName.toLowerCase() &&
+        (q.projectCode || '') === (target.projectCode || '') &&
+        q.status === 'Active'
+      ) {
+        return { ...q, status: 'Archived' as const };
+      }
+      return q;
+    });
+    this.saveToStorage();
+    return { success: true, quote: this.supplierQuotes.find(q => q.id === quoteId) };
+  }
+
+  archiveSupplierQuote(quoteId: string): boolean {
+    if (!['Director', 'Procurement Officer', 'Project Manager', 'Admin'].includes(this.currentRole)) {
+      return false;
+    }
+    this.supplierQuotes = this.supplierQuotes.map(q => (q.id === quoteId ? { ...q, status: 'Archived' as const } : q));
+    this.saveToStorage();
+    return true;
+  }
+
   getThreeWayMatches(): ThreeWayMatchRecord[] {
     return [...this.threeWayMatches];
   }
 
-  applyThreeWayCreditNote(matchId: string) {
+  recordVendorBillForThreeWayMatch(
+    matchId: string,
+    input: {
+      supplierInvoiceNumber: string;
+      supplierBillDate?: string;
+      invoiceBilledQty: number;
+      invoiceBilledRate: number;
+    }
+  ): { success: boolean; record?: ThreeWayMatchRecord; message: string } {
+    if (!['Director', 'Finance Lead', 'Procurement Officer'].includes(this.currentRole)) {
+      return { success: false, message: 'Only Finance Lead, Procurement Officer, or Managing Director can log vendor invoices.' };
+    }
+    const target = this.threeWayMatches.find(m => m.id === matchId);
+    if (!target) return { success: false, message: '3-Way Match record not found.' };
+    if (target.status === 'Payment Settled') {
+      return { success: false, message: 'Cannot edit a 3-Way Match record that is already Payment Settled.' };
+    }
+    if (!input.supplierInvoiceNumber.trim() || input.invoiceBilledQty < 0 || input.invoiceBilledRate <= 0) {
+      return { success: false, message: 'Valid supplier invoice number, billed quantity >= 0, and billed rate > 0 are required.' };
+    }
+
+    const billedQty = Number(input.invoiceBilledQty);
+    const billedRate = Number(input.invoiceBilledRate);
+    const varianceQty = Number((billedQty - target.grnAcceptedQty).toFixed(2));
+    const varianceRate = Number((billedRate - target.poRate).toFixed(2));
+    const totalBilledAmount = Number((billedQty * billedRate).toFixed(2));
+
+    const discrepancyParts: string[] = [];
+    if (varianceQty !== 0) {
+      discrepancyParts.push(`Qty Mismatch: Invoice billed ${billedQty} vs GRN accepted ${target.grnAcceptedQty} ${target.uom || 'Nos'}.`);
+    }
+    if (varianceRate !== 0) {
+      discrepancyParts.push(`Rate Variance: Invoice rate ₹${billedRate.toLocaleString('en-IN')} vs PO rate ₹${target.poRate.toLocaleString('en-IN')}.`);
+    }
+    const hasDiscrepancy = discrepancyParts.length > 0;
+
+    const updatedRecord: ThreeWayMatchRecord = {
+      ...target,
+      supplierInvoiceNumber: input.supplierInvoiceNumber.trim(),
+      supplierBillDate: input.supplierBillDate || target.supplierBillDate || new Date().toISOString().split('T')[0],
+      invoiceBilledQty: billedQty,
+      invoiceBilledRate: billedRate,
+      totalBilledAmount,
+      varianceQty,
+      varianceRate,
+      verifiedBy: this.getCurrentUser()?.name || this.currentRole,
+      status: hasDiscrepancy ? 'Discrepancy Flagged' : 'Matched - Approved',
+      discrepancyReason: hasDiscrepancy ? discrepancyParts.join(' ') : undefined
+    };
+
+    this.threeWayMatches = this.threeWayMatches.map(m => (m.id === matchId ? updatedRecord : m));
+    this.saveToStorage();
+    return {
+      success: true,
+      record: updatedRecord,
+      message: hasDiscrepancy
+        ? `Vendor bill logged with discrepancy hold (${discrepancyParts.join(' ')})`
+        : `✓ Vendor bill #${updatedRecord.supplierInvoiceNumber} matched 100% against PO & GRN.`
+    };
+  }
+
+  applyThreeWayCreditNote(matchId: string): { success: boolean; message: string } {
+    if (!['Director', 'Finance Lead'].includes(this.currentRole)) {
+      return { success: false, message: 'Only Finance Lead or Managing Director can apply a 3-Way Match Credit Note.' };
+    }
+    const target = this.threeWayMatches.find(m => m.id === matchId);
+    if (!target) return { success: false, message: '3-Way Match record not found.' };
+    if (target.status === 'Payment Settled') {
+      return { success: false, message: 'Cannot apply Credit Note after payment is settled.' };
+    }
+
+    const reconciledRate = Math.min(target.invoiceBilledRate, target.poRate > 0 ? target.poRate : target.invoiceBilledRate);
+    const adjustedTotal = Number((target.grnAcceptedQty * reconciledRate).toFixed(2));
     this.threeWayMatches = this.threeWayMatches.map(m => {
       if (m.id === matchId) {
-        const adjustedTotal = m.grnAcceptedQty * m.invoiceBilledRate;
         return {
           ...m,
           invoiceBilledQty: m.grnAcceptedQty,
+          invoiceBilledRate: reconciledRate,
           totalBilledAmount: adjustedTotal,
           varianceQty: 0,
+          varianceRate: 0,
+          verifiedBy: this.getCurrentUser()?.name || this.currentRole,
           status: 'Matched - Approved' as const,
-          discrepancyReason: `Adjusted: Credit Note applied for ${m.grnRejectedQty || m.varianceQty} unit variance against ${m.grnNumber}.`
+          discrepancyReason: `Adjusted: Credit Note applied (${m.varianceQty !== 0 ? `${m.varianceQty} qty` : ''}${m.varianceQty !== 0 && m.varianceRate !== 0 ? ' & ' : ''}${m.varianceRate !== 0 ? `rate ₹${m.varianceRate}` : ''}) against ${m.grnNumber}.`
         };
       }
       return m;
@@ -3723,44 +1845,60 @@ class IndustrialStore {
     this.addNotification({
       type: 'invoice',
       title: 'Credit Note Applied to Vendor Bill',
-      message: 'Quantity variance reconciled against GRN. Bill is now 3-Way Matched and ready for payment clearance.',
+      message: `Variance reconciled against ${target.grnNumber}. Bill is now 3-Way Matched and ready for payment clearance.`,
       urgency: 'info',
       actionRoute: 'finance',
       metadata: {
-        subCategory: 'three_way_match'
+        subCategory: 'three_way_match',
+        projectCode: target.projectCode,
+        poNumber: target.poNumber
       }
     });
     this.saveToStorage();
+    return { success: true, message: `✓ Credit Note applied against ${target.grnNumber}. Ready for RTGS settlement.` };
   }
 
-  approveThreeWayMatchPayment(matchId: string) {
+  approveThreeWayMatchPayment(matchId: string): { success: boolean; message: string } {
+    if (!['Director', 'Finance Lead'].includes(this.currentRole)) {
+      return { success: false, message: 'Only Finance Lead or Managing Director can approve 3-Way Match vendor settlement.' };
+    }
     const target = this.threeWayMatches.find(m => m.id === matchId);
-    const linkedPo = target ? this.purchaseOrders.find(p => p.poNumber === target.poNumber) : undefined;
+    if (!target) return { success: false, message: '3-Way Match record not found.' };
+    if (target.status === 'Discrepancy Flagged') {
+      return { success: false, message: 'Payment blocked: Apply Vendor Credit Note or resolve invoice discrepancy first.' };
+    }
+    if (target.status === 'Payment Settled') {
+      return { success: false, message: 'Vendor bill is already Payment Settled.' };
+    }
+    const linkedPo = this.purchaseOrders.find(p => p.poNumber === target.poNumber);
+    const paymentRef = `UTR/SBI/${Date.now().toString().slice(-8)}`;
     this.threeWayMatches = this.threeWayMatches.map(m => {
       if (m.id === matchId) {
         return {
           ...m,
           status: 'Payment Settled' as const,
-          paymentRef: `UTR/SBI/${Date.now().toString().slice(-8)}`
+          verifiedBy: this.getCurrentUser()?.name || this.currentRole,
+          paymentRef
         };
       }
       return m;
     });
     this.addNotification({
       type: 'approval',
-      title: `Vendor Bill 3-Way Matched & Disbursed${target ? ` (${target.poNumber})` : ''}`,
+      title: `Vendor Bill 3-Way Matched & Disbursed (${target.poNumber})`,
       message: 'Approved for electronic RTGS payment following 3-way quantity & rate verification.',
       urgency: 'info',
       actionRoute: 'finance',
       metadata: {
         subCategory: 'three_way_match',
-        projectCode: linkedPo?.projectCode,
-        poNumber: target?.poNumber,
+        projectCode: linkedPo?.projectCode || target.projectCode,
+        poNumber: target.poNumber,
         vertical: linkedPo?.vertical,
-        amount: target?.totalBilledAmount
+        amount: target.totalBilledAmount
       }
     });
     this.saveToStorage();
+    return { success: true, message: `✓ Settlement approved for ${target.poNumber} (${paymentRef}).` };
   }
 
   updateInvoiceEInvoiceDetails(invoiceId: string, details: Partial<CustomerInvoice>) {
@@ -3794,9 +1932,10 @@ class IndustrialStore {
   }
 
   deleteInvoice(invoiceId: string): boolean {
-    const prevLen = this.invoices.length;
-    this.invoices = this.invoices.filter(i => i.id !== invoiceId && i.invoiceNumber !== invoiceId);
-    if (this.invoices.length !== prevLen) {
+    const target = this.invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
+    if (target) {
+      this.trackDeletedId('invoices', target.id);
+      this.invoices = this.invoices.filter(i => i.id !== target.id);
       this.saveToStorage();
       return true;
     }
@@ -3805,30 +1944,44 @@ class IndustrialStore {
 
   markInvoicePaid(invoiceId: string, paymentRef?: string): boolean {
     const inv = this.invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
-    if (inv) {
-      inv.amountPaid = inv.totalAmount;
-      inv.balanceDue = 0;
-      inv.status = 'Paid';
-      this.addNotification({
-        type: 'invoice',
-        title: `Payment Received: ${inv.invoiceNumber}`,
-        message: `Full settlement of ₹${(inv.totalAmount / 100000).toFixed(2)}L recorded for ${inv.customerName}${paymentRef ? ` (Ref: ${paymentRef})` : ''}.`,
-        urgency: 'info',
-        actionRoute: 'finance',
-        metadata: {
-          subCategory: 'payment_received',
-          projectId: inv.projectId,
-          projectCode: inv.projectCode,
-          vertical: inv.vertical,
-          customerName: inv.customerName,
-          invoiceNumber: inv.invoiceNumber,
-          amount: inv.totalAmount
-        }
-      });
-      this.saveToStorage();
-      return true;
+    if (!inv || inv.invoiceType === 'Proforma Invoice' || inv.status === 'Converted' || inv.status === 'Paid') {
+      return false;
     }
-    return false;
+    const remaining = inv.balanceDue > 0 ? inv.balanceDue : Math.max(0, Number((inv.totalAmount - inv.amountPaid).toFixed(2)));
+    const actor = this.getCurrentUser()?.name || this.currentRole;
+    if (remaining > 0) {
+      const rec: CustomerPaymentRecord = {
+        id: `pay-${Date.now()}`,
+        paymentDate: new Date().toISOString().split('T')[0],
+        amount: remaining,
+        paymentMode: 'Bank Transfer',
+        transactionRef: (paymentRef || '').trim() || `SETTLED-${inv.invoiceNumber}`,
+        recordedBy: actor,
+        notes: 'Full invoice settlement'
+      };
+      inv.paymentHistory = [rec, ...(inv.paymentHistory || [])];
+    }
+    inv.amountPaid = inv.totalAmount;
+    inv.balanceDue = 0;
+    inv.status = 'Paid';
+    this.addNotification({
+      type: 'invoice',
+      title: `Payment Received: ${inv.invoiceNumber}`,
+      message: `Full settlement of ₹${(inv.totalAmount / 100000).toFixed(2)}L recorded for ${inv.customerName}${paymentRef ? ` (Ref: ${paymentRef})` : ''}.`,
+      urgency: 'info',
+      actionRoute: 'finance',
+      metadata: {
+        subCategory: 'payment_received',
+        projectId: inv.projectId,
+        projectCode: inv.projectCode,
+        vertical: inv.vertical,
+        customerName: inv.customerName,
+        invoiceNumber: inv.invoiceNumber,
+        amount: inv.totalAmount
+      }
+    });
+    this.saveToStorage();
+    return true;
   }
 
   getStockMovements(scope?: BusinessScope): StockMovement[] {
@@ -3836,10 +1989,11 @@ class IndustrialStore {
     if (!targetScope || targetScope === 'ALL') {
       return [...this.stockMovements];
     }
+    const { projectByCode, inventoryById } = this.getLookupIndexes();
     return this.stockMovements.filter(sm => {
-      const proj = this.projects.find(p => p.code === sm.projectCode);
+      const proj = sm.projectCode ? projectByCode.get(sm.projectCode) : undefined;
       if (proj) return proj.vertical === targetScope;
-      const item = this.inventory.find(i => i.id === sm.itemId);
+      const item = inventoryById.get(sm.itemId);
       return item?.vertical === targetScope;
     });
   }
@@ -3862,78 +2016,81 @@ class IndustrialStore {
 
   // Multi-Business Executive Analytics Summary
   getBusinessMetricsSummary() {
-    const units = this.getBusinessUnits();
+    return this.getCachedComputed('businessMetricsSummary', () => {
+      const units = this.getBusinessUnits();
+      const { projectByCode } = this.getLookupIndexes();
 
-    const verticalSummaries = units.map(unit => {
-      const projects = this.projects.filter(p => p.vertical === unit.name);
-      const quotes = this.quotations.filter(q => q.vertical === unit.name && q.isCurrent);
-      const leads = this.leads.filter(l => l.vertical === unit.name);
-      const invoices = this.invoices.filter(i => {
-        if (i.vertical) return i.vertical === unit.name;
-        const proj = this.projects.find(p => p.code === i.projectCode);
-        return proj?.vertical === unit.name;
-      });
-      const pos = this.purchaseOrders.filter(po => {
-        if (po.vertical) return po.vertical === unit.name;
-        const proj = this.projects.find(p => p.code === po.projectCode);
-        return proj?.vertical === unit.name;
-      });
-      const exps = this.expenses.filter(e => {
-        if (e.vertical) return e.vertical === unit.name;
-        const proj = this.projects.find(p => p.code === e.projectCode);
-        return proj?.vertical === unit.name;
+      const verticalSummaries = units.map(unit => {
+        const projects = this.projects.filter(p => p.vertical === unit.name);
+        const quotes = this.quotations.filter(q => q.vertical === unit.name && q.isCurrent);
+        const leads = this.leads.filter(l => l.vertical === unit.name);
+        const invoices = this.invoices.filter(i => {
+          if (!isStatutoryTaxInvoice(i)) return false;
+          if (i.vertical) return i.vertical === unit.name;
+          return projectByCode.get(i.projectCode)?.vertical === unit.name;
+        });
+        const pos = this.purchaseOrders.filter(po => {
+          if (po.vertical) return po.vertical === unit.name;
+          return projectByCode.get(po.projectCode)?.vertical === unit.name;
+        });
+        const exps = this.expenses.filter(e => {
+          if (e.vertical) return e.vertical === unit.name;
+          return projectByCode.get(e.projectCode)?.vertical === unit.name;
+        });
+
+        const invoicedRevenue = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
+        const totalCosts = pos.reduce((sum, po) => sum + po.totalAmount, 0) + exps.reduce((sum, e) => sum + e.amount, 0);
+        const netProfit = invoicedRevenue - totalCosts;
+        const marginPercent = invoicedRevenue > 0 ? (netProfit / invoicedRevenue) * 100 : 0;
+
+        const activeProjects = projects.filter(p => p.status === 'Active' || p.status === 'At Risk');
+        const blockers = projects.filter(p => Boolean(p.mainBlocker));
+        const marginFloor = this.systemSettings.marginFloor ?? 20;
+        const status: 'Healthy' | 'At Risk' | 'On Track' = blockers.length > 0 ? 'At Risk' : (marginPercent >= marginFloor ? 'Healthy' : 'On Track');
+
+        return {
+          unit,
+          invoicedRevenue,
+          totalCosts,
+          netProfit,
+          marginPercent: Number(marginPercent.toFixed(1)),
+          activeProjectsCount: activeProjects.length,
+          quotationsCount: quotes.length,
+          leadsCount: leads.length,
+          blockersCount: blockers.length,
+          status
+        };
       });
 
-      const invoicedRevenue = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-      const totalCosts = pos.reduce((sum, po) => sum + po.totalAmount, 0) + exps.reduce((sum, e) => sum + e.amount, 0);
-      const netProfit = Math.max(0, invoicedRevenue - totalCosts);
-      const marginPercent = invoicedRevenue > 0 ? (netProfit / invoicedRevenue) * 100 : 25;
-      
-      const activeProjects = projects.filter(p => p.status === 'Active' || p.status === 'At Risk');
-      const blockers = projects.filter(p => Boolean(p.mainBlocker));
-      const status: 'Healthy' | 'At Risk' | 'On Track' = blockers.length > 0 ? 'At Risk' : (marginPercent >= 20 ? 'Healthy' : 'On Track');
+      const totalGroupIncome = verticalSummaries.reduce((sum, v) => sum + v.invoicedRevenue, 0);
+      const totalGroupExpense = verticalSummaries.reduce((sum, v) => sum + v.totalCosts, 0);
+      const totalGroupProfit = totalGroupIncome - totalGroupExpense;
+      const avgGroupMargin = totalGroupIncome > 0 ? (totalGroupProfit / totalGroupIncome) * 100 : 0;
+      const totalActiveProjects = verticalSummaries.reduce((sum, v) => sum + v.activeProjectsCount, 0);
+      const totalBlockers = verticalSummaries.reduce((sum, v) => sum + v.blockersCount, 0);
 
       return {
-        unit,
-        invoicedRevenue,
-        totalCosts,
-        netProfit,
-        marginPercent: Number(marginPercent.toFixed(1)),
-        activeProjectsCount: activeProjects.length,
-        quotationsCount: quotes.length,
-        leadsCount: leads.length,
-        blockersCount: blockers.length,
-        status
+        group: {
+          totalIncome: totalGroupIncome,
+          totalExpense: totalGroupExpense,
+          netProfit: totalGroupProfit,
+          avgMarginPercent: Number(avgGroupMargin.toFixed(1)),
+          totalActiveProjects,
+          totalBlockers
+        },
+        verticals: verticalSummaries
       };
     });
-
-    const totalGroupIncome = verticalSummaries.reduce((sum, v) => sum + v.invoicedRevenue, 0);
-    const totalGroupExpense = verticalSummaries.reduce((sum, v) => sum + v.totalCosts, 0);
-    const totalGroupProfit = Math.max(0, totalGroupIncome - totalGroupExpense);
-    const avgGroupMargin = totalGroupIncome > 0 ? (totalGroupProfit / totalGroupIncome) * 100 : 26.5;
-    const totalActiveProjects = verticalSummaries.reduce((sum, v) => sum + v.activeProjectsCount, 0);
-    const totalBlockers = verticalSummaries.reduce((sum, v) => sum + v.blockersCount, 0);
-
-    return {
-      group: {
-        totalIncome: totalGroupIncome,
-        totalExpense: totalGroupExpense,
-        netProfit: totalGroupProfit,
-        avgMarginPercent: Number(avgGroupMargin.toFixed(1)),
-        totalActiveProjects,
-        totalBlockers
-      },
-      verticals: verticalSummaries
-    };
   }
 
-  // Goods Receipt Note (GRN) Creation, Stock Receiving & PO Commitment Reconciliation
+  // Goods Receipt Note (GRN) Creation, Stock Receiving & Tax-Matched PO Commitment Reconciliation
   createGoodsReceiptNote(input: {
     poNumber: string;
     supplierName: string;
     challanNumber: string;
     warehouseLocation: string;
     receivedBy: string;
+    photoAttachment?: TaskProofAttachment;
     items: {
       itemName: string;
       orderedQty: number;
@@ -3942,27 +2099,86 @@ class IndustrialStore {
       rejectedQty: number;
       discrepancyNote?: string;
     }[];
-  }) {
+  }): { success: boolean; grn?: GoodsReceiptNote; error?: string } {
+    if (!input.challanNumber.trim() || !input.receivedBy.trim() || input.items.length === 0) {
+      return { success: false, error: 'Challan number, Receiver name, and at least one item row are required.' };
+    }
+
+    const po = this.purchaseOrders.find(p => p.poNumber === input.poNumber);
+    if (!po) {
+      return { success: false, error: `Purchase Order "${input.poNumber}" was not found.` };
+    }
+    if (po.status === 'Locked: Overrun' || po.status === 'Pending Approval') {
+      return { success: false, error: `PO ${po.poNumber} is locked (${po.status}) and cannot receive deliveries yet.` };
+    }
+
+    const normalizedChallan = input.challanNumber.trim().toLowerCase();
+    if (this.grns.some(g => g.poNumber === po.poNumber && g.challanNumber.trim().toLowerCase() === normalizedChallan)) {
+      return { success: false, error: `Duplicate challan "${input.challanNumber.trim()}" is already recorded against PO ${po.poNumber}.` };
+    }
+
+    const priorAcceptedByItem = new Map<string, number>();
+    this.grns
+      .filter(g => g.poNumber === po.poNumber)
+      .forEach(g => {
+        g.items.forEach(gi => {
+          const key = gi.itemName.trim().toLowerCase();
+          priorAcceptedByItem.set(key, (priorAcceptedByItem.get(key) || 0) + (gi.acceptedQty || 0));
+        });
+      });
+
+    for (const it of input.items) {
+      if (it.receivedQty < 0 || it.acceptedQty < 0 || it.rejectedQty < 0) {
+        return { success: false, error: `Quantities for "${it.itemName}" cannot be negative.` };
+      }
+      if (it.acceptedQty + it.rejectedQty > it.receivedQty) {
+        return { success: false, error: `Accepted + Rejected qty (${it.acceptedQty + it.rejectedQty}) cannot exceed Delivered qty (${it.receivedQty}) for "${it.itemName}".` };
+      }
+      if (it.rejectedQty > 0 && !it.discrepancyNote?.trim()) {
+        return { success: false, error: `Discrepancy reason is required when rejecting ${it.rejectedQty} unit(s) of "${it.itemName}".` };
+      }
+      const priorAccepted = priorAcceptedByItem.get(it.itemName.trim().toLowerCase()) || 0;
+      if (priorAccepted + it.acceptedQty > it.orderedQty + 0.0001) {
+        return {
+          success: false,
+          error: `Cumulative accepted quantity (${priorAccepted + it.acceptedQty}) exceeds PO ordered quantity (${it.orderedQty}) for "${it.itemName}".`
+        };
+      }
+    }
+
     const grnNumber = `GRN-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
     const newGRN: GoodsReceiptNote = {
       id: `grn-${Date.now()}`,
       grnNumber,
       poNumber: input.poNumber,
       supplierName: input.supplierName,
-      challanNumber: input.challanNumber,
+      challanNumber: input.challanNumber.trim(),
       receiptDate: new Date().toISOString().split('T')[0],
-      receivedBy: input.receivedBy,
+      receivedBy: input.receivedBy.trim(),
       warehouseLocation: input.warehouseLocation,
       items: input.items
     };
 
-    const po = this.purchaseOrders.find(p => p.poNumber === input.poNumber);
-    const targetProjectCode = po ? po.projectCode : 'GENERAL-STORES';
+    const targetProjectCode = po.projectCode || 'GENERAL-STORES';
 
-    // Update inventory for accepted items & record movement
+    const findPoLine = (itemName: string) =>
+      po.items.find(pi =>
+        pi.itemName.toLowerCase() === itemName.toLowerCase() ||
+        pi.itemName.toLowerCase().includes(itemName.toLowerCase()) ||
+        itemName.toLowerCase().includes(pi.itemName.toLowerCase())
+      );
+
+    // Update inventory for accepted items at net-of-GST unit value & record stock movement
     input.items.forEach(it => {
+      const poItem = findPoLine(it.itemName);
+      const netLineUnitCost = poItem
+        ? Number(((poItem.total > 0 ? poItem.total : poItem.qty * poItem.unitPrice) / Math.max(1, poItem.qty)).toFixed(2))
+        : 0;
+      const itemUom = poItem?.uom || 'Nos';
+
       if (it.acceptedQty > 0) {
         let invItem = this.inventory.find(i =>
+          i.name.toLowerCase() === it.itemName.toLowerCase() ||
           i.name.toLowerCase().includes(it.itemName.toLowerCase()) ||
           it.itemName.toLowerCase().includes(i.name.toLowerCase())
         );
@@ -3971,21 +2187,19 @@ class IndustrialStore {
           invItem.onHand += it.acceptedQty;
           invItem.available = invItem.onHand - invItem.reserved;
         } else {
-          // Register newly procured material into inventory yard catalog
-          const poItem = po?.items.find(pi => pi.itemName.toLowerCase() === it.itemName.toLowerCase());
           const newInv: InventoryItem = {
             id: `inv-${Date.now()}-${Math.floor(Math.random() * 100)}`,
             code: `MAT-${String(this.inventory.length + 1).padStart(3, '0')}`,
             name: it.itemName,
-            vertical: po?.vertical,
+            vertical: po.vertical,
             category: 'Raw Material',
-            uom: 'Nos',
+            uom: itemUom,
             onHand: it.acceptedQty,
             reserved: 0,
             available: it.acceptedQty,
             minThreshold: 2,
             reorderQty: 5,
-            unitCost: poItem ? poItem.unitPrice : 0,
+            unitCost: netLineUnitCost,
             warehouseLocation: input.warehouseLocation
           };
           this.inventory.unshift(newInv);
@@ -4000,81 +2214,107 @@ class IndustrialStore {
           itemName: it.itemName,
           movementType: 'Receipt (GRN)',
           qty: it.acceptedQty,
-          uom: invItem ? invItem.uom : 'Nos',
+          uom: invItem ? invItem.uom : itemUom,
           projectCode: targetProjectCode,
           referenceNo: grnNumber,
-          user: input.receivedBy,
-          remarks: `Received against PO ${input.poNumber}. DC: ${input.challanNumber}. Location: ${input.warehouseLocation}`
+          user: input.receivedBy.trim(),
+          remarks: `Received against PO ${input.poNumber}. DC: ${input.challanNumber.trim()}. Location: ${input.warehouseLocation}`
         });
       }
     });
 
-    // Reconcile PO status, project committedCost -> actualCost, and generate 3-Way Match records
-    if (po) {
-      const hasRejections = input.items.some(it => it.rejectedQty > 0 || it.receivedQty < it.orderedQty);
-      const wasOpen = po.status === 'Approved' || po.status === 'Issued';
-      po.status = hasRejections ? 'Approved' : 'Completed';
+    // Compute exact tax-inclusive PO line value so PO commitment release matches actualCost debit down to GST
+    const acceptedGrossValue = Number(
+      input.items.reduce((sum, it) => {
+        if (it.acceptedQty <= 0) return sum;
+        const matchedLine = findPoLine(it.itemName);
+        if (!matchedLine) {
+          const fallbackUnitGross = po.totalAmount / Math.max(1, it.orderedQty);
+          return sum + (it.acceptedQty * fallbackUnitGross);
+        }
+        const lineBasic = matchedLine.total > 0
+          ? matchedLine.total
+          : matchedLine.qty * matchedLine.unitPrice * (1 - (matchedLine.discountPercent || 0) / 100);
+        const taxRate = matchedLine.taxRate ?? 18;
+        const lineGross = lineBasic * (1 + taxRate / 100);
+        const unitGrossRate = lineGross / Math.max(1, matchedLine.qty);
+        return sum + (it.acceptedQty * unitGrossRate);
+      }, 0).toFixed(2)
+    );
 
-      // Compute accepted financial value from PO line prices
-      const acceptedValue = input.items.reduce((sum, it) => {
-        const matchedLine = po.items.find(pi =>
-          pi.itemName.toLowerCase().includes(it.itemName.toLowerCase()) ||
-          it.itemName.toLowerCase().includes(pi.itemName.toLowerCase())
-        );
-        const unitRate = matchedLine ? matchedLine.unitPrice : (po.totalAmount / Math.max(1, it.orderedQty));
-        return sum + (it.acceptedQty * unitRate);
-      }, 0);
+    const nextAcceptedByItem = new Map(priorAcceptedByItem);
+    input.items.forEach(it => {
+      const k = it.itemName.trim().toLowerCase();
+      nextAcceptedByItem.set(k, (nextAcceptedByItem.get(k) || 0) + (it.acceptedQty || 0));
+    });
+    const allLinesFullyAccepted = po.items.every(pi => {
+      const totalAcc = nextAcceptedByItem.get(pi.itemName.trim().toLowerCase()) || 0;
+      return totalAcc >= pi.qty;
+    });
 
-      if (wasOpen && acceptedValue > 0) {
-        const project = this.projects.find(p => p.code === po.projectCode || p.id === po.projectId);
-        if (project) {
-          const commitmentToRelease = Math.min(project.committedCost, hasRejections ? acceptedValue : po.totalAmount);
-          project.committedCost = Math.max(0, project.committedCost - commitmentToRelease);
-          project.actualCost += acceptedValue;
+    const wasOpen = po.status === 'Approved' || po.status === 'Issued';
+    po.status = allLinesFullyAccepted ? 'Completed' : 'Approved';
 
-          if (po.stageId && project.stages) {
-            const targetStage = project.stages.find(s => s.id === po.stageId);
-            if (targetStage) {
-              const stageRelease = Math.min(targetStage.committedCost || 0, commitmentToRelease);
-              targetStage.committedCost = Math.max(0, (targetStage.committedCost || 0) - stageRelease);
-              targetStage.actualCost = (targetStage.actualCost || 0) + acceptedValue;
-            }
+    if (wasOpen && acceptedGrossValue > 0) {
+      const project = this.projects.find(p => p.code === po.projectCode || p.id === po.projectId);
+      if (project) {
+        const commitmentToRelease = Math.min(project.committedCost, acceptedGrossValue);
+        project.committedCost = Math.max(0, Number((project.committedCost - commitmentToRelease).toFixed(2)));
+        project.actualCost = Number((project.actualCost + acceptedGrossValue).toFixed(2));
+
+        if (po.stageId && project.stages) {
+          const targetStage = project.stages.find(s => s.id === po.stageId);
+          if (targetStage) {
+            const stageRelease = Math.min(targetStage.committedCost || 0, commitmentToRelease);
+            targetStage.committedCost = Math.max(0, Number(((targetStage.committedCost || 0) - stageRelease).toFixed(2)));
+            targetStage.actualCost = Number(((targetStage.actualCost || 0) + acceptedGrossValue).toFixed(2));
           }
         }
       }
+    }
 
-      // Generate 3-Way Match entry in Finance Engine for each received item
-      input.items.forEach((it, idx) => {
-        const matchedLine = po.items.find(pi =>
-          pi.itemName.toLowerCase().includes(it.itemName.toLowerCase()) ||
-          it.itemName.toLowerCase().includes(pi.itemName.toLowerCase())
-        );
-        const rate = matchedLine ? matchedLine.unitPrice : 0;
-        const varianceQty = Math.max(0, it.receivedQty - it.acceptedQty);
-        const isDiscrepant = varianceQty > 0 || it.acceptedQty < it.orderedQty;
+    // Generate 3-Way Match entry in Finance Engine for each received item with actual UOM
+    input.items.forEach((it, idx) => {
+      const matchedLine = findPoLine(it.itemName);
+      const rate = matchedLine ? matchedLine.unitPrice : 0;
+      const varianceQty = Number((it.receivedQty - it.acceptedQty).toFixed(2));
+      const isDiscrepant = varianceQty !== 0 || it.rejectedQty > 0;
 
-        this.threeWayMatches.unshift({
-          id: `match-${Date.now()}-${idx}`,
-          poNumber: po.poNumber,
-          grnNumber,
-          supplierInvoiceNumber: input.challanNumber,
-          supplierName: input.supplierName,
-          projectCode: po.projectCode,
-          itemName: it.itemName,
-          poQty: it.orderedQty,
-          poRate: rate,
-          grnAcceptedQty: it.acceptedQty,
-          grnRejectedQty: it.rejectedQty,
-          invoiceBilledQty: it.receivedQty,
-          invoiceBilledRate: rate,
-          totalBilledAmount: it.receivedQty * rate,
-          varianceQty,
-          varianceRate: 0,
-          status: isDiscrepant ? 'Discrepancy Flagged' : 'Matched - Approved',
-          discrepancyReason: isDiscrepant
-            ? (it.discrepancyNote || `GRN accepted ${it.acceptedQty} of ${it.orderedQty} ordered (${it.rejectedQty} rejected).`)
-            : undefined
-        });
+      this.threeWayMatches.unshift({
+        id: `match-${Date.now()}-${idx}`,
+        poNumber: po.poNumber,
+        grnNumber,
+        supplierInvoiceNumber: input.challanNumber.trim(),
+        supplierName: input.supplierName,
+        projectCode: po.projectCode,
+        itemName: it.itemName,
+        uom: matchedLine?.uom || 'Nos',
+        poQty: it.orderedQty,
+        poRate: rate,
+        grnAcceptedQty: it.acceptedQty,
+        grnRejectedQty: it.rejectedQty,
+        invoiceBilledQty: it.receivedQty,
+        invoiceBilledRate: rate,
+        totalBilledAmount: Number((it.receivedQty * rate).toFixed(2)),
+        varianceQty,
+        varianceRate: 0,
+        status: isDiscrepant ? 'Discrepancy Flagged' : 'Matched - Approved',
+        discrepancyReason: isDiscrepant
+          ? (it.discrepancyNote || `GRN accepted ${it.acceptedQty} of ${it.receivedQty} delivered (${it.rejectedQty} rejected). Log vendor invoice or apply Credit Note.`)
+          : undefined
+      });
+    });
+
+    if (input.photoAttachment?.fileData && po.projectCode) {
+      this.addVaultDoc({
+        projectCode: po.projectCode,
+        title: `GRN Inspection Proof (${grnNumber} — ${input.challanNumber.trim()})`,
+        category: 'Customer Acceptance',
+        revision: 'R0',
+        uploadedBy: input.receivedBy.trim(),
+        fileSize: input.photoAttachment.size || '1.0 MB',
+        fileData: input.photoAttachment.fileData,
+        fileType: input.photoAttachment.type === 'image' ? 'image' : 'pdf'
       });
     }
 
@@ -4083,19 +2323,19 @@ class IndustrialStore {
     this.addNotification({
       type: 'stock',
       title: `Goods Receipt Completed: ${grnNumber}`,
-      message: `Received shipment from ${input.supplierName} under challan ${input.challanNumber}${po ? ` (PO ${po.poNumber} reconciled in Finance & Inventory)` : ''}.`,
+      message: `Received shipment from ${input.supplierName} under challan ${input.challanNumber.trim()} (PO ${po.poNumber} reconciled in Finance & Inventory).`,
       urgency: 'info',
       actionRoute: 'inventory',
       metadata: {
         subCategory: 'grn_receipt',
-        projectCode: po?.projectCode,
-        poNumber: po?.poNumber,
-        vertical: po?.vertical
+        projectCode: po.projectCode,
+        poNumber: po.poNumber,
+        vertical: po.vertical
       }
     });
 
     this.saveToStorage();
-    return newGRN;
+    return { success: true, grn: newGRN };
   }
 
   // Project Blocker Persistence
@@ -4156,7 +2396,7 @@ class IndustrialStore {
     return true;
   }
 
-  // Site Expense Logging & Real-Time Project Actuals Debiting
+  // Site Expense Logging & Real-Time Project Actuals Debiting with Budget Cap & Duplicate Bill Guard
   addProjectExpense(input: {
     projectCode: string;
     stageId?: string;
@@ -4170,9 +2410,41 @@ class IndustrialStore {
     receiptData?: string;
     receiptSize?: string;
     approvedBy?: string;
-  }) {
-    const expenseNumber = `EXP-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
+  }): { success: boolean; expense?: ProjectExpense; error?: string } {
+    if (!input.amount || input.amount <= 0) {
+      return { success: false, error: 'Expense amount must be greater than zero.' };
+    }
+    if (!input.vendorName?.trim() || !input.billNumber?.trim()) {
+      return { success: false, error: 'Vendor / Payee name and Bill Number are required.' };
+    }
+    const cleanReceiptUrl = (input.receiptUrl || '').trim();
+    if (!cleanReceiptUrl || cleanReceiptUrl === 'Receipt_Doc_Captured.pdf' || cleanReceiptUrl === 'Receipt_Scan_Oct26.pdf') {
+      return { success: false, error: 'Genuine receipt / bill attachment is required for site expense claims.' };
+    }
+
+    const dupExpense = this.expenses.find(
+      ex =>
+        ex.projectCode === input.projectCode &&
+        ex.vendorName.trim().toLowerCase() === input.vendorName.trim().toLowerCase() &&
+        ex.billNumber.trim().toLowerCase() === input.billNumber.trim().toLowerCase()
+    );
+    if (dupExpense) {
+      return { success: false, error: `Duplicate bill "${input.billNumber.trim()}" for ${input.vendorName.trim()} already logged on ${input.projectCode}.` };
+    }
+
     const project = this.projects.find(p => p.code === input.projectCode);
+    if (project && project.budgetApproved > 0) {
+      const lockThreshold = this.systemSettings.budgetLockThreshold || 100;
+      const projectedUtil = ((project.actualCost + project.committedCost + input.amount) / project.budgetApproved) * 100;
+      if (projectedUtil > lockThreshold && this.currentRole !== 'Director') {
+        return {
+          success: false,
+          error: `Expense breaches ${project.code}'s approved budget limit (${projectedUtil.toFixed(1)}% vs ${lockThreshold}% cap). Director budget update required.`
+        };
+      }
+    }
+
+    const expenseNumber = `EXP-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
 
     const newExpense: ProjectExpense = {
       id: `exp-${Date.now()}`,
@@ -4184,13 +2456,13 @@ class IndustrialStore {
       vertical: project?.vertical,
       category: input.category,
       amount: input.amount,
-      vendorName: input.vendorName,
-      billNumber: input.billNumber,
+      vendorName: input.vendorName.trim(),
+      billNumber: input.billNumber.trim(),
       date: new Date().toISOString().split('T')[0],
-      receiptUrl: input.receiptUrl || 'Receipt_Doc_Captured.pdf',
+      receiptUrl: cleanReceiptUrl,
       receiptData: input.receiptData,
       receiptSize: input.receiptSize,
-      approvedBy: input.approvedBy || 'Site Engineer',
+      approvedBy: input.approvedBy || this.getCurrentUser()?.name || 'Site Engineer',
       notes: input.notes
     };
 
@@ -4280,7 +2552,7 @@ class IndustrialStore {
     });
 
     this.saveToStorage();
-    return newExpense;
+    return { success: true, expense: newExpense };
   }
 
   // Lead & RFQ Actions
@@ -4360,7 +2632,7 @@ class IndustrialStore {
 
     if (auditText) {
       this.addLeadActivityLog(leadId, {
-        user: actor || this.getCurrentUser()?.name || 'Andrew Forbat (Director)',
+        user: actor || this.getCurrentUser()?.name || this.users[0]?.name || 'System User',
         text: auditText,
         type: 'note'
       });
@@ -4412,6 +2684,7 @@ class IndustrialStore {
   }
 
   deleteLead(leadId: string) {
+    this.trackDeletedId('leads', leadId);
     this.leads = this.leads.filter(l => l.id !== leadId);
     this.saveToStorage();
   }
@@ -4552,7 +2825,7 @@ class IndustrialStore {
         matchedLeadId = l.id;
         return {
           ...l,
-          stage: newQuote.status === 'Draft' ? l.stage : ('Quotation Sent' as const),
+          stage: (newQuote.status === 'Sent' || newQuote.status === 'Approved') ? ('Quotation Sent' as const) : l.stage,
           linkedQuotationId: newQuote.id,
           linkedQuotationNumber: newQuote.quotationNumber
         };
@@ -4572,14 +2845,21 @@ class IndustrialStore {
       this.approvals.unshift({
         id: `appr-${Date.now()}`,
         type: 'Discount & Margin',
-        title: `Commercial Approval for ${newQuote.customerName} (${newQuote.quotationNumber})`,
+        title: `Commercial Approval for ${newQuote.customerName} (${newQuote.versionCode || newQuote.quotationNumber})`,
         requester: this.getCurrentUser()?.name || 'Sales Team',
         department: 'Sales & Commercial',
+        projectCode: newQuote.quotationNumber,
         amount: newQuote.totalAmount,
         triggeredRule: `Gross margin is ${newQuote.grossMarginPercent.toFixed(1)}% (Threshold ${marginFloor}%) with ${newQuote.discountPercent}% discount (Limit ${maxDiscount}%).`,
         details: newQuote.approvalReason || 'Approval requested for competitive bid pricing.',
         status: 'Pending',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        metadata: {
+          type: 'quotation',
+          quotationId: newQuote.id,
+          versionCode: newQuote.versionCode,
+          requiredApproverRole: 'Director'
+        }
       });
       this.addNotification({
         type: 'approval',
@@ -4625,6 +2905,8 @@ class IndustrialStore {
       nextStatus = needsApproval ? 'Pending Approval' : 'Sent';
     } else if (!costingVerified && nextStatus !== 'Draft') {
       nextStatus = 'Draft';
+    } else if (nextStatus !== 'Draft' && needsApproval) {
+      nextStatus = 'Pending Approval';
     }
 
     const updatedQuote: Quotation = {
@@ -4647,18 +2929,43 @@ class IndustrialStore {
 
     this.quotations[idx] = updatedQuote;
 
-    if (proceedToNextStage && needsApproval) {
+    if (updatedQuote.status === 'Sent' || updatedQuote.status === 'Approved') {
+      this.leads = this.leads.map(l => {
+        if (l.id === updatedQuote.leadId || l.linkedQuotationId === updatedQuote.id) {
+          return {
+            ...l,
+            stage: (l.stage === 'New' || l.stage === 'Contacted' || l.stage === 'RFQ Received') ? ('Quotation Sent' as const) : l.stage,
+            linkedQuotationId: updatedQuote.id,
+            linkedQuotationNumber: updatedQuote.quotationNumber
+          };
+        }
+        return l;
+      });
+    }
+
+    const needsPendingApprovalRecord = updatedQuote.status === 'Pending Approval' && needsApproval;
+    const alreadyPending = this.approvals.some(
+      a => a.status === 'Pending' && a.metadata?.quotationId === updatedQuote.id
+    );
+    if (needsPendingApprovalRecord && !alreadyPending) {
       this.approvals.unshift({
         id: `appr-${Date.now()}`,
         type: 'Discount & Margin',
         title: `Commercial Approval for ${updatedQuote.customerName} (${updatedQuote.versionCode || updatedQuote.quotationNumber})`,
         requester: this.getCurrentUser()?.name || 'Project Manager',
         department: 'Sales & Commercial',
+        projectCode: updatedQuote.quotationNumber,
         amount: updatedQuote.totalAmount,
         triggeredRule: `Gross margin is ${updatedQuote.grossMarginPercent.toFixed(1)}% (Threshold ${marginFloor}%) with ${updatedQuote.discountPercent}% discount (Limit ${maxDiscount}%).`,
         details: updatedQuote.approvalReason || 'Approval requested for bid pricing.',
         status: 'Pending',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        metadata: {
+          type: 'quotation',
+          quotationId: updatedQuote.id,
+          versionCode: updatedQuote.versionCode,
+          requiredApproverRole: 'Director'
+        }
       });
       this.addNotification({
         type: 'approval',
@@ -4749,6 +3056,10 @@ class IndustrialStore {
     );
     if (linkedLead) {
       linkedLead.linkedQuotationId = newRevision.id;
+      linkedLead.linkedQuotationNumber = baseNum;
+      if ((newRevision.status === 'Sent' || newRevision.status === 'Approved') && (linkedLead.stage === 'New' || linkedLead.stage === 'Contacted' || linkedLead.stage === 'RFQ Received')) {
+        linkedLead.stage = 'Quotation Sent';
+      }
       this.addLeadActivityLog(linkedLead.id, {
         user: this.getCurrentUser()?.name || 'Project Manager',
         text: `Quotation revised to ${versionCode}: ${changeNote} (₹${(newRevision.totalAmount / 100000).toFixed(2)}L).`,
@@ -4756,18 +3067,25 @@ class IndustrialStore {
       });
     }
 
-    if (needsApproval) {
+    if (needsApproval && costingVerified) {
       this.approvals.unshift({
         id: `appr-rev-${Date.now()}`,
         type: 'Discount & Margin',
         title: `Commercial Approval for ${newRevision.customerName} (${versionCode})`,
         requester: this.getCurrentUser()?.name || 'Project Manager',
         department: 'Sales & Commercial',
+        projectCode: baseNum,
         amount: newRevision.totalAmount,
         triggeredRule: `Revised margin is ${newRevision.grossMarginPercent.toFixed(1)}% (Floor ${marginFloor}%) with ${newRevision.discountPercent}% discount.`,
         details: newRevision.changeNote || 'Approval requested for revised commercial quotation.',
         status: 'Pending',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        metadata: {
+          type: 'quotation',
+          quotationId: newRevision.id,
+          versionCode,
+          requiredApproverRole: 'Director'
+        }
       });
       this.addNotification({
         type: 'approval',
@@ -4788,6 +3106,55 @@ class IndustrialStore {
   ): CommunicationLog | null {
     const q = this.quotations.find(qt => qt.id === quoteId);
     if (!q) return null;
+    if (q.status === 'Pending Approval' || q.status === 'Rejected' || q.costingVerified === false) {
+      return null;
+    }
+
+    if (q.status === 'Draft') {
+      const marginFloor = this.systemSettings.marginFloor ?? 20;
+      const maxDiscount = this.systemSettings.maxDiscountWithoutApproval ?? 10;
+      const totals = this.recomputeQuotationTotals(q.items, q.discountPercent);
+      const needsApproval =
+        !this.hasCompleteQuotationCosting(q.items) ||
+        totals.grossMarginPercent < marginFloor ||
+        (q.discountPercent || 0) > maxDiscount;
+      if (needsApproval) {
+        if (this.hasCompleteQuotationCosting(q.items)) {
+          q.status = 'Pending Approval';
+          q.requiresCommercialApproval = true;
+          const alreadyPending = this.approvals.some(
+            a => a.status === 'Pending' && a.metadata?.quotationId === q.id
+          );
+          if (!alreadyPending) {
+            this.approvals.unshift({
+              id: `appr-${Date.now()}`,
+              type: 'Discount & Margin',
+              title: `Commercial Approval for ${q.customerName} (${q.versionCode || q.quotationNumber})`,
+              requester: this.getCurrentUser()?.name || 'Sales Team',
+              department: 'Sales & Commercial',
+              projectCode: q.quotationNumber,
+              amount: q.totalAmount,
+              triggeredRule: `Gross margin is ${totals.grossMarginPercent.toFixed(1)}% (Threshold ${marginFloor}%) with ${q.discountPercent}% discount (Limit ${maxDiscount}%).`,
+              details: q.approvalReason || 'Sharing blocked until Director approves margin/discount exception.',
+              status: 'Pending',
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              metadata: {
+                type: 'quotation',
+                quotationId: q.id,
+                versionCode: q.versionCode,
+                requiredApproverRole: 'Director'
+              }
+            });
+          }
+          this.saveToStorage();
+        }
+        return null;
+      }
+      q.status = 'Sent';
+    } else if (q.status === 'Approved') {
+      q.status = 'Sent';
+    }
+
     const entry: CommunicationLog = {
       ...comm,
       id: `comm-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -4796,14 +3163,18 @@ class IndustrialStore {
     };
     q.communications = [entry, ...(q.communications || [])];
     q.sentAt = entry.sentAt;
-    if (q.status === 'Approved' || q.status === 'Draft') {
-      if (q.costingVerified !== false) q.status = 'Sent';
-    }
 
+    const baseNum = (q.baseQuotationNumber || q.quotationNumber || '').replace(/-R\d+$/i, '');
     const linkedLead = this.leads.find(
-      l => (q.leadId && l.id === q.leadId) || l.linkedQuotationNumber === q.quotationNumber
+      l =>
+        (q.leadId && l.id === q.leadId) ||
+        l.linkedQuotationId === q.id ||
+        (baseNum && l.linkedQuotationNumber === baseNum)
     );
     if (linkedLead) {
+      if (linkedLead.stage === 'New' || linkedLead.stage === 'Contacted' || linkedLead.stage === 'RFQ Received') {
+        linkedLead.stage = 'Quotation Sent';
+      }
       this.addLeadActivityLog(linkedLead.id, {
         user: entry.sentBy,
         text: `Shared ${q.versionCode || q.quotationNumber} via ${entry.channel} to ${entry.recipient} (${entry.recipientContact}).`,
@@ -4972,6 +3343,61 @@ class IndustrialStore {
       });
     }
 
+    const resolvedPoNumber = poData.poNumber.trim();
+    const baseQuoteNum = (poData.quotationNumber || '').replace(/-R\d+$/i, '');
+    const linkedQuote = this.quotations.find(
+      q => (poData.quotationId && q.id === poData.quotationId) || (baseQuoteNum && (q.quotationNumber === baseQuoteNum || q.versionCode === poData.quotationNumber))
+    );
+    if (poData.customerName.trim()) {
+      const resolvedGstin = (poData.customerGstin || linkedQuote?.customerGstin || '').trim().toUpperCase();
+      this.addCustomer({
+        companyName: poData.customerName.trim(),
+        contactPerson: poData.contactPerson || linkedQuote?.contactPerson || parentLead?.contactPerson || '',
+        phone: linkedQuote?.customerPhone || parentLead?.phone || '',
+        email: linkedQuote?.customerEmail || parentLead?.email || '',
+        gstin: resolvedGstin,
+        pan: extractPanFromGstin(resolvedGstin),
+        address: (poData.customerAddress || linkedQuote?.customerAddress || parentLead?.customerAddress || parentLead?.location || '').trim(),
+        stateCode: resolvedGstin ? resolvedGstin.slice(0, 2) : undefined,
+        vertical: poData.vertical,
+        paymentTerms: linkedQuote?.paymentTerms || parentLead?.paymentTerms || 'Net 30 Days',
+        creditLimit: Math.max(0, poData.poValue || 0)
+      });
+    }
+
+    let cpoId = poData.customerPoId;
+    if (!cpoId || !this.customerPOs.some(c => c.id === cpoId)) {
+      const createdCpo: CustomerPO = {
+        id: cpoId || `cpo-${Date.now()}`,
+        poNumber: resolvedPoNumber,
+        quotationId: poData.quotationId || linkedQuote?.id || '',
+        quotationNumber: baseQuoteNum || poData.quotationNumber,
+        customerName: poData.customerName,
+        contactPerson: poData.contactPerson || linkedQuote?.contactPerson,
+        customerGstin: poData.customerGstin || linkedQuote?.customerGstin,
+        customerAddress: poData.customerAddress || linkedQuote?.customerAddress,
+        vertical: poData.vertical,
+        orderValue: poData.poValue || poLineItems.reduce((s, li) => s + li.contractTotal, 0) || Math.round(poData.budgetApproved / 0.82),
+        poDate: sDate,
+        deliveryDeadline: tDate!,
+        projectStartDate: sDate,
+        projectEndDate: tDate,
+        kickoffGates: poData.kickoffGates,
+        paymentTerms: linkedQuote?.paymentTerms || 'Net 30 Days',
+        differenceFlags: [],
+        items: poData.poItems,
+        status: 'Converted to Project',
+        convertedProjectCode: projectCode,
+        convertedProjectId: projId,
+        leadId: poData.leadId || linkedQuote?.leadId,
+        poFileRef: poData.poFileRef,
+        poFileData: poData.poFileData,
+        poFileType: poData.poFileType
+      };
+      this.addCustomerPO(createdCpo);
+      cpoId = createdCpo.id;
+    }
+
     const newProject: Project = {
       id: projId,
       code: projectCode,
@@ -4999,7 +3425,7 @@ class IndustrialStore {
       stages: projectStages,
       quotationId: poData.quotationId,
       quotationNumber: poData.quotationNumber,
-      customerPoId: poData.customerPoId,
+      customerPoId: cpoId,
       planApprovalStatus: 'Draft Planning',
       planningLinked: true,
       financeLinked: true,
@@ -5020,24 +3446,27 @@ class IndustrialStore {
 
     // Update associated quotation status & PO linkage
     this.quotations = this.quotations.map(q =>
-      (poData.quotationId && q.id === poData.quotationId) || q.quotationNumber === poData.quotationNumber
-        ? { ...q, status: 'Accepted', linkedPoId: poData.customerPoId, linkedPoNumber: poData.poNumber }
+      (poData.quotationId && q.id === poData.quotationId) ||
+      (baseQuoteNum && (q.quotationNumber === baseQuoteNum || q.baseQuotationNumber === baseQuoteNum))
+        ? { ...q, status: 'Accepted', linkedPoId: cpoId, linkedPoNumber: resolvedPoNumber }
         : q
     );
 
     // Bi-directional Linkage: Update parent lead status to Won and record the Project Code and Customer PO #
     let matchedLeadId: string | undefined;
     this.leads = this.leads.map(l => {
+      const leadQuoteClean = (l.linkedQuotationNumber || '').replace(/-R\d+$/i, '');
       if (
         (poData.leadId && l.id === poData.leadId) ||
-        l.linkedQuotationNumber === poData.quotationNumber ||
-        (l.companyName.toLowerCase() === poData.customerName.toLowerCase() && l.stage !== 'Won')
+        (poData.quotationId && l.linkedQuotationId === poData.quotationId) ||
+        (baseQuoteNum && leadQuoteClean === baseQuoteNum) ||
+        (l.companyName.toLowerCase().trim() === poData.customerName.toLowerCase().trim() && l.stage !== 'Won')
       ) {
         matchedLeadId = l.id;
         return {
           ...l,
           stage: 'Won' as const,
-          linkedPoNumber: poData.poNumber,
+          linkedPoNumber: resolvedPoNumber,
           convertedProjectCode: hydrated.code
         };
       }
@@ -5052,25 +3481,7 @@ class IndustrialStore {
       });
     }
 
-    // Ensure customer exists in Master Data Directory
-    const existingCustomer = this.customers.find(
-      c => c.companyName.toLowerCase() === poData.customerName.trim().toLowerCase()
-    );
-    if (!existingCustomer && poData.customerName.trim()) {
-      this.customers.unshift({
-        id: `cust-${Date.now()}`,
-        companyName: poData.customerName.trim(),
-        vertical: poData.vertical,
-        gstin: poData.customerGstin || 'PENDING-GSTIN-UPDATE',
-        pan: (poData.customerGstin || '').slice(2, 12) || 'PENDINGPAN',
-        address: poData.customerAddress || parentLead?.location || 'Industrial Plant Site',
-        paymentTerms: '30 Days Net',
-        contactPerson: poData.contactPerson || parentLead?.contactPerson || 'Procurement Lead',
-        phone: parentLead?.phone || '+91 98000 00000',
-        email: parentLead?.email || 'accounts@client.com',
-        creditLimit: Math.max(5000000, hydrated.poValue || 5000000)
-      });
-    }
+    // Customer record already created/deduplicated safely above via this.addCustomer(...)
 
     this.addNotification({
       type: 'milestone',
@@ -5418,9 +3829,17 @@ class IndustrialStore {
   }
 
   // Approvals Resolution
-  resolveApproval(approvalId: string, decision: 'Approved' | 'Rejected', comment: string, reviewer: string) {
+  resolveApproval(approvalId: string, decision: 'Approved' | 'Rejected', comment: string, reviewer: string): { success: boolean; message: string } {
     const appr = this.approvals.find(a => a.id === approvalId);
-    if (!appr) return;
+    if (!appr) return { success: false, message: 'Approval request not found.' };
+
+    const activeUser = this.getCurrentUser();
+    if (!canRoleAuthorizeApproval(this.currentRole, appr)) {
+      return { success: false, message: `Role "${this.currentRole}" is not authorized to sign off "${appr.type}".` };
+    }
+    if (this.currentRole !== 'Director' && activeUser?.name && appr.requester === activeUser.name) {
+      return { success: false, message: 'Segregation of duties: You cannot approve your own request.' };
+    }
 
     appr.status = decision;
     appr.reviewedBy = reviewer;
@@ -5447,11 +3866,25 @@ class IndustrialStore {
         }
       }
 
-      // If it was a quotation discount approval, update quotation status
+      // If it was a quotation discount approval, update exact quotation revision & advance early lead
       if (appr.type === 'Discount & Margin') {
-        const quote = this.quotations.find(q => appr.title.includes(q.quotationNumber) || appr.projectCode === q.quotationNumber);
+        const quote = this.quotations.find(
+          q =>
+            (appr.metadata?.quotationId && q.id === appr.metadata.quotationId) ||
+            (appr.metadata?.versionCode && q.versionCode === appr.metadata.versionCode)
+        ) || this.quotations.find(q => q.isCurrent && (appr.title.includes(q.quotationNumber) || appr.projectCode === q.quotationNumber));
         if (quote) {
           quote.status = 'Approved';
+          quote.requiresCommercialApproval = false;
+          this.leads = this.leads.map(l => {
+            if (l.id === quote.leadId || l.linkedQuotationId === quote.id) {
+              return {
+                ...l,
+                stage: (l.stage === 'New' || l.stage === 'Contacted' || l.stage === 'RFQ Received') ? ('Quotation Sent' as const) : l.stage
+              };
+            }
+            return l;
+          });
         }
       }
 
@@ -5471,7 +3904,7 @@ class IndustrialStore {
         const { category, material, partNo, qty, rate, gstNumber, totalCost, supplierName, projectCode } = appr.metadata;
         const generatedPO = this.createPurchaseOrder({
           supplierName: supplierName || 'Industrial Supplier',
-          projectCode: projectCode || appr.projectCode || 'LGT-FAB-2026-018',
+          projectCode: projectCode || appr.projectCode || this.projects[0]?.code || 'GENERAL-STORES',
           items: [
             {
               itemId: partNo || `PRT-${Date.now().toString().slice(-4)}`,
@@ -5651,9 +4084,49 @@ class IndustrialStore {
           });
         }
       }
+
+      // Project Scope Change Approval: expand baseline budget, expense limit & shift target date
+      if (appr.type === 'Project Scope Change') {
+        const sco = this.changeOrders.find(
+          s =>
+            (appr.metadata?.scoId && s.id === appr.metadata.scoId) ||
+            (s.projectCode === appr.projectCode && appr.title.includes(s.title.slice(0, 20)))
+        );
+        if (sco) {
+          sco.status = 'Approved & Applied';
+          const proj = this.projects.find(p => p.code === sco.projectCode || p.code === appr.projectCode);
+          if (proj) {
+            proj.budgetApproved += sco.costImpact;
+            if (proj.expenseLimit !== undefined) {
+              proj.expenseLimit += sco.costImpact;
+            }
+            if (sco.scheduleDaysImpact && proj.targetDate) {
+              const dt = new Date(`${proj.targetDate}T00:00:00`);
+              if (!Number.isNaN(dt.getTime())) {
+                dt.setDate(dt.getDate() + sco.scheduleDaysImpact);
+                proj.targetDate = dt.toISOString().split('T')[0];
+              }
+            }
+          }
+        }
+      }
     } else if (decision === 'Rejected') {
+      if (appr.type === 'Project Scope Change') {
+        const sco = this.changeOrders.find(
+          s =>
+            (appr.metadata?.scoId && s.id === appr.metadata.scoId) ||
+            (s.projectCode === appr.projectCode && appr.title.includes(s.title.slice(0, 20)))
+        );
+        if (sco) {
+          sco.status = 'Rejected';
+        }
+      }
       if (appr.type === 'Discount & Margin') {
-        const quote = this.quotations.find(q => appr.title.includes(q.quotationNumber) || appr.projectCode === q.quotationNumber);
+        const quote = this.quotations.find(
+          q =>
+            (appr.metadata?.quotationId && q.id === appr.metadata.quotationId) ||
+            (appr.metadata?.versionCode && q.versionCode === appr.metadata.versionCode)
+        ) || this.quotations.find(q => q.isCurrent && (appr.title.includes(q.quotationNumber) || appr.projectCode === q.quotationNumber));
         if (quote) {
           quote.status = 'Rejected';
         }
@@ -5713,6 +4186,7 @@ class IndustrialStore {
     });
 
     this.saveToStorage();
+    return { success: true, message: `Approval ${decision.toLowerCase()}.` };
   }
 
   // Notifications
@@ -5998,7 +4472,7 @@ class IndustrialStore {
               approvedBudget: newBudget,
               isOverBudget: false,
               resultingUtilization: Number((((project.actualCost + project.committedCost) / newBudget) * 100).toFixed(1)),
-              overrideApprovedBy: approvedBy || 'Director (Andrew Forbat)'
+              overrideApprovedBy: approvedBy || 'Managing Director'
             }
           };
         }
@@ -6006,7 +4480,7 @@ class IndustrialStore {
       return po;
     });
 
-    const actor = approvedBy || this.getCurrentUser()?.name || 'Director (Andrew Forbat)';
+    const actor = approvedBy || this.getCurrentUser()?.name || 'Managing Director';
     this.addNotification({
       type: 'budget',
       title: `Project Budget Cap Updated (${project.code})`,
@@ -6143,9 +4617,9 @@ class IndustrialStore {
     const realizedMarginPercent = poValue > 0 ? Number(((realizedProfit / poValue) * 100).toFixed(1)) : 0;
     const marginExpansion = Number((realizedMarginPercent - plannedMarginPercent).toFixed(1));
     
-    // Linked project customer invoices & receivables
+    // Linked project customer Tax/Final invoices & receivables (exclude Proforma & Converted drafts)
     const projectInvoices = this.invoices.filter(
-      i => i.projectId === project.id || i.projectCode === project.code
+      i => (i.projectId === project.id || i.projectCode === project.code) && isStatutoryTaxInvoice(i)
     );
     const totalInvoiced = projectInvoices.reduce((s, i) => s + i.totalAmount, 0);
     const totalPaid = projectInvoices.reduce((s, i) => s + (i.amountPaid || 0), 0);
@@ -6153,8 +4627,8 @@ class IndustrialStore {
     const unpaidInvoicesCount = projectInvoices.filter(i => i.status !== 'Paid' || (i.balanceDue || 0) > 0).length;
 
     // 4 Strict Statutory Gates
-    // Gate 1: Project is officially finished (100% progress and Completed status)
-    const isOfficiallyDone = project.progressPercent === 100 && project.status === 'Completed';
+    // Gate 1: Project is officially finished (100% progress and Completed or Closed status)
+    const isOfficiallyDone = project.progressPercent === 100 && (project.status === 'Completed' || project.status === 'Closed');
 
     // Gate 2: All customer milestone payments have been completed
     const arePaymentsCompleted = projectInvoices.length > 0 && unpaidInvoicesCount === 0 && pendingReceivablesAmount === 0;
@@ -6416,31 +4890,33 @@ class IndustrialStore {
   }
 
   getTotalCostSavingsSummary() {
-    let totalSavings = 0;
-    let totalIncentivesDisbursed = 0;
-    let totalRetainedGain = 0;
-    let eligibleCount = 0;
+    return this.getCachedComputed('totalCostSavingsSummary', () => {
+      let totalSavings = 0;
+      let totalIncentivesDisbursed = 0;
+      let totalRetainedGain = 0;
+      let eligibleCount = 0;
 
-    this.projects.forEach(p => {
-      const calc = this.calculateProjectSavings(p);
-      if (calc.isCostSavingApplied) {
-        totalSavings += calc.savingsAchieved;
-        eligibleCount++;
-        if (p.incentiveStatus === 'Director Approved' || p.incentiveStatus === 'Disbursed') {
-          totalIncentivesDisbursed += calc.incentiveAmount;
-          totalRetainedGain += calc.retainedGain;
-        } else {
-          totalRetainedGain += calc.retainedGain;
+      this.projects.forEach(p => {
+        const calc = this.calculateProjectSavings(p);
+        if (calc.isCostSavingApplied) {
+          totalSavings += calc.savingsAchieved;
+          eligibleCount++;
+          if (p.incentiveStatus === 'Director Approved' || p.incentiveStatus === 'Disbursed') {
+            totalIncentivesDisbursed += calc.incentiveAmount;
+            totalRetainedGain += calc.retainedGain;
+          } else {
+            totalRetainedGain += calc.retainedGain;
+          }
         }
-      }
-    });
+      });
 
-    return {
-      totalSavings,
-      totalIncentivesDisbursed,
-      totalRetainedGain,
-      eligibleCount
-    };
+      return {
+        totalSavings,
+        totalIncentivesDisbursed,
+        totalRetainedGain,
+        eligibleCount
+      };
+    });
   }
 
   // Master Data Methods (PRD FR-003)
@@ -6453,6 +4929,24 @@ class IndustrialStore {
   }
 
   addCustomer(cust: Omit<CustomerRecord, 'id'>): CustomerRecord {
+    const normGstin = (cust.gstin || '').trim().toUpperCase();
+    const normName = cust.companyName.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const existing = this.customers.find(c => {
+      const cGstin = (c.gstin || '').trim().toUpperCase();
+      if (normGstin && normGstin.length >= 15 && cGstin === normGstin) return true;
+      return normName !== '' && c.companyName.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === normName;
+    });
+    if (existing) {
+      existing.contactPerson = existing.contactPerson || cust.contactPerson;
+      existing.email = existing.email || cust.email;
+      existing.phone = existing.phone || cust.phone;
+      existing.gstin = existing.gstin || cust.gstin;
+      existing.address = existing.address || cust.address;
+      existing.stateCode = existing.stateCode || cust.stateCode;
+      existing.stateName = existing.stateName || cust.stateName;
+      this.saveToStorage();
+      return existing;
+    }
     const created: CustomerRecord = {
       ...cust,
       id: `cust-${Date.now()}`
@@ -6513,15 +5007,64 @@ class IndustrialStore {
   }
 
   updateKanbanTaskStatus(taskId: string, column: KanbanTask['column'], blockerNote?: string) {
+    let changedTask: KanbanTask | null = null;
     this.kanbanTasks = this.kanbanTasks.map(t => {
       if (t.id === taskId) {
-        return {
+        changedTask = {
           ...t,
           column,
           blockerNote: column === 'Blocked' ? (blockerNote || t.blockerNote || 'Pending clearance') : undefined
         };
+        return changedTask;
       }
       return t;
+    });
+    if (changedTask) {
+      const kTask: KanbanTask = changedTask;
+      const proj = this.projects.find(p => p.code === kTask.projectCode);
+      if (proj && proj.planTasks) {
+        const matchPt = proj.planTasks.find(
+          pt => pt.id === kTask.id || pt.title.trim().toLowerCase() === kTask.title.trim().toLowerCase()
+        );
+        if (matchPt) {
+          matchPt.status =
+            column === 'Completed'
+              ? 'Completed'
+              : column === 'Blocked'
+                ? 'Blocked'
+                : column === 'In Progress'
+                  ? 'In Progress'
+                  : 'Not Started';
+          matchPt.progressPercent = column === 'Completed' ? 100 : column === 'In Progress' ? Math.max(25, matchPt.progressPercent || 25) : 0;
+          matchPt.blockerReason = column === 'Blocked' ? (blockerNote || kTask.blockerNote) : undefined;
+          if (column === 'Completed') {
+            matchPt.actualCompletedDate = new Date().toISOString().split('T')[0];
+            matchPt.completedAt = new Date().toISOString().replace('T', ' ').substring(0, 16);
+          }
+          this.recalculateProjectPlanProgress(proj);
+        }
+      }
+    }
+    this.saveToStorage();
+  }
+
+  updateProjectBlocker(projectIdOrCode: string, blockerText: string | undefined) {
+    const clean = blockerText?.trim() || undefined;
+    this.projects = this.projects.map(p => {
+      if (p.id !== projectIdOrCode && p.code !== projectIdOrCode) return p;
+      const isDone = p.status === 'Completed' || p.status === 'Closed';
+      const restoredStatus: Project['status'] = isDone
+        ? p.status
+        : clean
+          ? 'At Risk'
+          : p.progressPercent === 0 && p.planApprovalStatus !== 'Approved'
+            ? 'Planning'
+            : 'Active';
+      return {
+        ...p,
+        mainBlocker: clean,
+        status: restoredStatus
+      };
     });
     this.saveToStorage();
   }
@@ -6542,7 +5085,8 @@ class IndustrialStore {
     scheduleDaysImpact: number;
     submittedBy: string;
   }): ScopeChangeOrder {
-    const scoNumber = `LGT-SCO-2026-00${this.changeOrders.length + 1}`;
+    const isDirectorActor = this.currentRole === 'Director';
+    const scoNumber = `LGT-SCO-2026-${String(this.changeOrders.length + 1).padStart(3, '0')}`;
     const newSco: ScopeChangeOrder = {
       id: `sco-${Date.now()}`,
       scoNumber,
@@ -6552,25 +5096,62 @@ class IndustrialStore {
       costImpact: scoInput.costImpact,
       scheduleDaysImpact: scoInput.scheduleDaysImpact,
       submittedBy: scoInput.submittedBy,
-      status: 'Approved & Applied',
+      status: isDirectorActor ? 'Approved & Applied' : 'Pending Review',
       date: new Date().toISOString().split('T')[0]
     };
 
     this.changeOrders.unshift(newSco);
-
-    // Expand baseline approved budget in project
     const proj = this.projects.find(p => p.code === scoInput.projectCode);
-    if (proj) {
-      proj.budgetApproved += scoInput.costImpact;
-    }
 
-    this.addNotification({
-      type: 'approval',
-      title: `Scope Change Order Approved: ${newSco.scoNumber}`,
-      message: `Budget baseline for ${scoInput.projectCode} expanded by +₹${(scoInput.costImpact / 100000).toFixed(2)} Lakh (Ref: ${scoInput.customerApprovalRef}).`,
-      urgency: 'info',
-      actionRoute: 'projects'
-    });
+    if (isDirectorActor && proj) {
+      proj.budgetApproved += scoInput.costImpact;
+      if (proj.expenseLimit !== undefined) {
+        proj.expenseLimit += scoInput.costImpact;
+      }
+      if (scoInput.scheduleDaysImpact && proj.targetDate) {
+        const dt = new Date(`${proj.targetDate}T00:00:00`);
+        if (!Number.isNaN(dt.getTime())) {
+          dt.setDate(dt.getDate() + scoInput.scheduleDaysImpact);
+          proj.targetDate = dt.toISOString().split('T')[0];
+        }
+      }
+      this.addNotification({
+        type: 'approval',
+        title: `Scope Change Order Approved: ${newSco.scoNumber}`,
+        message: `Budget baseline for ${scoInput.projectCode} adjusted by +₹${(scoInput.costImpact / 100000).toFixed(2)} Lakh (Ref: ${scoInput.customerApprovalRef}).`,
+        urgency: 'info',
+        actionRoute: 'projects'
+      });
+    } else {
+      this.approvals.unshift({
+        id: `appr-sco-${Date.now()}`,
+        type: 'Project Scope Change',
+        title: `Scope Change Order (${newSco.scoNumber}) — ${scoInput.title}`,
+        requester: scoInput.submittedBy,
+        department: proj?.vertical || 'Operations',
+        projectCode: scoInput.projectCode,
+        amount: Math.abs(scoInput.costImpact),
+        triggeredRule: 'Customer Scope Change Order requires Director authorization before altering baseline budget or target handover.',
+        details: `${scoInput.title} (+₹${(scoInput.costImpact / 100000).toFixed(2)}L, +${scoInput.scheduleDaysImpact}d) | Ref: ${scoInput.customerApprovalRef}`,
+        status: 'Pending',
+        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
+        metadata: {
+          type: 'scope_change',
+          scoId: newSco.id,
+          projectId: proj?.id,
+          projectCode: scoInput.projectCode,
+          requiredApproverRole: 'Director'
+        }
+      });
+      this.addNotification({
+        type: 'approval',
+        title: `Scope Change Submitted: ${newSco.scoNumber}`,
+        message: `${scoInput.submittedBy} raised ${newSco.scoNumber} on ${scoInput.projectCode} (+₹${(scoInput.costImpact / 100000).toFixed(2)}L) awaiting Director sign-off.`,
+        urgency: 'warning',
+        actionRoute: 'approvals',
+        recipientRole: 'Director'
+      });
+    }
 
     this.saveToStorage();
     return newSco;
@@ -6627,116 +5208,155 @@ class IndustrialStore {
     return [...this.machineCatalog];
   }
 
-  // Dynamic Cashflow & Expense Analytics for Dashboard (Division & Period Aware)
+  // Dynamic Cashflow & Expense Analytics for Dashboard (100% Live Ledger Driven, Zero Fake Baselines)
   getDynamicCashflow(period: '7d' | '30d' | 'fy' = '7d', scope?: BusinessScope) {
     const targetScope = scope !== undefined ? scope : this.getEffectiveScope();
-    const scopedInvoices = this.getInvoices(targetScope);
-    const scopedPOs = this.getPurchaseOrders(targetScope);
+    const todayIso = getTodayIso();
+    return this.getCachedComputed(`cashflow:${targetScope || 'ALL'}:${period}:${todayIso}`, () => {
+    const scopedInvoices = this.getInvoices(targetScope).filter(isStatutoryTaxInvoice);
+    const scopedPOs = this.getPurchaseOrders(targetScope).filter(
+      po => po.status === 'Approved' || po.status === 'Completed' || po.status === 'Issued'
+    );
     const scopedExpenses = this.getProjectExpenses(targetScope);
+    const scopedIprs = this.iprs.filter(ipr => {
+      if (ipr.status !== 'Paid' && ipr.status !== 'Procured - Invoice Pending Verification') return false;
+      if (!targetScope || targetScope === 'ALL') return true;
+      return ipr.department === targetScope;
+    });
 
     const totalIncome = scopedInvoices.reduce((sum, inv) => sum + (inv.amountPaid || 0), 0);
     const totalExpenses =
       scopedExpenses.reduce((sum, e) => sum + e.amount, 0) +
-      scopedPOs
-        .filter(po => po.status === 'Approved' || po.status === 'Completed' || po.status === 'Issued')
-        .reduce((sum, p) => sum + p.totalAmount, 0);
+      scopedPOs.reduce((sum, p) => sum + p.totalAmount, 0) +
+      scopedIprs.reduce((sum, r) => sum + (r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0), 0);
 
-    const allIncome = this.invoices.reduce((sum, inv) => sum + (inv.amountPaid || 0), 0);
-    const allBilled = this.invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const scopedBilled = scopedInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const scopeRatio =
-      !targetScope || targetScope === 'ALL'
-        ? 1
-        : Math.max(0.18, Math.min(1, (scopedBilled || totalIncome || 1) / (allBilled || allIncome || 1)));
-
-    const netBalance =
-      !targetScope || targetScope === 'ALL'
-        ? Math.max(totalIncome - totalExpenses, totalIncome > 0 ? totalIncome - totalExpenses : 0)
-        : totalIncome - totalExpenses;
-
-    const scalePoint = (income: number, expense: number) => ({
-      income: Math.max(80, Math.round(income * scopeRatio)),
-      expense: Math.max(50, Math.round(expense * scopeRatio)),
-    });
-
+    const netBalance = totalIncome - totalExpenses;
     const scopeLabel = !targetScope || targetScope === 'ALL' ? 'All Divisions' : targetScope;
 
+    const incomeEvents: Array<{ date: string; amount: number }> = [];
+    scopedInvoices.forEach(inv => {
+      if (inv.paymentHistory && inv.paymentHistory.length > 0) {
+        inv.paymentHistory.forEach(ph => {
+          incomeEvents.push({ date: (ph.paymentDate || inv.issueDate).slice(0, 10), amount: ph.amount + (ph.tdsDeducted || 0) });
+        });
+      } else if ((inv.amountPaid || 0) > 0) {
+        incomeEvents.push({ date: (inv.issueDate || todayIso).slice(0, 10), amount: inv.amountPaid });
+      }
+    });
+
+    const expenseEvents: Array<{ date: string; amount: number }> = [
+      ...scopedExpenses.map(e => ({ date: (e.date || todayIso).slice(0, 10), amount: e.amount })),
+      ...scopedPOs.map(po => ({ date: (po.issueDate || todayIso).slice(0, 10), amount: po.totalAmount })),
+      ...scopedIprs.map(r => ({
+        date: (r.paymentRecord?.paymentDate || r.procurementRecord?.invoiceDate || todayIso).slice(0, 10),
+        amount: r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0
+      }))
+    ];
+
+    const sumRange = (events: Array<{ date: string; amount: number }>, startIso: string, endIso: string) =>
+      Math.round(events.filter(ev => ev.date >= startIso && ev.date <= endIso).reduce((s, ev) => s + ev.amount, 0) / 1000);
+
     if (period === '30d') {
-      const base = [
-        { day: 'Wk 1', income: 1850, expense: 920, note: `${scopeLabel}: advance milestone receipts` },
-        { day: 'Wk 2', income: 2400, expense: 1450, note: `${scopeLabel}: supplier material payments` },
-        { day: 'Wk 3', income: 2950, expense: 1100, note: `${scopeLabel}: stage inspection billing` },
-        { day: 'Wk 4', income: 3200, expense: 1650, note: `${scopeLabel}: monthly site & workshop bills` }
-      ];
-      return {
-        totalBalance: netBalance,
-        scopeLabel,
-        points: base.map(p => ({ ...p, ...scalePoint(p.income, p.expense) }))
-      };
+      const points = [0, 1, 2, 3].map(idx => {
+        const startIso = addDaysToIso(todayIso, -(27 - idx * 7));
+        const endIso = addDaysToIso(todayIso, -(21 - idx * 7));
+        return {
+          day: `Wk ${idx + 1}`,
+          income: sumRange(incomeEvents, startIso, endIso),
+          expense: sumRange(expenseEvents, startIso, endIso),
+          note: `${scopeLabel}: ${startIso} to ${endIso}`
+        };
+      });
+      return { totalBalance: netBalance, scopeLabel, points };
     }
 
     if (period === 'fy') {
-      const base = [
-        { day: 'Q1', income: 6400, expense: 4100, note: `${scopeLabel}: Q1 orders & early works` },
-        { day: 'Q2', income: 7800, expense: 4900, note: `${scopeLabel}: Q2 deliveries & billing` },
-        { day: 'Q3', income: 9200, expense: 5600, note: `${scopeLabel}: Q3 major milestone collections` },
-        { day: 'Q4', income: 10500, expense: 6200, note: `${scopeLabel}: Q4 year-end settlements` }
+      const [curYearStr, curMonthStr] = todayIso.split('-');
+      const curYear = Number(curYearStr);
+      const curMonth = Number(curMonthStr);
+      const fyStartYear = curMonth >= 4 ? curYear : curYear - 1;
+      const quarters = [
+        { day: 'Q1 (Apr-Jun)', start: `${fyStartYear}-04-01`, end: `${fyStartYear}-06-30` },
+        { day: 'Q2 (Jul-Sep)', start: `${fyStartYear}-07-01`, end: `${fyStartYear}-09-30` },
+        { day: 'Q3 (Oct-Dec)', start: `${fyStartYear}-10-01`, end: `${fyStartYear}-12-31` },
+        { day: 'Q4 (Jan-Mar)', start: `${fyStartYear + 1}-01-01`, end: `${fyStartYear + 1}-03-31` }
       ];
-      return {
-        totalBalance: netBalance,
-        scopeLabel,
-        points: base.map(p => ({ ...p, ...scalePoint(p.income, p.expense) }))
-      };
+      const points = quarters.map(q => ({
+        day: q.day,
+        income: sumRange(incomeEvents, q.start, q.end),
+        expense: sumRange(expenseEvents, q.start, q.end),
+        note: `${scopeLabel}: ${q.day}`
+      }));
+      return { totalBalance: netBalance, scopeLabel, points };
     }
 
-    // 7-day default
-    const base7d = [
-      { day: 'Sun', income: 750, expense: 450, note: `${scopeLabel}: weekend balance check` },
-      { day: 'Mon', income: 1100, expense: 780, note: `${scopeLabel}: client advance received` },
-      { day: 'Tue', income: 1750, expense: 850, note: `${scopeLabel}: strong inflow vs spending` },
-      { day: 'Wed', income: 1300, expense: 920, note: `${scopeLabel}: raw material supplier payment` },
-      { day: 'Thu', income: 1650, expense: 750, note: `${scopeLabel}: milestone invoice collected` },
-      { day: 'Fri', income: 1200, expense: 1100, note: `${scopeLabel}: workshop & yard bills paid` },
-      { day: 'Sat', income: 1450, expense: 650, note: `${scopeLabel}: weekly closeout` }
-    ];
-    return {
-      totalBalance: netBalance,
-      scopeLabel,
-      points: base7d.map(p => ({ ...p, ...scalePoint(p.income, p.expense) }))
-    };
+    // 7-day rolling window ending today
+    const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const points = Array.from({ length: 7 }, (_, i) => {
+      const iso = addDaysToIso(todayIso, -(6 - i));
+      const [y, m, d] = iso.split('-').map(Number);
+      const label = weekdayNames[new Date(y, m - 1, d).getDay()];
+      return {
+        day: label,
+        income: sumRange(incomeEvents, iso, iso),
+        expense: sumRange(expenseEvents, iso, iso),
+        note: `${scopeLabel}: ${iso}`
+      };
+    });
+    return { totalBalance: netBalance, scopeLabel, points };
+    });
   }
 
   getDynamicExpenseBreakdown(period: 'Today' | 'Week' | 'Month' = 'Month', scope?: BusinessScope) {
     const targetScope = scope !== undefined ? scope : this.getEffectiveScope();
-    const scopedPOs = this.getPurchaseOrders(targetScope);
-    const scopedExpenses = this.getProjectExpenses(targetScope);
+    const todayIso = getTodayIso();
+    return this.getCachedComputed(`expenseBreakdown:${targetScope || 'ALL'}:${period}:${todayIso}`, () => {
+    const startIso = period === 'Today' ? todayIso : period === 'Week' ? addDaysToIso(todayIso, -6) : addDaysToIso(todayIso, -29);
 
-    const periodMultiplier = period === 'Today' ? 0.12 : period === 'Week' ? 0.35 : 1;
+    const scopedPOs = this.getPurchaseOrders(targetScope).filter(po => {
+      const d = (po.issueDate || todayIso).slice(0, 10);
+      return d >= startIso && d <= todayIso;
+    });
+    const scopedExpenses = this.getProjectExpenses(targetScope).filter(ex => {
+      const d = (ex.date || todayIso).slice(0, 10);
+      return d >= startIso && d <= todayIso;
+    });
+    const scopedIprs = this.iprs.filter(ipr => {
+      if (ipr.status !== 'Paid' && ipr.status !== 'Procured - Invoice Pending Verification') return false;
+      if (targetScope && targetScope !== 'ALL' && ipr.department !== targetScope) return false;
+      const d = (ipr.paymentRecord?.paymentDate || ipr.procurementRecord?.invoiceDate || todayIso).slice(0, 10);
+      return d >= startIso && d <= todayIso;
+    });
 
-    const rawPoTotal = scopedPOs.reduce((sum, po) => sum + po.totalAmount, 0);
-    const rawSiteTotal = scopedExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const rawTotal = rawPoTotal + rawSiteTotal;
-    const safeTotal = Math.round((rawTotal > 0 ? rawTotal : 1200000) * periodMultiplier);
+    const poMaterials =
+      scopedPOs
+        .filter(po => po.vertical !== 'Machine Repair & Selling' && po.vertical !== 'Machine Shop')
+        .reduce((s, p) => s + p.totalAmount, 0) +
+      scopedIprs
+        .filter(r => r.category === 'Material')
+        .reduce((s, r) => s + (r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0), 0);
 
-    const poMaterials = Math.round(
-      (scopedPOs.filter(po => !po.projectCode.includes('REP')).reduce((s, p) => s + p.totalAmount, 0) ||
-        (targetScope === 'ALL' ? 1850000 : 420000)) * periodMultiplier
-    );
-    const sparesTooling = Math.round(
-      (scopedPOs.filter(po => po.projectCode.includes('REP') || po.projectCode.includes('MCH')).reduce((s, p) => s + p.totalAmount, 0) +
-        (targetScope === 'ALL' ? 420000 : 140000)) * periodMultiplier
-    );
-    const siteWorkshopCosts = Math.round(
-      (rawSiteTotal + (targetScope === 'ALL' ? 280000 : 95000)) * periodMultiplier
-    );
+    const sparesTooling =
+      scopedPOs
+        .filter(po => po.vertical === 'Machine Repair & Selling' || po.vertical === 'Machine Shop')
+        .reduce((s, p) => s + p.totalAmount, 0) +
+      scopedIprs
+        .filter(r => r.category === 'Consumables')
+        .reduce((s, r) => s + (r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0), 0);
 
-    const denom = poMaterials + sparesTooling + siteWorkshopCosts || 1;
-    const matPct = Math.max(10, Math.round((poMaterials / denom) * 100));
-    const sparesPct = Math.max(10, Math.round((sparesTooling / denom) * 100));
-    const sitePct = Math.max(8, 100 - matPct - sparesPct);
+    const siteWorkshopCosts =
+      scopedExpenses.reduce((s, e) => s + e.amount, 0) +
+      scopedIprs
+        .filter(r => r.category !== 'Material' && r.category !== 'Consumables')
+        .reduce((s, r) => s + (r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0), 0);
+
+    const totalExpense = Math.round(poMaterials + sparesTooling + siteWorkshopCosts);
+    const matPct = totalExpense > 0 ? Math.round((poMaterials / totalExpense) * 100) : 0;
+    const sparesPct = totalExpense > 0 ? Math.round((sparesTooling / totalExpense) * 100) : 0;
+    const sitePct = totalExpense > 0 ? Math.max(0, 100 - matPct - sparesPct) : 0;
 
     return {
-      totalExpense: safeTotal,
+      totalExpense,
       scopeLabel: !targetScope || targetScope === 'ALL' ? 'All Divisions' : targetScope,
       categories: [
         {
@@ -6765,161 +5385,227 @@ class IndustrialStore {
         }
       ]
     };
+    });
   }
 
   // ============================================================================
-  // Executive Business Analytics & Intelligence Engine (PRD Strategic Goldmine)
+  // Executive Business Analytics & Intelligence Engine (100% Live ERP Ledgers)
   // ============================================================================
   getExecutiveAnalytics(
     timeframe: AnalyticsTimeframe = 'fy',
     scope?: BusinessScope
   ): ExecutiveAnalyticsData {
     const targetScope = scope !== undefined ? scope : this.getEffectiveScope();
+    const todayIso = getTodayIso();
+    return this.getCachedComputed(`executiveAnalytics:${targetScope || 'ALL'}:${timeframe}:${todayIso}`, () => {
+    const { projectByCode } = this.getLookupIndexes();
     const isAll = !targetScope || targetScope === 'ALL';
+    const [curYearStr, curMonthStr] = todayIso.split('-');
+    const curYear = Number(curYearStr);
+    const curMonth = Number(curMonthStr);
+    const fyStartYear = curMonth >= 4 ? curYear : curYear - 1;
 
-    // Filter datasets according to scope
+    const rangeStartIso =
+      timeframe === '30d'
+        ? addDaysToIso(todayIso, -29)
+        : timeframe === '90d'
+          ? addDaysToIso(todayIso, -89)
+          : timeframe === 'fy'
+            ? `${fyStartYear}-04-01`
+            : '1970-01-01';
+    const rangeEndIso = timeframe === 'fy' ? `${fyStartYear + 1}-03-31` : todayIso;
+    const inPeriod = (dateStr?: string) => {
+      if (timeframe === 'all') return true;
+      if (!dateStr) return false;
+      const d = dateStr.slice(0, 10);
+      return d >= rangeStartIso && d <= rangeEndIso;
+    };
+
     const scopedProjects = isAll ? this.projects : this.projects.filter(p => p.vertical === targetScope);
-    const scopedQuotes = isAll ? this.quotations.filter(q => q.isCurrent) : this.quotations.filter(q => q.isCurrent && q.vertical === targetScope);
-    const scopedInvoices = isAll ? this.invoices : this.invoices.filter(inv => {
-      if (inv.vertical) return inv.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === inv.projectCode);
-      return proj?.vertical === targetScope;
-    });
-    const scopedPOs = isAll ? this.purchaseOrders : this.purchaseOrders.filter(po => {
-      if (po.vertical) return po.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === po.projectCode);
-      return proj?.vertical === targetScope;
-    });
-    const scopedExpenses = isAll ? this.expenses : this.expenses.filter(e => {
-      if (e.vertical) return e.vertical === targetScope;
-      const proj = this.projects.find(p => p.code === e.projectCode);
-      return proj?.vertical === targetScope;
-    });
-    const scopedLeads = isAll ? this.leads : this.leads.filter(l => l.vertical === targetScope);
+    const scopedQuotesAll = isAll
+      ? this.quotations.filter(q => q.isCurrent)
+      : this.quotations.filter(q => q.isCurrent && q.vertical === targetScope);
+    const scopedQuotes = scopedQuotesAll.filter(q => inPeriod(q.date));
 
-    // Multipliers for timeframes
-    const tfMult = timeframe === '30d' ? 0.22 : timeframe === '90d' ? 0.48 : timeframe === 'fy' ? 1.0 : 1.25;
+    const statutoryInvoices = this.invoices.filter(isStatutoryTaxInvoice);
+    const scopedInvoicesAll = isAll
+      ? statutoryInvoices
+      : statutoryInvoices.filter(inv => {
+          if (inv.vertical) return inv.vertical === targetScope;
+          return projectByCode.get(inv.projectCode)?.vertical === targetScope;
+        });
+    const scopedInvoices = scopedInvoicesAll.filter(inv => inPeriod(inv.issueDate));
 
-    // Financial aggregates
-    const baseInvoicedRev = scopedInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const totalInvoicedRevenue = Math.round((baseInvoicedRev > 0 ? baseInvoicedRev : 24800000) * tfMult);
-    
-    const baseCosts = scopedPOs.reduce((sum, po) => sum + po.totalAmount, 0) + scopedExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const totalCosts = Math.round((baseCosts > 0 ? baseCosts : 17200000) * tfMult);
-    const netProfit = Math.max(1500000, totalInvoicedRevenue - totalCosts);
-    const netMarginPercent = Number(((netProfit / totalInvoicedRevenue) * 100).toFixed(1));
-    const targetMargin = 25.0;
-    const marginDeltaVsTarget = Number((netMarginPercent - targetMargin).toFixed(1));
+    const scopedPOsAll = isAll
+      ? this.purchaseOrders
+      : this.purchaseOrders.filter(po => {
+          if (po.vertical) return po.vertical === targetScope;
+          return projectByCode.get(po.projectCode)?.vertical === targetScope;
+        });
+    const scopedPOs = scopedPOsAll.filter(po => inPeriod(po.issueDate));
 
-    // Pipeline & Conversion
-    const activePipelineValue = Math.round(
-      (scopedLeads.reduce((s, l) => s + l.estimatedValue, 0) +
-      scopedQuotes.filter(q => q.status === 'Sent' || q.status === 'Approved' || q.status === 'Pending Approval').reduce((s, q) => s + q.totalAmount, 0)) * tfMult
+    const scopedExpensesAll = isAll
+      ? this.expenses
+      : this.expenses.filter(e => {
+          if (e.vertical) return e.vertical === targetScope;
+          return projectByCode.get(e.projectCode)?.vertical === targetScope;
+        });
+    const scopedExpenses = scopedExpensesAll.filter(e => inPeriod(e.date));
+
+    const scopedIprs = this.iprs.filter(ipr => {
+      if (ipr.status !== 'Paid' && ipr.status !== 'Procured - Invoice Pending Verification') return false;
+      if (!isAll && ipr.department !== targetScope) return false;
+      return inPeriod(ipr.paymentRecord?.paymentDate || ipr.procurementRecord?.invoiceDate || ipr.createdAt);
+    });
+    const scopedLeads = (isAll ? this.leads : this.leads.filter(l => l.vertical === targetScope)).filter(l =>
+      inPeriod(l.nextActionDate || l.targetDeliveryDate || todayIso)
     );
 
-    const acceptedQuotes = scopedQuotes.filter(q => q.status === 'Accepted');
-    const decidedQuotes = scopedQuotes.filter(q => q.status === 'Accepted' || q.status === 'Lost' || q.status === 'Rejected');
+    // 100% Real Financial Aggregates
+    const totalInvoicedRevenue = Math.round(scopedInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0));
+    const validPOs = scopedPOs.filter(po => po.status === 'Approved' || po.status === 'Completed' || po.status === 'Issued');
+    const totalCosts = Math.round(
+      validPOs.reduce((sum, po) => sum + po.totalAmount, 0) +
+      scopedExpenses.reduce((sum, e) => sum + e.amount, 0) +
+      scopedIprs.reduce((sum, r) => sum + (r.paymentRecord?.paidAmount ?? r.procurementRecord?.totalInvoiceAmount ?? 0), 0)
+    );
+    const netProfit = totalInvoicedRevenue - totalCosts;
+    const netMarginPercent = totalInvoicedRevenue > 0 ? Number(((netProfit / totalInvoicedRevenue) * 100).toFixed(1)) : 0;
+    const targetMargin = this.systemSettings.marginFloor ?? 20;
+    const marginDeltaVsTarget = Number((netMarginPercent - targetMargin).toFixed(1));
+
+    // Compare against prior FY or prior window when available
+    const priorFyInvoices = statutoryInvoices.filter(inv => {
+      if (!isAll) {
+        if ((inv.vertical || projectByCode.get(inv.projectCode)?.vertical) !== targetScope) return false;
+      }
+      const d = (inv.issueDate || '').slice(0, 10);
+      const prevStart = `${fyStartYear - 1}-04-01`;
+      const prevEnd = `${fyStartYear}-03-31`;
+      return d >= prevStart && d <= prevEnd;
+    });
+    const priorRev = priorFyInvoices.reduce((s, inv) => s + inv.totalAmount, 0);
+    const revenueGrowthYoY = priorRev > 0 ? Number((((totalInvoicedRevenue - priorRev) / priorRev) * 100).toFixed(1)) : 0;
+
+    // Live Pipeline & Quote Conversion
+    const activePipelineValue = Math.round(
+      scopedLeads.filter(l => l.stage !== 'Won' && l.stage !== 'Lost').reduce((s, l) => s + l.estimatedValue, 0) +
+      scopedQuotesAll.filter(q => q.status === 'Sent' || q.status === 'Approved' || q.status === 'Pending Approval').reduce((s, q) => s + q.totalAmount, 0)
+    );
+
+    const acceptedQuotes = scopedQuotes.filter(q => q.status === 'Accepted' || q.status === 'Approved');
+    const decidedQuotes = scopedQuotes.filter(q => q.status === 'Accepted' || q.status === 'Approved' || q.status === 'Lost' || q.status === 'Rejected');
     const quoteWinRatePercent = decidedQuotes.length > 0
       ? Number(((acceptedQuotes.length / decidedQuotes.length) * 100).toFixed(1))
-      : 68.4;
+      : 0;
 
     const wonTotalAmount = acceptedQuotes.reduce((sum, q) => sum + q.totalAmount, 0);
-    const averageDealSize = acceptedQuotes.length > 0
-      ? Math.round(wonTotalAmount / acceptedQuotes.length)
-      : 3850000;
+    const averageDealSize = acceptedQuotes.length > 0 ? Math.round(wonTotalAmount / acceptedQuotes.length) : 0;
 
-    const cashBalance = Math.round(netProfit + 12000000 * (timeframe === '30d' ? 0.8 : 1));
-    const avgDsoDays = 38;
-    const dsoHealth = avgDsoDays <= 30 ? 'Excellent' : avgDsoDays <= 45 ? 'Good' : avgDsoDays <= 60 ? 'Attention' : 'Critical';
+    const totalCollected = scopedInvoices.reduce((s, inv) => s + (inv.amountPaid || 0), 0);
+    const cashBalance = Math.round(totalCollected - totalCosts);
 
-    // 1. Forward Trajectory Points (in ₹ Lakhs)
-    let trajectory: TrajectoryPoint[] = [];
-    if (timeframe === '30d') {
-      trajectory = [
-        { periodLabel: 'Wk 1', actualRevenue: 18.5, forecastRevenue: 17.0, netProfit: 5.6, targetMargin: 25 },
-        { periodLabel: 'Wk 2', actualRevenue: 24.0, forecastRevenue: 22.5, netProfit: 7.4, targetMargin: 25 },
-        { periodLabel: 'Wk 3', actualRevenue: 29.5, forecastRevenue: 26.0, netProfit: 9.1, targetMargin: 25 },
-        { periodLabel: 'Wk 4', actualRevenue: 32.0, forecastRevenue: 30.0, netProfit: 10.2, targetMargin: 25 }
-      ];
-    } else if (timeframe === '90d') {
-      trajectory = [
-        { periodLabel: 'Month 1', actualRevenue: 72.0, forecastRevenue: 68.0, netProfit: 21.8, targetMargin: 25 },
-        { periodLabel: 'Month 2', actualRevenue: 86.5, forecastRevenue: 82.0, netProfit: 26.4, targetMargin: 25 },
-        { periodLabel: 'Month 3', actualRevenue: 98.0, forecastRevenue: 92.0, netProfit: 30.5, targetMargin: 25 }
-      ];
-    } else {
-      // FY or All Time (6 quarters/months trend)
-      trajectory = [
-        { periodLabel: 'Oct 24', actualRevenue: 68.5, forecastRevenue: 64.0, netProfit: 19.5, targetMargin: 25 },
-        { periodLabel: 'Nov 24', actualRevenue: 79.0, forecastRevenue: 75.0, netProfit: 24.2, targetMargin: 25 },
-        { periodLabel: 'Dec 24', actualRevenue: 88.5, forecastRevenue: 84.0, netProfit: 28.1, targetMargin: 25 },
-        { periodLabel: 'Jan 25', actualRevenue: 94.0, forecastRevenue: 90.0, netProfit: 29.8, targetMargin: 25 },
-        { periodLabel: 'Feb 25', actualRevenue: 102.5, forecastRevenue: 98.0, netProfit: 33.2, targetMargin: 25 },
-        { periodLabel: 'Mar 25 (Proj)', actualRevenue: 114.0, forecastRevenue: 108.0, netProfit: 36.8, targetMargin: 25 }
-      ];
-    }
+    // Real DSO from actual invoice issue -> payment / today wait
+    const dsoSamples = scopedInvoicesAll.map(inv => {
+      const startParts = inv.issueDate.split('-').map(Number);
+      if (startParts.length !== 3) return 0;
+      const startMs = new Date(startParts[0], startParts[1] - 1, startParts[2]).getTime();
+      const endIso =
+        inv.status === 'Paid' && inv.paymentHistory && inv.paymentHistory.length > 0
+          ? inv.paymentHistory[0].paymentDate
+          : todayIso;
+      const endParts = endIso.split('-').map(Number);
+      const endMs = endParts.length === 3 ? new Date(endParts[0], endParts[1] - 1, endParts[2]).getTime() : startMs;
+      return Math.max(0, Math.round((endMs - startMs) / 86400000));
+    });
+    const avgDsoDays = dsoSamples.length > 0 ? Math.round(dsoSamples.reduce((a, b) => a + b, 0) / dsoSamples.length) : 0;
+    const dsoHealth = avgDsoDays === 0 ? 'Excellent' : avgDsoDays <= 30 ? 'Excellent' : avgDsoDays <= 45 ? 'Good' : avgDsoDays <= 60 ? 'Attention' : 'Critical';
 
-    // 2. Verticals Leaderboard
+    // 1. Live Monthly Revenue & Quote Forecast Trajectory (6 rolling calendar months ending today)
+    const trajectory: TrajectoryPoint[] = Array.from({ length: 6 }, (_, i) => {
+      const { year, month } = shiftYearMonth(curYear, curMonth, -(5 - i));
+      const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
+      const label = `${MONTH_NAMES_SHORT[month - 1]} ${String(year).slice(-2)}`;
+      const mInvoices = scopedInvoicesAll.filter(inv => (inv.issueDate || '').startsWith(ymPrefix));
+      const mQuotes = scopedQuotesAll.filter(q => (q.date || '').startsWith(ymPrefix) && q.status !== 'Rejected' && q.status !== 'Lost');
+      const mPOs = validPOs.filter(po => (po.issueDate || '').startsWith(ymPrefix));
+      const mExps = scopedExpensesAll.filter(ex => (ex.date || '').startsWith(ymPrefix));
+
+      const actualRevLakhs = Number((mInvoices.reduce((s, inv) => s + inv.totalAmount, 0) / 100000).toFixed(2));
+      const forecastRevLakhs = Number((mQuotes.reduce((s, q) => s + q.totalAmount, 0) / 100000).toFixed(2));
+      const mCostsLakhs = (mPOs.reduce((s, po) => s + po.totalAmount, 0) + mExps.reduce((s, e) => s + e.amount, 0)) / 100000;
+      const mNetProfit = Number((actualRevLakhs - mCostsLakhs).toFixed(2));
+      const actualMarginPct = actualRevLakhs > 0 ? Number(((mNetProfit / actualRevLakhs) * 100).toFixed(1)) : targetMargin;
+
+      return {
+        periodLabel: label,
+        actualRevenue: actualRevLakhs,
+        forecastRevenue: forecastRevLakhs > 0 ? forecastRevLakhs : actualRevLakhs,
+        netProfit: mNetProfit,
+        targetMargin: actualMarginPct
+      };
+    });
+
+    // 2. Verticals Leaderboard (100% real data per vertical, 0 when empty)
     const units = this.getBusinessUnits();
     const verticals: VerticalAnalytics[] = units.map(unit => {
       const vProjs = this.projects.filter(p => p.vertical === unit.name);
-      const vInvs = this.invoices.filter(i => {
+      const vInvs = statutoryInvoices.filter(i => {
+        if (!inPeriod(i.issueDate)) return false;
         if (i.vertical) return i.vertical === unit.name;
-        const p = this.projects.find(proj => proj.code === i.projectCode);
-        return p?.vertical === unit.name;
+        return projectByCode.get(i.projectCode)?.vertical === unit.name;
       });
       const vPOs = this.purchaseOrders.filter(po => {
+        if (!inPeriod(po.issueDate)) return false;
+        if (po.status !== 'Approved' && po.status !== 'Completed' && po.status !== 'Issued') return false;
         if (po.vertical) return po.vertical === unit.name;
-        const p = this.projects.find(proj => proj.code === po.projectCode);
-        return p?.vertical === unit.name;
+        return projectByCode.get(po.projectCode)?.vertical === unit.name;
       });
       const vExps = this.expenses.filter(e => {
+        if (!inPeriod(e.date)) return false;
         if (e.vertical) return e.vertical === unit.name;
-        const p = this.projects.find(proj => proj.code === e.projectCode);
-        return p?.vertical === unit.name;
+        return projectByCode.get(e.projectCode)?.vertical === unit.name;
       });
 
-      const rev = vInvs.reduce((sum, inv) => sum + inv.totalAmount, 0) || 
-        (unit.name === 'Fabrication' ? 11500000 : unit.name === 'Machine Shop' ? 8400000 : unit.name === 'Machine Repair & Selling' ? 6200000 : 4800000);
-      const costs = vPOs.reduce((sum, po) => sum + po.totalAmount, 0) + vExps.reduce((sum, e) => sum + e.amount, 0) || Math.round(rev * 0.68);
-      const profit = Math.max(0, rev - costs);
-      const margin = rev > 0 ? (profit / rev) * 100 : 25;
+      const rev = vInvs.reduce((sum, inv) => sum + inv.totalAmount, 0);
+      const costs = vPOs.reduce((sum, po) => sum + po.totalAmount, 0) + vExps.reduce((sum, e) => sum + e.amount, 0);
+      const profit = rev - costs;
+      const margin = rev > 0 ? (profit / rev) * 100 : 0;
 
-      // On-time rate based on delayed vs completed
       const delayed = vProjs.filter(p => p.status === 'At Risk' || Boolean(p.mainBlocker)).length;
-      const onTimeRate = vProjs.length > 0 ? Math.round(((vProjs.length - delayed) / vProjs.length) * 100) : 92;
+      const onTimeRate = vProjs.length > 0 ? Math.round(((vProjs.length - delayed) / vProjs.length) * 100) : 100;
 
       let status: VerticalAnalytics['status'] = 'High Volume';
-      if (margin >= 34) status = 'High Margin';
-      if (margin >= 30 && rev >= 8000000) status = 'Star Engine';
-      if (margin < 20 || onTimeRate < 80) status = 'Needs Optimization';
+      if (rev === 0 && vProjs.length === 0) status = 'High Volume';
+      else if (margin >= 34) status = 'High Margin';
+      else if (margin >= targetMargin && rev >= 5000000) status = 'Star Engine';
+      else if (margin < targetMargin || onTimeRate < 80) status = 'Needs Optimization';
 
       return {
         vertical: unit.name,
         code: unit.code,
         color: unit.color,
-        revenue: Math.round(rev * tfMult),
-        revenueSharePercent: 0, // computed below
-        totalCosts: Math.round(costs * tfMult),
-        netProfit: Math.round(profit * tfMult),
+        revenue: Math.round(rev),
+        revenueSharePercent: 0,
+        totalCosts: Math.round(costs),
+        netProfit: Math.round(profit),
         marginPercent: Number(margin.toFixed(1)),
-        activeProjectsCount: vProjs.filter(p => p.status === 'Active' || p.status === 'At Risk').length || 2,
+        activeProjectsCount: vProjs.filter(p => p.status === 'Active' || p.status === 'At Risk').length,
         onTimeDeliveryRate: onTimeRate,
         rank: 1,
-        roiScore: Number(((profit / (costs || 1)) * 100).toFixed(1)),
+        roiScore: costs > 0 ? Number(((profit / costs) * 100).toFixed(1)) : 0,
         status
       };
     });
 
-    const sumVertRev = verticals.reduce((s, v) => s + v.revenue, 0) || 1;
+    const sumVertRev = verticals.reduce((s, v) => s + v.revenue, 0);
     verticals.forEach(v => {
-      v.revenueSharePercent = Number(((v.revenue / sumVertRev) * 100).toFixed(1));
+      v.revenueSharePercent = sumVertRev > 0 ? Number(((v.revenue / sumVertRev) * 100).toFixed(1)) : 0;
     });
-    // Sort by net profit descending
     verticals.sort((a, b) => b.netProfit - a.netProfit);
     verticals.forEach((v, idx) => { v.rank = idx + 1; });
 
-    // 3. Client Pareto (Top 80/20)
+    // 3. Real Client Pareto (0 hardcoded fallback companies)
     const clientMap = new Map<string, {
       customerName: string;
       vertical: BusinessVertical;
@@ -6931,7 +5617,7 @@ class IndustrialStore {
       outstandingAmount: number;
     }>();
 
-    this.invoices.forEach(inv => {
+    scopedInvoices.forEach(inv => {
       const existing = clientMap.get(inv.customerName) || {
         customerName: inv.customerName,
         vertical: inv.vertical || 'Fabrication',
@@ -6945,14 +5631,11 @@ class IndustrialStore {
       existing.totalRevenue += inv.totalAmount;
       existing.totalInvoices += 1;
       if (inv.status === 'Paid') existing.onTimePayments += 1;
-      if (inv.status === 'Overdue' || inv.status === 'Sent' || inv.status === 'Partially Paid') {
-        existing.outstandingAmount += inv.balanceDue;
-      }
+      if (inv.balanceDue > 0) existing.outstandingAmount += inv.balanceDue;
       clientMap.set(inv.customerName, existing);
     });
 
-    // Count projects per client
-    this.projects.forEach(p => {
+    scopedProjects.forEach(p => {
       const entry = clientMap.get(p.customerName);
       if (entry) {
         entry.projectsCount += 1;
@@ -6960,206 +5643,173 @@ class IndustrialStore {
       }
     });
 
-    let topClients: ClientPareto[] = Array.from(clientMap.values()).map(c => {
-      const grossMargin = c.totalRevenue > 0
-        ? Math.max(18, ((c.totalRevenue - (c.totalCost || c.totalRevenue * 0.68)) / c.totalRevenue) * 100)
-        : 28;
-      const punctuality = c.totalInvoices > 0
-        ? Math.round((c.onTimePayments / c.totalInvoices) * 100)
-        : 90;
+    const topClients: ClientPareto[] = Array.from(clientMap.values()).map(c => {
+      const grossMargin = c.totalRevenue > 0 ? ((c.totalRevenue - c.totalCost) / c.totalRevenue) * 100 : 0;
+      const punctuality = c.totalInvoices > 0 ? Math.round((c.onTimePayments / c.totalInvoices) * 100) : 0;
       return {
         customerName: c.customerName,
         vertical: c.vertical,
-        totalRevenue: Math.round(c.totalRevenue * tfMult),
-        revenueSharePercent: Number(((c.totalRevenue / (totalInvoicedRevenue || 1)) * 100).toFixed(1)),
+        totalRevenue: Math.round(c.totalRevenue),
+        revenueSharePercent: totalInvoicedRevenue > 0 ? Number(((c.totalRevenue / totalInvoicedRevenue) * 100).toFixed(1)) : 0,
         grossMarginPercent: Number(grossMargin.toFixed(1)),
-        totalProjectsCount: Math.max(1, c.projectsCount),
+        totalProjectsCount: c.projectsCount,
         paymentPunctualityScore: punctuality,
-        avgPaymentDays: punctuality >= 90 ? 28 : punctuality >= 75 ? 42 : 58,
-        outstandingAmount: Math.round(c.outstandingAmount * tfMult),
+        avgPaymentDays: avgDsoDays,
+        outstandingAmount: Math.round(c.outstandingAmount),
         isTopTier: false
       };
     });
 
-    // If client list is empty or short, seed with robust industrial accounts
-    if (topClients.length < 4) {
-      topClients = [
-        {
-          customerName: 'Tata Steel Limited (Kalinganagar Works)',
-          vertical: 'Fabrication',
-          totalRevenue: Math.round(14500000 * tfMult),
-          revenueSharePercent: 38.5,
-          grossMarginPercent: 32.4,
-          totalProjectsCount: 3,
-          paymentPunctualityScore: 98,
-          avgPaymentDays: 24,
-          outstandingAmount: Math.round(1850000 * tfMult),
-          isTopTier: true
-        },
-        {
-          customerName: 'BEML Limited (Rail & Metro Division)',
-          vertical: 'Machine Shop',
-          totalRevenue: Math.round(9200000 * tfMult),
-          revenueSharePercent: 24.2,
-          grossMarginPercent: 36.8,
-          totalProjectsCount: 2,
-          paymentPunctualityScore: 82,
-          avgPaymentDays: 45,
-          outstandingAmount: Math.round(1840000 * tfMult),
-          isTopTier: true
-        },
-        {
-          customerName: 'Larsen & Toubro Heavy Engineering',
-          vertical: 'Civil Construction',
-          totalRevenue: Math.round(6800000 * tfMult),
-          revenueSharePercent: 18.0,
-          grossMarginPercent: 19.5,
-          totalProjectsCount: 2,
-          paymentPunctualityScore: 92,
-          avgPaymentDays: 32,
-          outstandingAmount: Math.round(1200000 * tfMult),
-          isTopTier: true
-        },
-        {
-          customerName: 'Bharat Forge & Heavy Machining',
-          vertical: 'Machine Repair & Selling',
-          totalRevenue: Math.round(4900000 * tfMult),
-          revenueSharePercent: 12.8,
-          grossMarginPercent: 41.2,
-          totalProjectsCount: 1,
-          paymentPunctualityScore: 100,
-          avgPaymentDays: 18,
-          outstandingAmount: 0,
-          isTopTier: false
-        },
-        {
-          customerName: 'HAL Aerospace Tier-1 Vendor',
-          vertical: 'Machine Shop',
-          totalRevenue: Math.round(2500000 * tfMult),
-          revenueSharePercent: 6.5,
-          grossMarginPercent: 39.0,
-          totalProjectsCount: 1,
-          paymentPunctualityScore: 95,
-          avgPaymentDays: 21,
-          outstandingAmount: Math.round(450000 * tfMult),
-          isTopTier: false
-        }
-      ];
-    }
-
     topClients.sort((a, b) => b.totalRevenue - a.totalRevenue);
     topClients.slice(0, 3).forEach(c => { c.isTopTier = true; });
+    const topClientsSharePercent = totalInvoicedRevenue > 0
+      ? Number(topClients.slice(0, 3).reduce((s, c) => s + c.revenueSharePercent, 0).toFixed(1))
+      : 0;
 
-    // 4. Margin Leakage Analysis
+    // 4. Real Margin Leakage Analysis
     const quotesWithDiscount = scopedQuotes.filter(q => q.discountPercent > 0);
-    const totalDiscountGiven = Math.round(quotesWithDiscount.reduce((sum, q) => sum + (q.subtotal * (q.discountPercent / 100)), 0) * tfMult) || 420000;
-    const lowMarginQuotes = scopedQuotes.filter(q => q.grossMarginPercent < 20);
-    const poBreaches = scopedPOs.filter(po => po.budgetCheck?.isOverBudget);
-    const estimatedMoneyLost = totalDiscountGiven + poBreaches.length * 150000;
+    const totalDiscountGiven = Math.round(quotesWithDiscount.reduce((sum, q) => sum + (q.subtotal * (q.discountPercent / 100)), 0));
+    const lowMarginQuotes = scopedQuotes.filter(q => q.grossMarginPercent < targetMargin);
+    const poBreaches = scopedPOs.filter(po => po.budgetCheck?.isOverBudget || po.status === 'Locked: Overrun');
+    const estimatedMoneyLost = totalDiscountGiven;
 
     const marginLeakage: MarginLeakage = {
       totalDiscountGiven,
-      discountErosionPercent: Number(((totalDiscountGiven / (totalInvoicedRevenue || 1)) * 100).toFixed(1)),
-      lowMarginQuotesCount: lowMarginQuotes.length || 2,
-      poBudgetBreachesCount: poBreaches.length || 1,
+      discountErosionPercent: totalInvoicedRevenue > 0 ? Number(((totalDiscountGiven / totalInvoicedRevenue) * 100).toFixed(1)) : 0,
+      lowMarginQuotesCount: lowMarginQuotes.length,
+      poBudgetBreachesCount: poBreaches.length,
       estimatedMoneyLost
     };
 
-    // 5. Receivables Aging
-    const unpaidInvoices = scopedInvoices.filter(inv => inv.status === 'Overdue' || inv.status === 'Sent' || inv.status === 'Partially Paid');
-    const totalReceivables = Math.round(unpaidInvoices.reduce((sum, inv) => sum + inv.balanceDue, 0) * tfMult) || 7310000;
-    const overdue60PlusDays = Math.round(totalReceivables * 0.14);
-    const aging31To60Days = Math.round(totalReceivables * 0.32);
-    const currentUnder30Days = totalReceivables - aging31To60Days - overdue60PlusDays;
+    // 5. Real Receivables Aging & High Risk Invoices from due dates vs today
+    const [tY, tM, tD] = todayIso.split('-').map(Number);
+    const todayMs = new Date(tY, tM - 1, tD).getTime();
+    const unpaidInvoices = scopedInvoicesAll.filter(inv => inv.balanceDue > 0 && inv.status !== 'Paid');
+    let currentUnder30Days = 0;
+    let aging31To60Days = 0;
+    let overdue60PlusDays = 0;
+    const overdueDetailed: Array<{ invoiceNumber: string; customerName: string; amount: number; daysOverdue: number; projectCode: string }> = [];
 
-    const highRiskInvoices = [
-      {
-        invoiceNumber: 'LGT-INV-2026-061',
-        customerName: 'BEML Limited (Rail & Metro)',
-        amount: Math.round(1840000 * tfMult),
-        daysOverdue: 34,
-        projectCode: 'LGT-MCH-2026-009'
-      },
-      {
-        invoiceNumber: 'LGT-INV-2026-058',
-        customerName: 'L&T Heavy Engineering',
-        amount: Math.round(1200000 * tfMult),
-        daysOverdue: 48,
-        projectCode: 'LGT-CIV-2026-012'
-      },
-      {
-        invoiceNumber: 'LGT-INV-2026-049',
-        customerName: 'Jindal Steel & Power',
-        amount: Math.round(620000 * tfMult),
-        daysOverdue: 67,
-        projectCode: 'LGT-FAB-2026-014'
+    unpaidInvoices.forEach(inv => {
+      const dueParts = (inv.dueDate || todayIso).split('-').map(Number);
+      const dueMs = dueParts.length === 3 ? new Date(dueParts[0], dueParts[1] - 1, dueParts[2]).getTime() : todayMs;
+      const daysOverdue = Math.max(0, Math.round((todayMs - dueMs) / 86400000));
+      if (daysOverdue > 60) {
+        overdue60PlusDays += inv.balanceDue;
+      } else if (daysOverdue >= 31) {
+        aging31To60Days += inv.balanceDue;
+      } else {
+        currentUnder30Days += inv.balanceDue;
       }
-    ];
+      if (daysOverdue > 0 || inv.status === 'Overdue') {
+        overdueDetailed.push({
+          invoiceNumber: inv.invoiceNumber,
+          customerName: inv.customerName,
+          amount: inv.balanceDue,
+          daysOverdue,
+          projectCode: inv.projectCode
+        });
+      }
+    });
+    overdueDetailed.sort((a, b) => b.daysOverdue - a.daysOverdue || b.amount - a.amount);
+    const totalReceivables = Math.round(currentUnder30Days + aging31To60Days + overdue60PlusDays);
 
     const receivablesAging: ReceivablesAging = {
-      currentUnder30Days,
-      aging31To60Days,
-      overdue60PlusDays,
+      currentUnder30Days: Math.round(currentUnder30Days),
+      aging31To60Days: Math.round(aging31To60Days),
+      overdue60PlusDays: Math.round(overdue60PlusDays),
       totalReceivables,
-      highRiskInvoices
+      highRiskInvoices: overdueDetailed.slice(0, 5)
     };
 
-    // 6. Conversion Funnel
+    // 6. Real Conversion Funnel from Leads -> Quotes -> Customer POs -> Invoices
+    const rfqLeads = scopedLeads.filter(l => l.stage !== 'New');
+    const sentQuotes = scopedQuotes.filter(q => q.status !== 'Draft');
+    const wonLeads = scopedLeads.filter(l => l.stage === 'Won');
+    const scopedCustPos = this.customerPOs.filter(po => inPeriod(po.poDate));
+
+    const leadsVal = Math.round(scopedLeads.reduce((s, l) => s + l.estimatedValue, 0));
+    const rfqVal = Math.round(rfqLeads.reduce((s, l) => s + l.estimatedValue, 0));
+    const sentQVal = Math.round(sentQuotes.reduce((s, q) => s + q.totalAmount, 0));
+    const poVal = scopedCustPos.length > 0
+      ? Math.round(scopedCustPos.reduce((s, p) => s + p.orderValue, 0))
+      : Math.round(wonLeads.reduce((s, l) => s + l.estimatedValue, 0));
+    const poCount = scopedCustPos.length > 0 ? scopedCustPos.length : wonLeads.length;
+
     const funnel: ConversionFunnelStage[] = [
-      { stage: 'Inquiries & Leads', count: 18, value: Math.round(34200000 * tfMult), conversionRate: 100 },
-      { stage: 'Technical RFQs Received', count: 14, value: Math.round(28800000 * tfMult), conversionRate: 84.2 },
-      { stage: 'Commercial Quotations Sent', count: 11, value: Math.round(21500000 * tfMult), conversionRate: 74.6 },
-      { stage: 'Customer POs Won', count: 8, value: Math.round(14800000 * tfMult), conversionRate: 68.8 },
-      { stage: 'Invoiced & Realized', count: 7, value: totalInvoicedRevenue, conversionRate: 81.5 }
+      { stage: 'Inquiries & Leads', count: scopedLeads.length, value: leadsVal, conversionRate: scopedLeads.length > 0 ? 100 : 0 },
+      { stage: 'Technical RFQs Received', count: rfqLeads.length, value: rfqVal, conversionRate: scopedLeads.length > 0 ? Number(((rfqLeads.length / scopedLeads.length) * 100).toFixed(1)) : 0 },
+      { stage: 'Commercial Quotations Sent', count: sentQuotes.length, value: sentQVal, conversionRate: scopedLeads.length > 0 ? Number(((sentQuotes.length / scopedLeads.length) * 100).toFixed(1)) : 0 },
+      { stage: 'Customer POs Won', count: poCount, value: poVal, conversionRate: sentQuotes.length > 0 ? Number(((poCount / sentQuotes.length) * 100).toFixed(1)) : 0 },
+      { stage: 'Invoiced & Realized', count: scopedInvoices.length, value: totalInvoicedRevenue, conversionRate: poCount > 0 ? Number(((scopedInvoices.length / poCount) * 100).toFixed(1)) : 0 }
     ];
 
-    // 7. Dormant Yard Stock
-    const dormantItems = this.inventory.filter(i => i.onHand > 0 && i.reserved === 0);
-    const dormantYardStockValue = dormantItems.reduce((sum, item) => sum + (item.onHand * item.unitCost), 0) || 890000;
+    // 7. Real Dormant Yard Stock (zero fake fallback amounts or item counts)
+    const dormantItems = this.inventory.filter(i => i.onHand > 0 && i.reserved === 0 && (isAll || !i.vertical || i.vertical === targetScope));
+    const dormantYardStockValue = Math.round(dormantItems.reduce((sum, item) => sum + (item.onHand * item.unitCost), 0));
+    const dormantItemsList = dormantItems
+      .map(item => ({
+        name: item.name,
+        qtyLabel: `${item.available} ${item.uom}`,
+        location: item.warehouseLocation,
+        value: Math.round(item.available * item.unitCost)
+      }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 3);
 
-    // 8. Automated Strategic Recommendations
-    const recommendations: StrategicRecommendation[] = [
-      {
-        id: 'rec-1',
+    // 8. Data-Driven Dynamic Strategic Recommendations
+    const recommendations: StrategicRecommendation[] = [];
+    const bestVertical = [...verticals].filter(v => v.revenue > 0).sort((a, b) => b.marginPercent - a.marginPercent)[0];
+    if (bestVertical) {
+      recommendations.push({
+        id: 'rec-top-vert',
         type: 'growth',
         impact: 'High',
-        title: 'Expand Machine Shop 5-Axis Batch Milling Capacity',
-        description: 'Machine Shop margins lead all verticals at 36.8% with ₹68L pending RFQs. Utilization is at 88%. Adding a weekend machinist shift can capture an estimated +₹14.2L additional profit next month.',
-        potentialGain: '+₹14.2 Lakhs / Mo',
+        title: `${bestVertical.vertical} Leads With ${bestVertical.marginPercent}% Margin`,
+        description: `${bestVertical.activeProjectsCount} active job(s) generated ₹${(bestVertical.revenue / 100000).toFixed(1)}L in billings with ${bestVertical.onTimeDeliveryRate}% on-time tracking.`,
+        potentialGain: `₹${(bestVertical.netProfit / 100000).toFixed(1)}L Net Profit`,
         actionRoute: 'projects',
-        actionLabel: 'View Machine Shop Schedule'
-      },
-      {
-        id: 'rec-2',
+        actionLabel: 'Inspect Active Jobs'
+      });
+    }
+    if (overdueDetailed.length > 0) {
+      const topOverdue = overdueDetailed[0];
+      recommendations.push({
+        id: 'rec-overdue',
         type: 'cashflow',
         impact: 'Critical',
-        title: 'Accelerate BEML ₹18.4L Overdue Collection',
-        description: 'Invoice LGT-INV-2026-061 is 34 days past due. BEML inspection clearance has been signed off. Linking payment clearance to final dispatch of Job FAB-018 will unlock this working capital immediately.',
-        potentialGain: '₹18.4 Lakhs Liquid Cash',
+        title: `Follow Up Overdue Bill ${topOverdue.invoiceNumber}`,
+        description: `${topOverdue.customerName} owes ₹${(topOverdue.amount / 100000).toFixed(1)}L (${topOverdue.daysOverdue} days overdue on ${topOverdue.projectCode}).`,
+        potentialGain: `₹${(topOverdue.amount / 100000).toFixed(1)}L Cash Flow`,
         actionRoute: 'finance',
-        actionLabel: 'Escalate to Accounts Receivable'
-      },
-      {
-        id: 'rec-3',
+        actionLabel: 'Open Accounts Receivable'
+      });
+    }
+    if (lowMarginQuotes.length > 0 || poBreaches.length > 0) {
+      recommendations.push({
+        id: 'rec-margin-risk',
         type: 'risk',
         impact: 'High',
-        title: 'Tighten Civil Foundation Quotation Margin Floor',
-        description: 'Civil contracts for L&T have average margins of 19.5% (below 25% target). Unforeseen site excavation and crane hire risks erode profits quickly. Add a mandatory 3% escalation buffer on structural steel and cement.',
-        potentialGain: '+4.5% Margin Protection',
-        actionRoute: 'commercial',
-        actionLabel: 'Review Quotation Guidelines'
-      },
-      {
-        id: 'rec-4',
+        title: `Review ${lowMarginQuotes.length} Low-Margin Quotes & ${poBreaches.length} Locked POs`,
+        description: `${lowMarginQuotes.length} quote(s) dipped below the ${targetMargin}% margin floor and ${poBreaches.length} PO(s) triggered budget overrun locks.`,
+        potentialGain: `Protect ≥${targetMargin}% Floor`,
+        actionRoute: 'approvals',
+        actionLabel: 'Review Approvals Queue'
+      });
+    }
+    if (dormantItems.length > 0) {
+      const leadStock = dormantItemsList[0];
+      recommendations.push({
+        id: 'rec-dormant',
         type: 'efficiency',
         impact: 'Medium',
-        title: 'Allocate ₹8.9L Dormant EN24 Yard Stock to Upcoming Job',
-        description: 'EN24 round bars (Peenya Yard Bay 2) have zero movements in 64 days. Auto-allocate 450 Kg to the upcoming BEML transmission overhaul to avoid fresh supplier procurement and free up storage bay.',
-        potentialGain: '₹3.8 Lakhs Capital Unlocked',
+        title: `Allocate ${dormantItems.length} Unreserved Stock Lot(s) in Yard`,
+        description: `${leadStock.name} (${leadStock.qtyLabel} at ${leadStock.location}) and ${Math.max(0, dormantItems.length - 1)} other items hold ₹${(dormantYardStockValue / 100000).toFixed(2)}L in unreserved inventory.`,
+        potentialGain: `₹${(dormantYardStockValue / 100000).toFixed(1)}L Stock Value`,
         actionRoute: 'inventory',
-        actionLabel: 'Transfer Peenya Yard Stock'
-      }
-    ];
+        actionLabel: 'Inspect Warehouse Stock'
+      });
+    }
 
     const savingsSummary = this.getTotalCostSavingsSummary();
 
@@ -7168,7 +5818,7 @@ class IndustrialStore {
       scope: targetScope || 'ALL',
       kpis: {
         totalInvoicedRevenue,
-        revenueGrowthYoY: 28.4,
+        revenueGrowthYoY,
         netProfit,
         netMarginPercent,
         marginDeltaVsTarget,
@@ -7185,13 +5835,17 @@ class IndustrialStore {
       trajectory,
       verticals,
       topClients,
+      topClientsSharePercent,
+      targetMargin,
       marginLeakage,
       receivablesAging,
       funnel,
       dormantYardStockValue,
-      dormantItemsCount: dormantItems.length || 3,
+      dormantItemsCount: dormantItems.length,
+      dormantItemsList,
       recommendations
     };
+    });
   }
 
   getCustomerPOs(): CustomerPO[] {
@@ -7199,7 +5853,15 @@ class IndustrialStore {
   }
 
   addCustomerPO(po: CustomerPO) {
-    this.customerPOs.unshift(po);
+    const normPoNum = (po.poNumber || '').trim().toLowerCase();
+    const existingIdx = this.customerPOs.findIndex(
+      p => p.id === po.id || (normPoNum !== '' && (p.poNumber || '').trim().toLowerCase() === normPoNum)
+    );
+    if (existingIdx >= 0) {
+      this.customerPOs[existingIdx] = { ...this.customerPOs[existingIdx], ...po };
+    } else {
+      this.customerPOs.unshift(po);
+    }
     this.saveToStorage();
   }
 
@@ -7337,26 +5999,15 @@ class IndustrialStore {
               modified = true;
             }
             if (!task.startDate) {
-              task.startDate = task.completed ? '2026-10-18' : (tIdx % 2 === 0 ? '2026-10-20' : '2026-10-24');
+              task.startDate = project.startDate || new Date().toISOString().split('T')[0];
               modified = true;
             }
             if (!task.dueDate) {
-              task.dueDate = task.completed ? '2026-10-22' : (tIdx % 2 === 0 ? '2026-10-25' : '2026-10-29');
+              task.dueDate = project.targetDate || task.startDate;
               modified = true;
             }
             if (task.proofRequired === undefined) {
               task.proofRequired = (tIdx % 2 === 0);
-              modified = true;
-            }
-            if (task.completed && task.proofRequired && (!task.proofAttachments || task.proofAttachments.length === 0)) {
-              task.proofAttachments = [{
-                id: `proof-${task.id}`,
-                name: `${task.title.split(' ')[0]}_Inspection_Report.pdf`,
-                type: 'report',
-                uploadedAt: task.completedAt || '2026-10-22 11:30',
-                uploadedBy: task.completedBy || task.assignedTo || 'Inspector',
-                size: '2.1 MB'
-              }];
               modified = true;
             }
           });
@@ -7989,16 +6640,14 @@ class IndustrialStore {
       stage.completedAt = nowStamp;
       stageJustCompleted = true;
 
-      // Update project progress
-      const completedStagesCount = stages.filter(s => s.status === 'Completed').length;
-      const progress = Math.round((completedStagesCount / stages.length) * 100);
-      project.progressPercent = Math.min(100, progress);
+      // Update overall progress & keep milestones/planTasks synchronized
+      this.syncStagesAndPlan(project, 'stages');
 
-      // Dispatch executive milestone notification specifically to Director Andrew Forbat
+      // Dispatch executive milestone notification to Director
       this.addNotification({
         type: 'milestone',
         title: `Milestone Completed: ${stage.title} (${project.code})`,
-        message: `Executive Directorial Update: Stage "${stage.title}" on ${project.code} (${project.name}) has reached 100% completion. All tasks verified & signed off by ${actor} on ${nowStamp}. Overall project progress is now ${progress}%. Ready for commercial review.`,
+        message: `Executive Directorial Update: Stage "${stage.title}" on ${project.code} (${project.name}) has reached 100% completion. All tasks verified & signed off by ${actor} on ${nowStamp}. Overall project progress is now ${project.progressPercent}%. Ready for commercial review.`,
         urgency: 'info',
         actionRoute: 'projects',
         recipientRole: 'Director',
@@ -8011,7 +6660,7 @@ class IndustrialStore {
           stageTitle: stage.title,
           completedBy: actor,
           completedAt: nowStamp,
-          progressPercent: progress,
+          progressPercent: project.progressPercent,
           vertical: project.vertical,
           customerName: project.customerName
         }
@@ -8021,6 +6670,7 @@ class IndustrialStore {
       stage.status = 'In Progress';
       stage.completedBy = undefined;
       stage.completedAt = undefined;
+      this.syncStagesAndPlan(project, 'stages');
     }
 
     this.saveToStorage();
@@ -8046,11 +6696,16 @@ class IndustrialStore {
       stage.completedAt = stage.completedAt || new Date().toISOString().replace('T', ' ').substring(0, 16);
     }
 
+    this.syncStagesAndPlan(project, 'stages');
     this.saveToStorage();
     return { success: true, message: '✓ Task removed.' };
   }
 
-  advanceProjectStage(projectId: string, signedOffBy?: string): { success: boolean; newMilestone: string; progress: number; message: string } {
+  advanceProjectStage(
+    projectId: string,
+    signedOffBy?: string,
+    bypassProofCheck: boolean = false
+  ): { success: boolean; newMilestone: string; progress: number; requiresProof?: boolean; message: string } {
     const project = this.projects.find(p => p.id === projectId || p.code === projectId);
     if (!project) return { success: false, newMilestone: '', progress: 0, message: 'Project not found.' };
 
@@ -8063,6 +6718,19 @@ class IndustrialStore {
 
     if (targetIdx >= 0) {
       const currentStage = stages[targetIdx];
+      const missingProofTasks = currentStage.tasks.filter(
+        t => !t.completed && t.proofRequired && (!t.proofAttachments || t.proofAttachments.length === 0)
+      );
+      if (missingProofTasks.length > 0 && !bypassProofCheck) {
+        return {
+          success: false,
+          newMilestone: project.currentMilestone,
+          progress: project.progressPercent,
+          requiresProof: true,
+          message: `⚠️ Upload mandatory proof for "${missingProofTasks[0].title}" (or obtain Director authorization) before advancing "${currentStage.title}".`
+        };
+      }
+
       currentStage.status = 'Completed';
       currentStage.completedBy = actor;
       currentStage.completedAt = nowStamp;
@@ -8083,20 +6751,17 @@ class IndustrialStore {
         project.currentMilestone = currentStage.title;
       }
 
-      const completedStages = stages.filter(s => s.status === 'Completed').length;
-      const newProgress = Math.round((completedStages / stages.length) * 100);
-      project.progressPercent = newProgress;
+      this.syncStagesAndPlan(project, 'stages');
       project.mainBlocker = undefined;
 
-      if (newProgress === 100) {
+      if (project.progressPercent === 100 && project.status !== 'Closed') {
         project.status = 'Completed';
       }
 
-      // Dispatch executive notification specifically to Director Andrew Forbat
       this.addNotification({
         type: 'milestone',
         title: `Milestone Completed: ${currentStage.title} (${project.code})`,
-        message: `Executive Directorial Update: Stage "${currentStage.title}" on ${project.code} (${project.name} - ${project.vertical}) signed off by ${actor} on ${nowStamp}. Overall project progress advanced to ${newProgress}%. Next active phase: "${project.currentMilestone}".`,
+        message: `Executive Directorial Update: Stage "${currentStage.title}" on ${project.code} (${project.name} - ${project.vertical}) signed off by ${actor} on ${nowStamp}. Overall project progress advanced to ${project.progressPercent}%. Next active phase: "${project.currentMilestone}".`,
         urgency: 'info',
         actionRoute: 'projects',
         recipientRole: 'Director',
@@ -8109,7 +6774,7 @@ class IndustrialStore {
           stageTitle: currentStage.title,
           completedBy: actor,
           completedAt: nowStamp,
-          progressPercent: newProgress,
+          progressPercent: project.progressPercent,
           vertical: project.vertical,
           customerName: project.customerName
         }
@@ -8121,8 +6786,121 @@ class IndustrialStore {
       success: true,
       newMilestone: project.currentMilestone,
       progress: project.progressPercent,
-      message: `✓ Stage advanced to "${project.currentMilestone}" (${project.progressPercent}% complete). Notification sent to Director Andrew Forbat.`
+      message: `✓ Stage advanced to "${project.currentMilestone}" (${project.progressPercent}% complete). Notification sent to Managing Director.`
     };
+  }
+
+  private syncStagesAndPlan(project: Project, source: 'stages' | 'plan') {
+    const stages = project.stages || [];
+    const milestones = project.milestones || [];
+    const planTasks = project.planTasks || [];
+    const today = new Date().toISOString().split('T')[0];
+
+    if (source === 'stages') {
+      stages.forEach((st, sIdx) => {
+        const ms = milestones.find(
+          m => m.id === st.id || m.id === `ms-${project.id}-${sIdx + 1}` || m.title.trim().toLowerCase() === st.title.trim().toLowerCase()
+        );
+        if (ms) {
+          const allDone = st.tasks.length > 0 && st.tasks.every(t => t.completed);
+          const anyDone = st.tasks.some(t => t.completed);
+          ms.status = allDone || st.status === 'Completed' ? 'Completed' : anyDone || st.status === 'In Progress' ? 'In Progress' : 'Pending';
+          ms.progressPercent = st.tasks.length > 0 ? Math.round((st.tasks.filter(t => t.completed).length / st.tasks.length) * 100) : (st.status === 'Completed' ? 100 : 0);
+          if (ms.status === 'Completed') ms.completedDate = ms.completedDate || today;
+        }
+        st.tasks.forEach((stTask, tIdx) => {
+          const pt = planTasks.find(
+            t =>
+              t.id === stTask.id ||
+              t.id === `ptask-${project.id}-${sIdx + 1}-${tIdx + 1}` ||
+              (t.title.trim().toLowerCase() === stTask.title.trim().toLowerCase() && (!ms || t.milestoneId === ms.id))
+          );
+          if (pt) {
+            pt.status = stTask.completed ? 'Completed' : pt.status === 'Completed' ? 'Not Started' : pt.status;
+            pt.progressPercent = stTask.completed ? 100 : pt.status === 'Completed' ? 0 : pt.progressPercent;
+            pt.completedAt = stTask.completed ? stTask.completedAt : undefined;
+            pt.completedBy = stTask.completed ? stTask.completedBy : undefined;
+            pt.actualCompletedDate = stTask.completed ? (stTask.completedAt?.slice(0, 10) || today) : undefined;
+            pt.proofAttachments = stTask.proofAttachments;
+          }
+        });
+      });
+    } else {
+      stages.forEach((st, sIdx) => {
+        const ms = milestones.find(
+          m => m.id === st.id || m.id === `ms-${project.id}-${sIdx + 1}` || m.title.trim().toLowerCase() === st.title.trim().toLowerCase()
+        );
+        st.tasks.forEach((stTask, tIdx) => {
+          const pt = planTasks.find(
+            t =>
+              t.id === stTask.id ||
+              t.id === `ptask-${project.id}-${sIdx + 1}-${tIdx + 1}` ||
+              (t.title.trim().toLowerCase() === stTask.title.trim().toLowerCase() && (!ms || t.milestoneId === ms.id))
+          );
+          if (pt) {
+            stTask.completed = pt.status === 'Completed';
+            stTask.completedAt = pt.completedAt;
+            stTask.completedBy = pt.completedBy;
+            stTask.startDate = pt.startDate || stTask.startDate;
+            stTask.dueDate = pt.dueDate || stTask.dueDate;
+            stTask.proofAttachments = pt.proofAttachments;
+          }
+        });
+        const allDone = st.tasks.length > 0 && st.tasks.every(t => t.completed);
+        const anyStarted =
+          st.tasks.some(t => t.completed) ||
+          (ms ? ms.status === 'In Progress' || ms.status === 'Delayed' : false);
+        st.status = allDone ? 'Completed' : anyStarted ? 'In Progress' : 'Pending';
+        if (allDone) {
+          st.completedAt = st.completedAt || today;
+        } else {
+          st.completedAt = undefined;
+          st.completedBy = undefined;
+        }
+        if (ms) {
+          const msTasks = planTasks.filter(t => t.milestoneId === ms.id);
+          const taskActual = msTasks.reduce((s, t) => s + (t.actualCost || 0), 0);
+          const taskCommit = msTasks.reduce((s, t) => s + (t.committedCost || 0), 0);
+          if (taskActual > (st.actualCost || 0)) st.actualCost = taskActual;
+          if (taskCommit > (st.committedCost || 0)) st.committedCost = taskCommit;
+        }
+      });
+    }
+
+    // Recompute single-source completion percentage across tasks & stages cleanly
+    if (planTasks.length > 0) {
+      const avgPct = Math.round(
+        planTasks.reduce((s, t) => s + (t.status === 'Completed' ? 100 : t.progressPercent || 0), 0) / planTasks.length
+      );
+      project.progressPercent = Math.max(0, Math.min(100, avgPct));
+    } else if (stages.length > 0) {
+      const completedStagesCount = stages.filter(s => s.status === 'Completed').length;
+      project.progressPercent = Math.min(100, Math.round((completedStagesCount / stages.length) * 100));
+    }
+
+    // Mirror status updates into project Kanban cards
+    if (this.kanbanTasks.length > 0 && planTasks.length > 0) {
+      this.kanbanTasks = this.kanbanTasks.map(kt => {
+        if (kt.projectCode !== project.code) return kt;
+        const matchPt = planTasks.find(
+          pt => pt.id === kt.id || pt.title.trim().toLowerCase() === kt.title.trim().toLowerCase()
+        );
+        if (!matchPt) return kt;
+        const mappedCol: KanbanTask['column'] =
+          matchPt.status === 'Completed'
+            ? 'Completed'
+            : matchPt.status === 'Blocked'
+              ? 'Blocked'
+              : matchPt.status === 'In Progress' || matchPt.status === 'Under Review'
+                ? 'In Progress'
+                : 'Not Started';
+        return {
+          ...kt,
+          column: mappedCol,
+          blockerNote: mappedCol === 'Blocked' ? matchPt.blockerReason || kt.blockerNote : undefined
+        };
+      });
+    }
   }
 
   // ============================================================================
@@ -8196,6 +6974,8 @@ class IndustrialStore {
         project.budgetApproved = sumTarget;
       }
     }
+
+    this.syncStagesAndPlan(project, 'plan');
   }
 
   getProjectChecklist(projectIdOrCode: string): PreProjectChecklistItem[] {
@@ -8752,9 +7532,12 @@ class IndustrialStore {
   }
 
   getProjectMultiLevelBudget(projectIdOrCode: string): MultiLevelBudgetSummary | null {
-    const project = this.projects.find(p => p.id === projectIdOrCode || p.code === projectIdOrCode);
+    const { projectById, projectByCode } = this.getLookupIndexes();
+    const project = projectById.get(projectIdOrCode) ?? projectByCode.get(projectIdOrCode);
     if (!project) return null;
-    return computeMultiLevelBudgetSummary(project, this.iprs, this.purchaseOrders, this.expenses, this.systemSettings);
+    return this.getCachedComputed(`projectBudget:${project.id}`, () =>
+      computeMultiLevelBudgetSummary(project, this.iprs, this.purchaseOrders, this.expenses, this.systemSettings)
+    );
   }
 
   evaluateIprSpendImpact(input: {
@@ -8970,26 +7753,42 @@ class IndustrialStore {
       remarks?: string;
     }
   ): { success: boolean; message: string } {
+    if (!['Director', 'Procurement Officer', 'Project Manager', 'Finance Lead'].includes(this.currentRole)) {
+      return { success: false, message: 'Only Procurement Officer, Project Manager, Finance Lead, or Managing Director can log purchase invoices.' };
+    }
     const ipr = this.iprs.find(r => r.id === iprId || r.iprNumber === iprId);
     if (!ipr) return { success: false, message: 'IPR not found.' };
     if (ipr.status !== 'Approved') {
       return { success: false, message: `IPR must be Approved before recording procurement invoice (currently "${ipr.status}").` };
     }
-    if (!input.vendorName.trim() || !input.purchaseInvoiceNumber.trim() || input.totalInvoiceAmount <= 0) {
-      return { success: false, message: 'Vendor name, Invoice number, and Total Invoice Amount > 0 are required.' };
+    if (!input.vendorName.trim() || !input.purchaseInvoiceNumber.trim() || input.actualCost <= 0 || input.taxAmount < 0 || input.totalInvoiceAmount <= 0) {
+      return { success: false, message: 'Vendor name, Invoice number, Taxable Cost > 0, and Total Invoice Amount > 0 are required.' };
+    }
+
+    const proj = this.projects.find(p => p.id === ipr.projectId || p.code === ipr.projectCode);
+    if (proj && input.totalInvoiceAmount > ipr.estimatedTotal && proj.budgetApproved > 0) {
+      const variance = input.totalInvoiceAmount - ipr.estimatedTotal;
+      const lockThreshold = this.systemSettings.budgetLockThreshold || 100;
+      const projectedUtil = (((proj.actualCost || 0) + (proj.committedCost || 0) + variance) / proj.budgetApproved) * 100;
+      if (projectedUtil > lockThreshold && this.currentRole !== 'Director') {
+        return {
+          success: false,
+          message: `Actual invoice ₹${input.totalInvoiceAmount.toLocaleString('en-IN')} exceeds estimated IPR ₹${ipr.estimatedTotal.toLocaleString('en-IN')} and breaches ${proj.code}'s ${lockThreshold}% budget lock (${projectedUtil.toFixed(1)}%). Director override required.`
+        };
+      }
     }
 
     const actor = input.recordedBy || this.getCurrentUser()?.name || 'Procurement Officer';
     const nowStamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
     ipr.procurementRecord = {
-      vendorName: input.vendorName,
-      vendorGstin: input.vendorGstin,
-      purchaseInvoiceNumber: input.purchaseInvoiceNumber,
+      vendorName: input.vendorName.trim(),
+      vendorGstin: input.vendorGstin?.trim() || undefined,
+      purchaseInvoiceNumber: input.purchaseInvoiceNumber.trim(),
       invoiceDate: input.invoiceDate,
-      actualCost: input.actualCost,
-      taxAmount: input.taxAmount,
-      totalInvoiceAmount: input.totalInvoiceAmount,
+      actualCost: Number(input.actualCost),
+      taxAmount: Number(input.taxAmount),
+      totalInvoiceAmount: Number(input.totalInvoiceAmount),
       invoiceAttachment: input.invoiceAttachment,
       recordedBy: actor,
       recordedAt: nowStamp,
@@ -8997,26 +7796,32 @@ class IndustrialStore {
     };
     ipr.status = 'Procured - Invoice Pending Verification';
 
-    const proj = this.projects.find(p => p.id === ipr.projectId || p.code === ipr.projectCode);
     if (proj) {
-      // Shift from estimated commitment -> actual recorded invoice cost
-      proj.committedCost = Math.max(0, (proj.committedCost || 0) - ipr.estimatedTotal);
-      proj.actualCost = (proj.actualCost || 0) + input.totalInvoiceAmount;
+      // Shift from estimated commitment -> actual recorded invoice cost across project & hierarchy
+      proj.committedCost = Math.max(0, Number(((proj.committedCost || 0) - ipr.estimatedTotal).toFixed(2)));
+      proj.actualCost = Number(((proj.actualCost || 0) + Number(input.totalInvoiceAmount)).toFixed(2));
 
       if (ipr.poLineItemId) {
         const li = proj.poLineItems?.find(l => l.id === ipr.poLineItemId);
         if (li) {
-          li.committedCost = Math.max(0, (li.committedCost || 0) - ipr.estimatedTotal);
-          li.actualCost = (li.actualCost || 0) + input.totalInvoiceAmount;
+          li.committedCost = Math.max(0, Number(((li.committedCost || 0) - ipr.estimatedTotal).toFixed(2)));
+          li.actualCost = Number(((li.actualCost || 0) + Number(input.totalInvoiceAmount)).toFixed(2));
         }
       }
       if (ipr.taskId) {
         const tk = proj.planTasks?.find(t => t.id === ipr.taskId);
         if (tk) {
-          tk.committedCost = Math.max(0, (tk.committedCost || 0) - ipr.estimatedTotal);
-          tk.actualCost = (tk.actualCost || 0) + input.totalInvoiceAmount;
+          tk.committedCost = Math.max(0, Number(((tk.committedCost || 0) - ipr.estimatedTotal).toFixed(2)));
+          tk.actualCost = Number(((tk.actualCost || 0) + Number(input.totalInvoiceAmount)).toFixed(2));
+        }
+      } else if (ipr.milestoneId) {
+        const st = proj.stages?.find(s => s.id === ipr.milestoneId);
+        if (st) {
+          st.committedCost = Math.max(0, Number(((st.committedCost || 0) - ipr.estimatedTotal).toFixed(2)));
+          st.actualCost = Number(((st.actualCost || 0) + Number(input.totalInvoiceAmount)).toFixed(2));
         }
       }
+      this.syncStagesAndPlan(proj, 'plan');
     }
 
     if (input.invoiceAttachment) {
@@ -9062,6 +7867,9 @@ class IndustrialStore {
       verifiedBy?: string;
     }
   ): { success: boolean; message: string } {
+    if (!['Director', 'Finance Lead'].includes(this.currentRole)) {
+      return { success: false, message: 'Only Finance Lead or Managing Director can verify and settle IPR vendor payments.' };
+    }
     const ipr = this.iprs.find(r => r.id === iprId || r.iprNumber === iprId);
     if (!ipr) return { success: false, message: 'IPR not found.' };
     if (ipr.status !== 'Procured - Invoice Pending Verification' && ipr.status !== 'Verified - Ready for Payment') {
@@ -9071,8 +7879,16 @@ class IndustrialStore {
       return { success: false, message: 'Transaction / UTR reference number is required to mark IPR Paid.' };
     }
 
+    const expectedInvoiceTotal = ipr.procurementRecord?.totalInvoiceAmount ?? ipr.estimatedTotal;
+    const paidAmount = Number(input.paidAmount ?? expectedInvoiceTotal);
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0 || paidAmount > expectedInvoiceTotal + 0.01) {
+      return {
+        success: false,
+        message: `Paid amount must be between ₹1 and invoice total ₹${expectedInvoiceTotal.toLocaleString('en-IN')}.`
+      };
+    }
+
     const actor = input.verifiedBy || this.getCurrentUser()?.name || 'Finance Lead';
-    const paidAmount = input.paidAmount ?? ipr.procurementRecord?.totalInvoiceAmount ?? ipr.estimatedTotal;
 
     ipr.paymentRecord = {
       paidBy: actor,
@@ -9152,13 +7968,14 @@ class IndustrialStore {
 
     const sellerState = resolveGstStateInfo(this.systemSettings.companyGstin, this.systemSettings.stateCode, this.systemSettings.stateName, '27');
     const buyerGstin = (input.customerGstin ?? customer?.gstin ?? linkedPo?.customerGstin ?? '').trim().toUpperCase();
+    const buyerAddress = input.customerAddress || customer?.address || linkedPo?.customerAddress || '';
     const buyerState = resolveGstStateInfo(
       buyerGstin,
       input.customerStateCode || customer?.stateCode,
       input.customerStateName || customer?.stateName,
-      sellerState.code
+      sellerState.code,
+      buyerAddress
     );
-    const buyerAddress = input.customerAddress || customer?.address || linkedPo?.customerAddress || '';
     const buyerPan = input.customerPan || customer?.pan || extractPanFromGstin(buyerGstin);
     const buyerRegType = input.customerRegType || customer?.regType || (buyerGstin ? 'Registered' : 'Unregistered');
 
@@ -9169,7 +7986,8 @@ class IndustrialStore {
       consigneeGstin,
       input.consigneeStateCode || buyerState.code,
       input.consigneeStateName || buyerState.name,
-      buyerState.code
+      buyerState.code,
+      consigneeAddress
     );
     const consigneePan = input.consigneePan || extractPanFromGstin(consigneeGstin) || buyerPan;
     const consigneeRegType = input.consigneeRegType || buyerRegType;
@@ -9192,12 +8010,39 @@ class IndustrialStore {
       };
     });
 
-    const amount = Number(computedLines.reduce((s, l) => s + l.taxableAmount, 0).toFixed(2));
-    const taxAmount = Number(computedLines.reduce((s, l) => s + l.taxAmount, 0).toFixed(2));
     const adjustment = input.adjustmentsAmount || 0;
-    const totalAmount = Math.max(0, Number((amount + taxAmount + adjustment).toFixed(2)));
+    const taxSummary = computeDocumentTaxSummary(
+      computedLines.map(li => ({
+        qty: li.qty,
+        rate: li.rate,
+        discountPercent: li.discountPercent,
+        taxRate: li.taxRate
+      })),
+      sellerState.code,
+      buyerState.code,
+      0,
+      adjustment
+    );
+
+    const amount = taxSummary.taxableSubtotal;
+    const taxAmount = taxSummary.totalTax;
+    const totalAmount = taxSummary.grandTotal;
 
     const isPi = input.invoiceType === 'Proforma Invoice';
+    if (!isPi && project.poValue && project.poValue > 0 && this.currentRole !== 'Director') {
+      const priorStatutoryGross = this.invoices
+        .filter(i => (i.projectId === project.id || i.projectCode === project.code) && isStatutoryTaxInvoice(i))
+        .reduce((s, i) => s + i.totalAmount, 0);
+      const highestLineTaxPct = Math.max(18, ...computedLines.map(l => l.taxRate || 18));
+      const contractGrossCap = project.poValue * (1 + highestLineTaxPct / 100) + 1;
+      if (priorStatutoryGross + totalAmount > contractGrossCap) {
+        return {
+          success: false,
+          message: `Over-billing blocked: cumulative Tax/Final invoices (₹${(priorStatutoryGross + totalAmount).toLocaleString('en-IN')}) exceed contract PO value ceiling (₹${Math.round(contractGrossCap).toLocaleString('en-IN')}). Only Managing Director can authorize excess billing.`
+        };
+      }
+    }
+
     const prefix = isPi ? (this.systemSettings.piPrefix || 'LGT-PI-2026-') : (this.systemSettings.invPrefix || 'LGT-INV-2026-');
     const baseInvoiceNumber = generateNextSequentialNumber(
       prefix,
@@ -9266,8 +8111,24 @@ class IndustrialStore {
   convertProformaToTaxInvoice(piId: string): { success: boolean; invoice?: CustomerInvoice; message: string } {
     const pi = this.invoices.find(i => i.id === piId || i.invoiceNumber === piId);
     if (!pi) return { success: false, message: 'Proforma Invoice not found.' };
+    if (pi.invoiceType !== 'Proforma Invoice') {
+      return { success: false, message: `${pi.invoiceNumber} is already a statutory ${pi.invoiceType || 'Tax Invoice'}.` };
+    }
+    if (pi.status === 'Converted' || pi.convertedToTaxInvId) {
+      return { success: false, message: `${pi.invoiceNumber} has already been converted to ${pi.convertedToTaxInvNumber || 'a Tax Invoice'}.` };
+    }
+
     const prefix = this.systemSettings.invPrefix || 'LGT-INV-2026-';
-    const invoiceNumber = generateNextSequentialNumber(prefix, this.invoices.map(i => i.invoiceNumber), 3);
+    const baseInvoiceNumber = generateNextSequentialNumber(
+      prefix,
+      this.invoices.map(i => i.invoiceNumber),
+      prefix.endsWith('-') ? 3 : 4
+    );
+    const fySuffix = this.systemSettings.invFySuffix ? this.systemSettings.invFySuffix.trim() : '';
+    const invoiceNumber = fySuffix && !baseInvoiceNumber.endsWith(fySuffix)
+      ? `${baseInvoiceNumber}${fySuffix}`
+      : baseInvoiceNumber;
+
     const today = new Date().toISOString().split('T')[0];
     const taxInv: CustomerInvoice = {
       ...pi,
@@ -9277,8 +8138,24 @@ class IndustrialStore {
       convertedFromPiId: pi.id,
       convertedFromPiNumber: pi.invoiceNumber,
       issueDate: today,
-      status: pi.amountPaid >= pi.totalAmount ? 'Paid' : pi.amountPaid > 0 ? 'Partially Paid' : 'Sent'
+      balanceDue: Math.max(0, Number((pi.totalAmount - pi.amountPaid).toFixed(2))),
+      status: pi.amountPaid >= pi.totalAmount ? 'Paid' : pi.amountPaid > 0 ? 'Partially Paid' : 'Sent',
+      irn: undefined,
+      irnStatus: 'Not Generated',
+      ackNo: undefined,
+      ackDate: undefined,
+      signedQrCode: undefined,
+      ewbNumber: undefined,
+      ewbStatus: undefined,
+      ewbValidUpto: undefined
     };
+
+    // Mark source Proforma as Converted with zero open balance so receivables never double-count
+    pi.status = 'Converted';
+    pi.balanceDue = 0;
+    pi.convertedToTaxInvId = taxInv.id;
+    pi.convertedToTaxInvNumber = taxInv.invoiceNumber;
+
     this.addInvoice(taxInv);
     return { success: true, invoice: taxInv, message: `✓ Converted ${pi.invoiceNumber} → Tax Invoice ${invoiceNumber}.` };
   }
@@ -9289,13 +8166,31 @@ class IndustrialStore {
   ): { success: boolean; message: string } {
     const inv = this.invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!inv) return { success: false, message: 'Invoice not found.' };
-    if (payment.amount <= 0) return { success: false, message: 'Payment amount must be greater than ₹0.' };
+    if (inv.status === 'Converted') {
+      return { success: false, message: `Proforma ${inv.invoiceNumber} was converted to ${inv.convertedToTaxInvNumber}. Record collections on the Tax Invoice instead.` };
+    }
+    if (inv.status === 'Paid' || inv.balanceDue <= 0) {
+      return { success: false, message: `${inv.invoiceNumber} is already 100% settled.` };
+    }
+    const tdsDeducted = Math.max(0, Number(payment.tdsDeducted) || 0);
+    const cashAmount = Number(payment.amount) || 0;
+    if (cashAmount <= 0 && tdsDeducted <= 0) {
+      return { success: false, message: 'Payment amount must be greater than ₹0.' };
+    }
+    const totalSettledNow = Number((cashAmount + tdsDeducted).toFixed(2));
+    if (totalSettledNow > inv.balanceDue + 0.5) {
+      return {
+        success: false,
+        message: `Collection + TDS (₹${totalSettledNow.toLocaleString('en-IN')}) exceeds remaining balance due (₹${inv.balanceDue.toLocaleString('en-IN')}).`
+      };
+    }
 
     const actor = payment.recordedBy || this.getCurrentUser()?.name || 'Finance Lead';
     const rec: CustomerPaymentRecord = {
       id: `pay-${Date.now()}`,
       paymentDate: payment.paymentDate,
-      amount: payment.amount,
+      amount: cashAmount,
+      tdsDeducted: tdsDeducted > 0 ? tdsDeducted : undefined,
       paymentMode: payment.paymentMode,
       transactionRef: payment.transactionRef,
       recordedBy: actor,
@@ -9303,7 +8198,7 @@ class IndustrialStore {
     };
 
     inv.paymentHistory = [rec, ...(inv.paymentHistory || [])];
-    inv.amountPaid = Number((inv.amountPaid + payment.amount).toFixed(2));
+    inv.amountPaid = Number((inv.amountPaid + totalSettledNow).toFixed(2));
     inv.balanceDue = Math.max(0, Number((inv.totalAmount - inv.amountPaid).toFixed(2)));
     inv.status = inv.balanceDue <= 0.5 ? 'Paid' : 'Partially Paid';
     if (inv.balanceDue <= 0.5) inv.balanceDue = 0;
@@ -9353,6 +8248,8 @@ class IndustrialStore {
       invoices: this.invoices,
       changeOrders: this.changeOrders,
       documents: this.vaultDocs,
+      purchaseOrders: this.purchaseOrders,
+      threeWayMatches: this.threeWayMatches,
       lessonsLearned: overrides?.lessonsLearned ?? project.closureRecord?.lessonsLearned,
       deviationsSummary: overrides?.deviationsSummary ?? project.closureRecord?.deviationsSummary
     });
@@ -9372,16 +8269,58 @@ class IndustrialStore {
     const project = this.projects.find(p => p.id === projectIdOrCode || p.code === projectIdOrCode);
     if (!project) return { success: false, warnings: ['Project not found.'], message: 'Project not found.' };
 
-    const warnings: string[] = [];
-    const incompleteTasks = (project.planTasks || []).filter(t => t.status !== 'Completed');
-    if (incompleteTasks.length > 0) {
-      warnings.push(`${incompleteTasks.length} scheduled task(s) are not yet Marked Completed.`);
+    if (input.overrideIncompleteGate && this.currentRole !== 'Director') {
+      return {
+        success: false,
+        warnings: ['Director authorization is required to override project closure gates.'],
+        message: 'Only Managing Director can override incomplete closure gates.'
+      };
     }
+
+    const warnings: string[] = [];
+    const incompleteMandatoryChecklist = (project.preProjectChecklist || []).filter(
+      c => c.isRequired && c.status !== 'Completed'
+    );
+    if (incompleteMandatoryChecklist.length > 0) {
+      warnings.push(`${incompleteMandatoryChecklist.length} mandatory Pre-Project Checklist item(s) remain incomplete.`);
+    }
+
+    const incompletePlanTasks = (project.planTasks || []).filter(t => t.status !== 'Completed');
+    const incompleteStageTasks = (project.stages || []).flatMap(s => s.tasks || []).filter(t => !t.completed);
+    if (incompletePlanTasks.length > 0 || incompleteStageTasks.length > 0) {
+      warnings.push(`${Math.max(incompletePlanTasks.length, incompleteStageTasks.length)} execution task(s) are not yet Marked Completed.`);
+    }
+
     const openIprs = this.iprs.filter(
       r => r.projectCode === project.code && r.status !== 'Paid' && r.status !== 'Rejected'
     );
     if (openIprs.length > 0) {
       warnings.push(`${openIprs.length} IPR(s) have unsettled procurement/payment status.`);
+    }
+
+    const openPurchaseOrders = this.purchaseOrders.filter(
+      po => po.projectCode === project.code && (po.status === 'Issued' || po.status === 'Approved' || po.status === 'Pending Approval' || po.status === 'Locked: Overrun')
+    );
+    if (openPurchaseOrders.length > 0) {
+      warnings.push(`${openPurchaseOrders.length} vendor Purchase Order(s) remain open or unreceived.`);
+    }
+
+    const pendingAllocations = this.materialAllocations.filter(
+      a => a.projectCode === project.code && a.status === 'Pending Approval'
+    );
+    const pendingStdPurchases = this.standardizedPurchases.filter(
+      sp => sp.projectCode === project.code && sp.status === 'Pending Plant Head Approval'
+    );
+    if (pendingAllocations.length + pendingStdPurchases.length > 0) {
+      warnings.push(`${pendingAllocations.length + pendingStdPurchases.length} pending material allocation/purchase approval(s) remain open.`);
+    }
+
+    if ((project.committedCost || 0) > 0) {
+      warnings.push(`₹${(project.committedCost || 0).toLocaleString('en-IN')} committed cost must be settled or released before closure.`);
+    }
+
+    if (!input.clientSignOffRef?.trim()) {
+      warnings.push('Customer handover / sign-off reference is missing.');
     }
 
     const previewReport = buildProjectClosureReport({
@@ -9393,6 +8332,8 @@ class IndustrialStore {
       invoices: this.invoices,
       changeOrders: this.changeOrders,
       documents: this.vaultDocs,
+      purchaseOrders: this.purchaseOrders,
+      threeWayMatches: this.threeWayMatches,
       lessonsLearned: input.lessonsLearned,
       deviationsSummary: input.deviationsSummary
     });
@@ -9401,7 +8342,7 @@ class IndustrialStore {
       warnings.push(`Customer has ₹${previewReport.outstandingCustomerBalance.toLocaleString('en-IN')} outstanding invoice balance.`);
     }
     if (previewReport.vendorOutstandingLiabilities > 0) {
-      warnings.push(`₹${previewReport.vendorOutstandingLiabilities.toLocaleString('en-IN')} vendor IPR liabilities remain unpaid.`);
+      warnings.push(`₹${previewReport.vendorOutstandingLiabilities.toLocaleString('en-IN')} vendor liabilities remain unpaid.`);
     }
 
     if (warnings.length > 0 && !input.overrideIncompleteGate) {
@@ -9409,7 +8350,7 @@ class IndustrialStore {
         success: false,
         warnings,
         report: previewReport,
-        message: 'Closure pre-flight warnings detected. Settle open items or confirm executive closure override with remarks.'
+        message: 'Closure pre-flight warnings detected. Settle open items or confirm Director closure override with remarks.'
       };
     }
 

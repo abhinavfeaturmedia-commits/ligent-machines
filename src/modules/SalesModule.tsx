@@ -51,8 +51,8 @@ import {
   Star,
   Share2
 } from 'lucide-react';
-import { Lead, Quotation, BusinessVertical, CustomerPO, LeadActivityLog, KickoffGateGroup, KickoffGateItem, UserProfile, ProjectStage, NavigationIntent, NavigationTab, QuotationLineItem } from '../types';
-import { industrialStore, generateDefaultStages } from '../services/store';
+import { Lead, Quotation, BusinessVertical, CustomerPO, LeadActivityLog, UserProfile, NavigationIntent, NavigationTab, QuotationLineItem } from '../types';
+import { industrialStore } from '../services/store';
 import { PrintQuotationModal } from '../components/PrintQuotationModal';
 import { RfqUploadExtractorModal } from '../components/RfqUploadExtractorModal';
 import {
@@ -170,6 +170,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const [inquiryRawPasteText, setInquiryRawPasteText] = useState('');
   const [inquiryExtracting, setInquiryExtracting] = useState(false);
   const [inquiryExtractStatusMsg, setInquiryExtractStatusMsg] = useState('');
+  const [inquiryExtractError, setInquiryExtractError] = useState<string | null>(null);
   const [inquiryClearedNotice, setInquiryClearedNotice] = useState('');
   const [inquiryExtractionMeta, setInquiryExtractionMeta] = useState<RfqExtractionResult | null>(null);
   const [inquiryCustomerGstin, setInquiryCustomerGstin] = useState('');
@@ -219,19 +220,6 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const [newActivityText, setNewActivityText] = useState('');
   const [newActivityType, setNewActivityType] = useState<'note' | 'call' | 'stage' | 'quote' | 'po'>('note');
 
-  // New Quote Wizard State
-  const [isNewQuoteOpen, setIsNewQuoteOpen] = useState(false);
-  const [targetLeadId, setTargetLeadId] = useState<string | undefined>(undefined);
-  const [customerName, setCustomerName] = useState('');
-  const [contactPerson, setContactPerson] = useState('');
-  const [vertical, setVertical] = useState<BusinessVertical>('Fabrication');
-  const [items, setItems] = useState([
-    { description: 'Boiler Plate Heavy Machining & Rolling', uom: 'MT', qty: 10, unitCost: 80000, unitPrice: 110000 }
-  ]);
-  const [discountPercent, setDiscountPercent] = useState(5);
-  const [paymentTerms, setPaymentTerms] = useState('30% Advance, 70% against delivery');
-  const [deliveryWeeks, setDeliveryWeeks] = useState(4);
-
   // Revision state
   const [isRevisionOpen, setIsRevisionOpen] = useState(false);
   const [selectedQuoteForRev, setSelectedQuoteForRev] = useState<Quotation | null>(null);
@@ -255,32 +243,6 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   const [quoteHistoryTarget, setQuoteHistoryTarget] = useState<Quotation | null>(null);
   const [quoteShareTarget, setQuoteShareTarget] = useState<Quotation | null>(null);
   const [poInitQuote, setPoInitQuote] = useState<Quotation | null>(null);
-
-  // Customer PO Comparison & Kickoff Modal State
-  const [isKickoffModalOpen, setIsKickoffModalOpen] = useState(false);
-  const [selectedQuoteForKickoff, setSelectedQuoteForKickoff] = useState<Quotation | null>(null);
-  const [poNumber, setPoNumber] = useState('');
-  const [poDate, setPoDate] = useState(new Date().toISOString().split('T')[0]);
-  const [orderValue, setOrderValue] = useState(0);
-  const [poPaymentTerms, setPoPaymentTerms] = useState('');
-  const [targetWeeks, setTargetWeeks] = useState(6);
-  // Pre-flight Project Dates & Grouped Kickoff Checklist
-  const [projectStartDate, setProjectStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [projectEndDate, setProjectEndDate] = useState(
-    new Date(Date.now() + 6 * 7 * 86400000).toISOString().split('T')[0]
-  );
-  const [kickoffGateGroups, setKickoffGateGroups] = useState<KickoffGateGroup[]>([]);
-  const [editingGateId, setEditingGateId] = useState<string | null>(null);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [newGateLabelMap, setNewGateLabelMap] = useState<Record<string, string>>({});
-  const [isAddingGroup, setIsAddingGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-
-  // Project Kickoff Budgeting State (Dual-Mode: Defaults to Whole Project Cap)
-  const [kickoffBudgetingMode, setKickoffBudgetingMode] = useState<'Whole Project' | 'Stage-Wise'>('Whole Project');
-  const [kickoffTotalBudget, setKickoffTotalBudget] = useState(0);
-  const [kickoffStages, setKickoffStages] = useState<ProjectStage[]>([]);
-  const [kickoffProjectOwner, setKickoffProjectOwner] = useState('Kavita Menon (Heavy Fabrication Lead)');
 
   // Outcome Tracking Modal State
   const [isOutcomeModalOpen, setIsOutcomeModalOpen] = useState(false);
@@ -323,46 +285,58 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       }
     }
     if (navIntent.quotationId) {
-      const targetQuote = industrialStore.getQuotations().find(q => q.id === navIntent.quotationId);
+      const targetQuote = industrialStore.getQuotations().find(
+        q => q.id === navIntent.quotationId || q.quotationNumber === navIntent.quotationId
+      );
       if (targetQuote) {
         setViewMode('stages');
         setActiveTab('quotes');
-        setSelectedQuoteForPrint(targetQuote);
-        setIsPrintOpen(true);
+        setQuoteStatusFilter('All');
+        setQuoteVerticalFilter('All');
+        setQuoteSearchQuery(targetQuote.quotationNumber);
+        if (targetQuote.isCurrent === false) {
+          setShowSupersededQuotes(true);
+        }
+        if (targetQuote.status === 'Draft' || targetQuote.status === 'Rejected') {
+          setQuoteEditorState({
+            open: true,
+            mode: 'edit',
+            existingQuote: targetQuote,
+            initialLead: null,
+          });
+        }
       }
     }
     if (navIntent.openCreateModal) {
-      setQuoteEditorState({
-        open: true,
-        mode: 'create',
-        existingQuote: null,
-        initialLead: null,
-      });
+      if (navIntent.subTab === 'leads') {
+        handleOpenAddLead();
+      } else {
+        setQuoteEditorState({
+          open: true,
+          mode: 'create',
+          existingQuote: null,
+          initialLead: null,
+        });
+      }
     }
     onClearIntent?.();
   }, [navIntent]);
 
-  // Calculations for Quote Wizard (governed by live SystemSettings)
+  // Commercial margin policy (governed by live SystemSettings)
   const sysSettings = industrialStore.getSystemSettings();
   const marginFloor = sysSettings.marginFloor ?? 20;
-  const maxDiscountAllowed = sysSettings.maxDiscountWithoutApproval ?? 10;
-  const totalCost = items.reduce((sum, it) => sum + (it.qty * it.unitCost), 0);
-  const grossPrice = items.reduce((sum, it) => sum + (it.qty * it.unitPrice), 0);
-  const discountedPrice = grossPrice * (1 - discountPercent / 100);
-  const taxAmount = discountedPrice * 0.18;
-  const totalAmount = discountedPrice + taxAmount;
-  const grossMarginPercent = discountedPrice > 0 ? ((discountedPrice - totalCost) / discountedPrice) * 100 : 0;
-  const requiresCommercialApproval = grossMarginPercent < marginFloor || discountPercent > maxDiscountAllowed;
 
   const resetNewInquiryModalFields = (announceClear = false) => {
+    const activeUser = industrialStore.getCurrentUser();
+    const ownerStr = activeUser ? `${activeUser.name} (${activeUser.role})` : 'Sales Lead';
     setLeadCompanyName('');
     setLeadContactPerson('');
     setLeadEmail('');
     setLeadPhone('');
     setLeadVertical('Fabrication');
-    setLeadEstimatedValue(4800000);
-    setLeadLocation('Vadodara Heavy Plant');
-    setLeadRfqNumber(`RFQ-${Math.floor(Math.random() * 899 + 100)}`);
+    setLeadEstimatedValue(0);
+    setLeadLocation('');
+    setLeadRfqNumber('');
     setLeadRfqTitle('');
     setLeadTechnicalScope('');
     setLeadTargetDeliveryDate(new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]);
@@ -371,12 +345,13 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     setLeadDrawingRef('');
     setLeadDrawingAttachedFile(null);
     setLeadNotes('');
-    setLeadOwner('Anand Kumar (Commercial & BD Lead)');
-    setLeadAssignedTo(['Anand Kumar (Commercial & BD Lead)']);
+    setLeadOwner(ownerStr);
+    setLeadAssignedTo([ownerStr]);
     setInquiryAttachedFile(null);
     setInquiryRawPasteText('');
     setInquiryExtracting(false);
     setInquiryExtractStatusMsg('');
+    setInquiryExtractError(null);
     setInquiryExtractionMeta(null);
     setInquiryCustomerGstin('');
     setInquiryCustomerAddress('');
@@ -400,6 +375,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
 
   const applyInquiryExtraction = (res: RfqExtractionResult) => {
     setInquiryClearedNotice('');
+    setInquiryExtractError(null);
     setInquiryExtractionMeta(res);
     if (res.customerName) setLeadCompanyName(res.customerName);
     if (res.contactPerson) setLeadContactPerson(res.contactPerson);
@@ -436,6 +412,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     }
     if (!meta.rawFile) return;
     setInquiryExtracting(true);
+    setInquiryExtractError(null);
     setInquiryExtractStatusMsg(`Reading ${meta.name}...`);
     try {
       const result = await extractInquiryFromFileWithAi(
@@ -444,6 +421,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
         (msg) => setInquiryExtractStatusMsg(msg)
       );
       applyInquiryExtraction(result);
+    } catch (err: any) {
+      setInquiryExtractError(err?.message || `Unable to extract data from "${meta.name}". Please enter inquiry fields manually.`);
     } finally {
       setInquiryExtracting(false);
       setInquiryExtractStatusMsg('');
@@ -456,6 +435,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
   ) => {
     if (!textToParse.trim()) return;
     setInquiryExtracting(true);
+    setInquiryExtractError(null);
     setInquiryExtractStatusMsg('Analyzing pasted customer inquiry with OpenRouter AI...');
     try {
       const result = await extractInquiryFromTextWithAi(
@@ -466,27 +446,20 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
         { onStatus: (msg) => setInquiryExtractStatusMsg(msg) }
       );
       applyInquiryExtraction(result);
+    } catch (err: any) {
+      setInquiryExtractError(err?.message || 'Unable to parse inquiry text. Please fill the fields manually.');
     } finally {
       setInquiryExtracting(false);
       setInquiryExtractStatusMsg('');
     }
   };
 
-  // Dynamic list of assignable team members
+  // Dynamic list of assignable team members derived live from staff directory
   const assigneeOptions = React.useMemo(() => {
-    const defaultList = [
-      'Anand Kumar (Commercial & BD Lead)',
-      'Pooja Verma (Sales)',
-      'Kavita Menon (Heavy Fabrication Lead)',
-      'Deepak Varma (Machine Shop & CNC Lead)',
-      'Naresh G. (Civil Construction Lead)',
-      'Raghavan S. (Machine Repair Workshop Lead)',
-      'Andrew Forbat (Director)',
-      'Gopal Iyer (Procurement Officer)',
-      'Meera Deshmukh (Finance Controller)'
-    ];
     const userList = (users || []).map(u => `${u.name} (${u.role})`);
-    const merged = Array.from(new Set([...userList, ...defaultList]));
+    const currentUser = industrialStore.getCurrentUser();
+    const selfEntry = currentUser?.name ? [`${currentUser.name} (${currentUser.role})`] : [];
+    const merged = Array.from(new Set([...userList, ...selfEntry]));
     if (selectedLeadForManage?.owner && !merged.includes(selectedLeadForManage.owner)) {
       merged.unshift(selectedLeadForManage.owner);
     }
@@ -707,37 +680,40 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     }
 
     const cleanPrefix = leadCompanyName.slice(0, 4).toUpperCase().replace(/[^A-Z]/g, '') || 'IND';
-    const finalRfqNumber = leadRfqNumber.trim() || `RFQ-${cleanPrefix}-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
-    const finalDrawingRef = leadDrawingRef.trim() || `DRW-${cleanPrefix}-${finalRfqNumber.slice(-3)}.dwg`;
+    const finalRfqNumber = leadRfqNumber.trim() || `RFQ-${cleanPrefix}-2026-${String(leads.length + 1).padStart(3, '0')}`;
+    const finalDrawingRef = leadDrawingRef.trim();
     const primaryAttachment = leadDrawingAttachedFile || inquiryAttachedFile;
+    const activeUser = industrialStore.getCurrentUser();
+    const defaultOwner = activeUser ? `${activeUser.name} (${activeUser.role})` : 'Sales Lead';
 
     const createdLead = industrialStore.addLead({
       companyName: leadCompanyName.trim(),
-      contactPerson: leadContactPerson.trim() || 'Procurement In-Charge',
-      email: leadEmail.trim() || `${cleanPrefix.toLowerCase()}@industrial-client.com`,
-      phone: leadPhone.trim() || '+91 98450 12000',
+      contactPerson: leadContactPerson.trim(),
+      email: leadEmail.trim(),
+      phone: leadPhone.trim(),
       vertical: leadVertical,
-      estimatedValue: Number(leadEstimatedValue) || 1000000,
+      estimatedValue: Math.max(0, Number(leadEstimatedValue) || 0),
       stage: 'RFQ Received',
-      owner: leadOwner || (leadAssignedTo[0] || 'Anand Kumar (Commercial & BD Lead)'),
-      assignedTo: leadAssignedTo.length > 0 ? leadAssignedTo : [leadOwner || 'Anand Kumar (Commercial & BD Lead)'],
+      owner: leadOwner || (leadAssignedTo[0] || defaultOwner),
+      assignedTo: leadAssignedTo.length > 0 ? leadAssignedTo : [leadOwner || defaultOwner],
       nextActionDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
       notes: leadNotes.trim() || (leadTechnicalScope.trim() ? `RFQ Specifications: ${leadTechnicalScope}` : 'New industrial inquiry recorded.'),
       rfqNumber: finalRfqNumber,
-      rfqTitle: leadRfqTitle.trim() || `${leadCompanyName} — ${leadVertical} RFQ Requirements`,
-      technicalScope: leadTechnicalScope.trim() || 'Standard tolerances and certified raw materials per ASTM/IS specifications.',
+      rfqTitle: leadRfqTitle.trim() || `${leadCompanyName.trim()} — ${leadVertical} RFQ Requirements`,
+      technicalScope: leadTechnicalScope.trim(),
       targetDeliveryDate: leadTargetDeliveryDate,
       priority: leadPriority,
       leadSource: inquiryExtractionMeta?.extractionEngine === 'openrouter'
         ? `${leadSource} · OpenRouter AI`
         : leadSource,
-      drawingRef: primaryAttachment ? primaryAttachment.name : finalDrawingRef,
+      drawingRef: primaryAttachment ? primaryAttachment.name : (finalDrawingRef || undefined),
       drawingData: primaryAttachment?.dataUrl,
       drawingSize: primaryAttachment?.size,
       drawingType: primaryAttachment?.type,
-      location: leadLocation.trim() || 'Vadodara Heavy Plant',
-      customerGstin: inquiryCustomerGstin.trim() || undefined,
+      location: leadLocation.trim(),
+      customerGstin: inquiryCustomerGstin.trim().toUpperCase() || undefined,
       customerAddress: inquiryCustomerAddress.trim() || leadLocation.trim() || undefined,
+      paymentTerms: inquiryExtractionMeta?.paymentTerms || undefined,
       rfqFileName: inquiryAttachedFile?.name,
       rfqFileData: inquiryAttachedFile?.dataUrl,
       rfqFileType: inquiryAttachedFile?.type,
@@ -780,60 +756,6 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     });
   };
 
-  // Handler: Save New Quotation
-  const handleCreateQuote = () => {
-    if (!customerName) {
-      showToast('Please enter a customer or company name.', 'warning');
-      return;
-    }
-
-    const matchedCust = customers.find(c => c.companyName.toLowerCase() === customerName.toLowerCase());
-
-    industrialStore.createQuotation({
-      customerName,
-      contactPerson: contactPerson || matchedCust?.contactPerson || 'Procurement Manager',
-      customerGstin: matchedCust?.gstin,
-      customerAddress: matchedCust?.address,
-      customerStateCode: matchedCust?.stateCode,
-      customerStateName: matchedCust?.stateName,
-      customerEmail: matchedCust?.email,
-      customerPhone: matchedCust?.phone,
-      vertical,
-      leadId: targetLeadId,
-      status: requiresCommercialApproval ? 'Pending Approval' : 'Sent',
-      date: new Date().toISOString().split('T')[0],
-      validityDays: 30,
-      items: items.map((it, idx) => ({
-        id: `li-${idx}`,
-        description: it.description,
-        uom: it.uom,
-        qty: it.qty,
-        unitCost: it.unitCost,
-        unitPrice: it.unitPrice,
-        totalCost: it.qty * it.unitCost,
-        totalPrice: it.qty * it.unitPrice,
-        marginPercent: ((it.unitPrice - it.unitCost) / it.unitPrice) * 100,
-        taxRate: 18
-      })),
-      subtotal: discountedPrice,
-      taxAmount,
-      totalAmount,
-      totalCost,
-      grossMarginPercent,
-      discountPercent,
-      paymentTerms,
-      deliveryWeeks,
-      requiresCommercialApproval,
-      approvalReason: requiresCommercialApproval 
-        ? `Margin ${grossMarginPercent.toFixed(1)}% vs ${marginFloor}% floor or ${discountPercent}% discount (> ${maxDiscountAllowed}% limit).` 
-        : undefined
-    });
-
-    refresh();
-    setIsNewQuoteOpen(false);
-    setTargetLeadId(undefined);
-  };
-
   // Handler: Create Revision
   const handleCreateRevision = () => {
     if (!selectedQuoteForRev || !revNote) {
@@ -841,13 +763,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       return;
     }
 
-    const updatedSubtotal = selectedQuoteForRev.subtotal + revPriceAdjustment;
-    const updatedTax = updatedSubtotal * 0.18;
+    const baseSub = selectedQuoteForRev.subtotal || 0;
+    const scaleFactor = baseSub > 0 ? Math.max(0.1, (baseSub + revPriceAdjustment) / baseSub) : 1;
+    const adjustedItems = selectedQuoteForRev.items.map(it => ({
+      ...it,
+      unitPrice: Number((it.unitPrice * scaleFactor).toFixed(2)),
+      totalPrice: Number((it.qty * it.unitPrice * scaleFactor * (1 - (it.discountPercent || 0) / 100)).toFixed(2)),
+    }));
 
     industrialStore.createQuotationRevision(selectedQuoteForRev.id, {
-      subtotal: updatedSubtotal,
-      taxAmount: updatedTax,
-      totalAmount: updatedSubtotal + updatedTax,
+      items: adjustedItems,
       status: 'Sent'
     }, revNote);
 
@@ -857,299 +782,21 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
     setRevNote('');
   };
 
-  // Date synchronization handlers
-  const handleStartDateChange = (val: string) => {
-    setProjectStartDate(val);
-    if (val && targetWeeks > 0) {
-      const d = new Date(val);
-      d.setDate(d.getDate() + targetWeeks * 7);
-      setProjectEndDate(d.toISOString().split('T')[0]);
-    }
-  };
-
-  const handleEndDateChange = (val: string) => {
-    setProjectEndDate(val);
-    if (projectStartDate && val) {
-      const startMs = new Date(projectStartDate).getTime();
-      const endMs = new Date(val).getTime();
-      const days = Math.round((endMs - startMs) / 86400000);
-      const computedWeeks = Math.max(1, Math.round(days / 7));
-      setTargetWeeks(computedWeeks);
-    }
-  };
-
-  const handleWeeksChange = (w: number) => {
-    const clampedWeeks = Math.max(1, w);
-    setTargetWeeks(clampedWeeks);
-    if (projectStartDate) {
-      const d = new Date(projectStartDate);
-      d.setDate(d.getDate() + clampedWeeks * 7);
-      setProjectEndDate(d.toISOString().split('T')[0]);
-    }
-  };
-
-  // Gate management handlers
-  const handleToggleGate = (groupId: string, gateId: string) => {
-    setKickoffGateGroups(prev => prev.map(grp => {
-      if (grp.id !== groupId) return grp;
-      return {
-        ...grp,
-        gates: grp.gates.map(g => g.id === gateId ? { ...g, checked: !g.checked } : g)
-      };
-    }));
-  };
-
-  const handleToggleMandatory = (groupId: string, gateId: string) => {
-    setKickoffGateGroups(prev => prev.map(grp => {
-      if (grp.id !== groupId) return grp;
-      return {
-        ...grp,
-        gates: grp.gates.map(g => g.id === gateId ? { ...g, isRequired: !g.isRequired } : g)
-      };
-    }));
-  };
-
-  const handleUpdateGateLabel = (groupId: string, gateId: string, newLabel: string) => {
-    setKickoffGateGroups(prev => prev.map(grp => {
-      if (grp.id !== groupId) return grp;
-      return {
-        ...grp,
-        gates: grp.gates.map(g => g.id === gateId ? { ...g, label: newLabel } : g)
-      };
-    }));
-  };
-
-  const handleDeleteGate = (groupId: string, gateId: string) => {
-    setKickoffGateGroups(prev => prev.map(grp => {
-      if (grp.id !== groupId) return grp;
-      return {
-        ...grp,
-        gates: grp.gates.filter(g => g.id !== gateId)
-      };
-    }));
-  };
-
-  const handleAddGate = (groupId: string) => {
-    const label = (newGateLabelMap[groupId] || '').trim();
-    if (!label) return;
-    setKickoffGateGroups(prev => prev.map(grp => {
-      if (grp.id !== groupId) return grp;
-      return {
-        ...grp,
-        gates: [
-          ...grp.gates,
-          {
-            id: `gate-${Date.now()}-${Math.floor(Math.random() * 899 + 100)}`,
-            label,
-            isRequired: true,
-            checked: true
-          }
-        ]
-      };
-    }));
-    setNewGateLabelMap(prev => ({ ...prev, [groupId]: '' }));
-  };
-
-  const handleUpdateGroupName = (groupId: string, newName: string) => {
-    if (!newName.trim()) return;
-    setKickoffGateGroups(prev => prev.map(grp => grp.id === groupId ? { ...grp, name: newName.trim() } : grp));
-    setEditingGroupId(null);
-  };
-
-  const handleDeleteGroup = async (groupId: string) => {
-    const ok = await confirmAction({
-      title: 'Delete Kickoff Gate Group?',
-      message: 'This removes the selected checklist group from the current PO kickoff template.',
-      confirmLabel: 'Delete Group',
-      tone: 'danger'
-    });
-    if (ok) {
-      setKickoffGateGroups(prev => prev.filter(grp => grp.id !== groupId));
-      showToast('Kickoff gate group removed.', 'info');
-    }
-  };
-
-  const handleAddNewGroup = () => {
-    if (!newGroupName.trim()) return;
-    const colors = ['#0284c7', '#7c3aed', '#059669', '#d97706', '#dc2626', '#0891b2', '#475569'];
-    const assignedColor = colors[kickoffGateGroups.length % colors.length];
-    const newGrp: KickoffGateGroup = {
-      id: `grp-${Date.now()}`,
-      name: newGroupName.trim(),
-      color: assignedColor,
-      gates: []
-    };
-    setKickoffGateGroups(prev => [...prev, newGrp]);
-    setNewGroupName('');
-    setIsAddingGroup(false);
-  };
-
-  const handleResetGateGroups = async () => {
-    const ok = await confirmAction({
-      title: 'Reset Kickoff Gate Templates?',
-      message: 'Restore all kickoff gate checklist groups back to standard company default templates?',
-      confirmLabel: 'Reset Defaults',
-      tone: 'primary'
-    });
-    if (ok) {
-      const defaults = industrialStore.resetKickoffGateGroups();
-      setKickoffGateGroups(defaults);
-      showToast('Kickoff gate templates reset to company defaults.', 'success');
-    }
-  };
-
   // Handler: Open Kickoff / Customer PO Initiation from Quotation
   const handleOpenKickoff = (quote: Quotation) => {
-    setPoInitQuote(quote);
-    return;
-    setSelectedQuoteForKickoff(quote);
-    const cleanPrefix = quote.customerName.slice(0, 4).toUpperCase().replace(/[^A-Z]/g, '') || 'PO';
-    setPoNumber(`PO/${cleanPrefix}/2026/${Math.floor(Math.random() * 899 + 100)}`);
-    const today = new Date().toISOString().split('T')[0];
-    setPoDate(today);
-    setProjectStartDate(today);
-    const w = quote.deliveryWeeks || 6;
-    setTargetWeeks(w);
-    const end = new Date(today);
-    end.setDate(end.getDate() + (w * 7));
-    setProjectEndDate(end.toISOString().split('T')[0]);
-    setOrderValue(quote.totalAmount);
-    setPoPaymentTerms(quote.paymentTerms);
-
-    // Initialize Budgeting (Defaults to 82% subtotal baseline & Whole Project Cap)
-    const approvedBudget = Math.round(quote.subtotal * 0.82);
-    setKickoffTotalBudget(approvedBudget);
-    setKickoffBudgetingMode('Whole Project');
-    const defaultStages = generateDefaultStages(quote.vertical, undefined, false, [], approvedBudget);
-    setKickoffStages(defaultStages);
-
-    const matchingUnit = industrialStore.getBusinessUnits().find(u => u.name === quote.vertical);
-    setKickoffProjectOwner(matchingUnit?.headOfBusiness || 'Kavita Menon (Project Lead)');
-
-    setKickoffGateGroups(industrialStore.getKickoffGateGroups());
-    setIsAddingGroup(false);
-    setNewGroupName('');
-    setEditingGateId(null);
-    setEditingGroupId(null);
-    setIsKickoffModalOpen(true);
-  };
-
-  const handleStageBudgetChange = (stageId: string, val: number) => {
-    setKickoffStages(prev => prev.map(s => s.id === stageId ? { ...s, budgetAllocated: Math.max(0, val) } : s));
-  };
-
-  const handleNormalizeStageBudgets = () => {
-    if (kickoffStages.length === 0 || kickoffTotalBudget <= 0) return;
-    const currentSum = kickoffStages.reduce((sum, s) => sum + (s.budgetAllocated || 0), 0);
-    if (currentSum === 0) {
-      const evenShare = Math.round(kickoffTotalBudget / kickoffStages.length);
-      setKickoffStages(prev => prev.map((s, idx) => ({
-        ...s,
-        budgetAllocated: idx === prev.length - 1 ? kickoffTotalBudget - (evenShare * (prev.length - 1)) : evenShare
-      })));
-    } else {
-      const factor = kickoffTotalBudget / currentSum;
-      let running = 0;
-      setKickoffStages(prev => prev.map((s, idx) => {
-        if (idx === prev.length - 1) {
-          return { ...s, budgetAllocated: Math.max(0, kickoffTotalBudget - running) };
-        }
-        const alloc = Math.round((s.budgetAllocated || 0) * factor);
-        running += alloc;
-        return { ...s, budgetAllocated: alloc };
-      }));
-    }
-  };
-
-  // Handler: Confirm Kickoff and Launch Project
-  const handleConfirmKickoff = () => {
-    if (!selectedQuoteForKickoff) return;
-    if (!poNumber.trim()) {
-      showToast('Please enter a valid Customer PO Number.', 'warning');
-      return;
-    }
-
-    const allGates = kickoffGateGroups.flatMap(grp => grp.gates);
-    const mandatoryGates = allGates.filter(g => g.isRequired);
-    const uncheckedMandatory = mandatoryGates.filter(g => !g.checked);
-
-    if (uncheckedMandatory.length > 0) {
+    if (
+      quote.status === 'Draft' ||
+      quote.status === 'Pending Approval' ||
+      quote.status === 'Rejected' ||
+      quote.status === 'Lost'
+    ) {
       showToast(
-        `${uncheckedMandatory.length} mandatory production kickoff gate(s) must be verified before releasing to production.`,
-        'warning',
-        'Kickoff Gates Required'
+        `Cannot initiate Customer PO & Project while quotation ${quote.versionCode || quote.quotationNumber} is "${quote.status}". Finalize and approve the quote first.`,
+        'warning'
       );
       return;
     }
-
-    // Persist current active gate groups configuration
-    industrialStore.saveKickoffGateGroups(kickoffGateGroups);
-
-    const differenceFlags: string[] = [];
-    const priceDiff = orderValue - selectedQuoteForKickoff.totalAmount;
-    if (Math.abs(priceDiff) > 100) {
-      differenceFlags.push(
-        `PO Value ₹${(orderValue / 100000).toFixed(2)}L vs Quote ₹${(selectedQuoteForKickoff.totalAmount / 100000).toFixed(2)}L (${priceDiff < 0 ? '-' : '+'}₹${Math.abs(priceDiff).toLocaleString()})`
-      );
-    }
-    if (poPaymentTerms.trim().toLowerCase() !== selectedQuoteForKickoff.paymentTerms.trim().toLowerCase()) {
-      differenceFlags.push(`Terms changed: Quoted "${selectedQuoteForKickoff.paymentTerms}" vs PO "${poPaymentTerms}"`);
-    }
-
-    const finalBudget = kickoffTotalBudget > 0 ? kickoffTotalBudget : Math.round(selectedQuoteForKickoff.subtotal * 0.82);
-    const finalStages = kickoffBudgetingMode === 'Stage-Wise' && kickoffStages.length > 0
-      ? kickoffStages
-      : generateDefaultStages(selectedQuoteForKickoff.vertical, undefined, false, [], finalBudget);
-
-    const newProject = industrialStore.convertPOToProject({
-      poNumber,
-      quotationNumber: selectedQuoteForKickoff.quotationNumber,
-      customerName: selectedQuoteForKickoff.customerName,
-      vertical: selectedQuoteForKickoff.vertical,
-      projectName: `${selectedQuoteForKickoff.customerName} — ${selectedQuoteForKickoff.vertical} Execution`,
-      budgetApproved: finalBudget,
-      budgetingMode: kickoffBudgetingMode,
-      owner: kickoffProjectOwner || 'Kavita Menon (Project Lead)',
-      targetWeeks,
-      startDate: projectStartDate,
-      targetDate: projectEndDate,
-      kickoffGates: kickoffGateGroups,
-      kickoffCompletedBy: industrialStore.getCurrentUser()?.name || 'Director',
-      leadId: selectedQuoteForKickoff.leadId,
-      poValue: orderValue,
-      stages: finalStages
-    });
-
-    const newCpo: CustomerPO = {
-      id: `cpo-${Date.now()}`,
-      poNumber,
-      quotationId: selectedQuoteForKickoff.id,
-      quotationNumber: selectedQuoteForKickoff.quotationNumber,
-      customerName: selectedQuoteForKickoff.customerName,
-      vertical: selectedQuoteForKickoff.vertical,
-      orderValue,
-      poDate,
-      deliveryDeadline: projectEndDate,
-      projectStartDate,
-      projectEndDate,
-      kickoffGates: kickoffGateGroups,
-      paymentTerms: poPaymentTerms,
-      differenceFlags,
-      status: 'Converted to Project',
-      convertedProjectCode: newProject.code,
-      leadId: selectedQuoteForKickoff.leadId,
-      advanceAmountPaid: Math.round(orderValue * 0.3),
-      poFileRef: `PO_Signed_${selectedQuoteForKickoff.customerName.slice(0, 4).toUpperCase()}_2026.pdf`
-    };
-    industrialStore.addCustomerPO(newCpo);
-
-    refresh();
-    setIsKickoffModalOpen(false);
-    setLaunchedProjectNotice({
-      projectCode: newProject.code,
-      customerName: selectedQuoteForKickoff.customerName
-    });
-    setSelectedQuoteForKickoff(null);
+    setPoInitQuote(quote);
   };
 
   // Handler: Open Outcome
@@ -1372,7 +1019,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
             'Peenya Industrial Works'
           );
 
-          const todayIso = '2026-10-26';
+          const todayIso = new Date().toISOString().split('T')[0];
           const isFollowUpOverdue = Boolean(lead.nextActionDate && lead.nextActionDate < todayIso && lead.stage !== 'Won' && lead.stage !== 'Lost');
           const isFollowUpToday = lead.nextActionDate === todayIso;
 
@@ -3054,6 +2701,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
               extracting={inquiryExtracting}
               extractStatusMsg={inquiryExtractStatusMsg}
               progressAriaLabel="Analyzing Customer Inquiry"
+              errorMessage={inquiryExtractError}
               clearedNotice={inquiryClearedNotice}
               diagnostics={
                 inquiryExtractionMeta
@@ -3244,6 +2892,36 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                     placeholder="procurement@client.com"
                     value={leadEmail}
                     onChange={e => setLeadEmail(e.target.value)}
+                  />
+                </div>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-gstin" className="po-field-label">
+                    Customer GSTIN (15-digit)
+                  </label>
+                  <input
+                    id="new-inq-gstin"
+                    type="text"
+                    className="form-input"
+                    maxLength={15}
+                    placeholder="e.g. 27AAACK7312L1Z5"
+                    value={inquiryCustomerGstin}
+                    onChange={e => setInquiryCustomerGstin(e.target.value.toUpperCase())}
+                    style={{ textTransform: 'uppercase', fontFamily: 'var(--font-family-mono)' }}
+                  />
+                </div>
+
+                <div className="po-field po-span-2">
+                  <label htmlFor="new-inq-address" className="po-field-label">
+                    Billing / Site Address
+                  </label>
+                  <input
+                    id="new-inq-address"
+                    type="text"
+                    className="form-input"
+                    placeholder="Full industrial billing or plant site address"
+                    value={inquiryCustomerAddress}
+                    onChange={e => setInquiryCustomerAddress(e.target.value)}
                   />
                 </div>
               </div>
@@ -3557,26 +3235,35 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
       {/* MODAL 2: COMPREHENSIVE LEAD INSPECTION & MANAGEMENT POPUP */}
       {selectedLeadForManage && (() => {
         const lead = selectedLeadForManage;
-        const linkedQuote = quotations.find(q => q.id === lead.linkedQuotationId || q.quotationNumber === lead.linkedQuotationNumber || q.customerName.toLowerCase() === lead.companyName.toLowerCase());
+        const linkedQuote =
+          quotations.find(q => lead.linkedQuotationId && q.id === lead.linkedQuotationId) ||
+          quotations.find(q => lead.linkedQuotationNumber && q.quotationNumber === lead.linkedQuotationNumber && q.isCurrent) ||
+          quotations.find(q => q.isCurrent && q.customerName.toLowerCase().trim() === lead.companyName.toLowerCase().trim());
+        const canKickoffLinkedQuote = Boolean(
+          linkedQuote &&
+          (linkedQuote.status === 'Sent' || linkedQuote.status === 'Approved' || linkedQuote.status === 'Accepted')
+        );
         const linkedPo = customerPOs.find(p => p.poNumber === lead.linkedPoNumber || (linkedQuote && p.quotationNumber === linkedQuote.quotationNumber));
         const projectCode = lead.convertedProjectCode || (linkedPo ? linkedPo.convertedProjectCode : undefined);
         const stageOptions: Array<Lead['stage']> = ['New', 'Contacted', 'RFQ Received', 'Quotation Sent', 'Negotiation', 'Won', 'Lost'];
 
         return (
-          <div className="modal-backdrop" onClick={() => setSelectedLeadForManage(null)}>
-            <div
-              className="modal-card"
-              style={{ maxWidth: '820px', maxHeight: '92vh', overflowY: 'auto' }}
-              onClick={e => e.stopPropagation()}
-            >
+          <NativeModalDialog
+            open={true}
+            onClose={() => setSelectedLeadForManage(null)}
+            ariaLabelledBy="lead-manage-dialog-title"
+            className="modal-card"
+            style={{ maxWidth: '820px', width: '95vw', maxHeight: '92vh', padding: 0, overflow: 'hidden' }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '92vh', overflowY: 'auto' }}>
               {/* Modal Top Header */}
               {isEditingLead ? (
                 <div className="modal-header" style={{ alignItems: 'flex-start', background: '#f8fafc', padding: '16px 20px', borderBottom: '1px solid #93c5fd' }}>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <h1 id="lead-manage-dialog-title" style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
                         Editing Lead:
-                      </span>
+                      </h1>
                       <select
                         className="form-select"
                         style={{ padding: '3px 8px', fontSize: '11.5px', height: '28px', width: 'auto', fontWeight: 600 }}
@@ -3701,9 +3388,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                         {lead.priority || 'Standard'} Priority
                       </span>
                     </div>
-                    <h2 style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-primary-dark)', margin: '6px 0 2px' }}>
+                    <h1 id="lead-manage-dialog-title" style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-primary-dark)', margin: '6px 0 2px' }}>
                       {lead.companyName}
-                    </h2>
+                    </h1>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
                       <div>
                         Target Budget: <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-family-number)' }}>₹{(lead.estimatedValue / 100000).toFixed(2)} Lakh</strong>
@@ -4789,7 +4476,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                             style={{ padding: '6px 14px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}
                             onClick={() => {
                               setSelectedLeadForManage(null);
-                              onNavigateToTab?.('projects');
+                              onNavigateToTab?.({ tab: 'projects', projectCode });
                             }}
                           >
                             <Rocket size={13} />
@@ -4797,20 +4484,23 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                           </button>
                         </div>
                       ) : linkedQuote ? (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                           <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                            Quotation active. Ready to ingest client PO and perform rate reconciliation check.
+                            {canKickoffLinkedQuote
+                              ? 'Quotation active. Ready to ingest client PO and perform rate reconciliation check.'
+                              : `Quotation is currently "${linkedQuote.status}". Finalize & approve it before ingesting a Customer PO.`}
                           </div>
                           <button
                             className="btn-lime"
-                            style={{ padding: '6px 14px', fontSize: '12px' }}
+                            disabled={!canKickoffLinkedQuote}
+                            style={{ padding: '6px 14px', fontSize: '12px', opacity: canKickoffLinkedQuote ? 1 : 0.45, cursor: canKickoffLinkedQuote ? 'pointer' : 'not-allowed' }}
                             onClick={() => {
                               setSelectedLeadForManage(null);
                               handleOpenKickoff(linkedQuote);
                             }}
                           >
                             <Rocket size={13} />
-                            <span>Receive PO & Kickoff Project</span>
+                            <span>Receive PO &amp; Kickoff Project</span>
                           </button>
                         </div>
                       ) : (
@@ -4954,6 +4644,8 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                   ) : linkedQuote ? (
                     <button
                       className="btn-lime"
+                      disabled={!canKickoffLinkedQuote}
+                      style={{ opacity: canKickoffLinkedQuote ? 1 : 0.45, cursor: canKickoffLinkedQuote ? 'pointer' : 'not-allowed' }}
                       onClick={() => {
                         setSelectedLeadForManage(null);
                         handleOpenKickoff(linkedQuote);
@@ -4977,1226 +4669,10 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
                 </div>
               </div>
             </div>
-          </div>
+          </NativeModalDialog>
         );
       })()}
 
-      {/* MODAL 3: GUIDED QUOTATION BUILDER */}
-      {isNewQuoteOpen && (
-        <div className="modal-backdrop" onClick={() => setIsNewQuoteOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Create Price Quote</h3>
-                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Add line items and make sure profit stays above our minimum margin
-                </span>
-              </div>
-            </div>
-
-            <div className="modal-body">
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">Customer Company Name</label>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <select
-                      className="form-select"
-                      style={{ maxWidth: '160px', fontSize: '12px' }}
-                      value={customers.some(c => c.companyName === customerName) ? customerName : ''}
-                      onChange={e => {
-                        const sel = customers.find(c => c.companyName === e.target.value);
-                        if (sel) {
-                          setCustomerName(sel.companyName);
-                          setContactPerson(sel.contactPerson);
-                          setVertical(sel.vertical);
-                          setPaymentTerms(sel.paymentTerms);
-                        }
-                      }}
-                    >
-                      <option value="">-- Master --</option>
-                      {customers.map(c => (
-                        <option key={c.id} value={c.companyName}>
-                          {c.companyName}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="Or enter custom name..."
-                      value={customerName}
-                      onChange={e => setCustomerName(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Business Vertical</label>
-                  <select
-                    className="form-select"
-                    value={vertical}
-                    onChange={e => setVertical(e.target.value as any)}
-                  >
-                    <option value="Civil Construction">Civil Construction</option>
-                    <option value="Machine Repair & Selling">Machine Repair & Selling</option>
-                    <option value="Fabrication">Fabrication</option>
-                    <option value="Machine Shop">Machine Shop</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Line Items */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>
-                    Scope Line Items ({items.length})
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      style={{ padding: '3px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px', border: '1px solid rgba(15,23,42,0.1)', borderRadius: 'var(--radius-sm)' }}
-                      onClick={() => {
-                        const presets = VERTICAL_PRESETS[vertical];
-                        if (presets && presets.length > 0) {
-                          setItems(presets.map(p => ({ ...p })));
-                        }
-                      }}
-                      title="Load standard line item templates for this vertical"
-                    >
-                      <Sparkles size={11} color="#0284c7" />
-                      <span>Load {vertical.split(' ')[0]} Presets</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ padding: '3px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      onClick={() => {
-                        setItems([...items, { description: 'New Scope Item', uom: 'Nos', qty: 1, unitCost: 10000, unitPrice: 15000 }]);
-                      }}
-                    >
-                      <Plus size={11} />
-                      <span>Add Item</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {items.map((it, idx) => (
-                    <div key={idx} style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(15,23,42,0.06)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <input
-                          type="text"
-                          className="form-input"
-                          style={{ flex: 1, marginRight: '8px', fontSize: '12px' }}
-                          placeholder="Line item description..."
-                          value={it.description}
-                          onChange={e => {
-                            const updated = [...items];
-                            updated[idx].description = e.target.value;
-                            setItems(updated);
-                          }}
-                        />
-                        {items.length > 1 && (
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            style={{ padding: '3px 6px', color: '#dc2626' }}
-                            onClick={() => setItems(items.filter((_, i) => i !== idx))}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', fontSize: '11.5px' }}>
-                        <div>
-                          <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Unit Cost (₹)</label>
-                          <input
-                            type="number"
-                            className="form-input"
-                            value={it.unitCost}
-                            onChange={e => {
-                              const updated = [...items];
-                              updated[idx].unitCost = Number(e.target.value);
-                              setItems(updated);
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Unit Price (₹)</label>
-                          <input
-                            type="number"
-                            className="form-input"
-                            value={it.unitPrice}
-                            onChange={e => {
-                              const updated = [...items];
-                              updated[idx].unitPrice = Number(e.target.value);
-                              setItems(updated);
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Qty</label>
-                          <input
-                            type="number"
-                            className="form-input"
-                            value={it.qty}
-                            onChange={e => {
-                              const updated = [...items];
-                              updated[idx].qty = Number(e.target.value);
-                              setItems(updated);
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>UOM</label>
-                          <input
-                            type="text"
-                            className="form-input"
-                            value={it.uom}
-                            onChange={e => {
-                              const updated = [...items];
-                              updated[idx].uom = e.target.value;
-                              setItems(updated);
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Commercial Terms & Margin Bar */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginTop: '10px' }}>
-                <div className="form-group">
-                  <label className="form-label">Discount (%)</label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={discountPercent}
-                    onChange={e => setDiscountPercent(Number(e.target.value))}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Payment Terms</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={paymentTerms}
-                    onChange={e => setPaymentTerms(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Delivery Timeline (Weeks)</label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={deliveryWeeks}
-                    onChange={e => setDeliveryWeeks(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-
-              {/* Live Margin Calculation Card */}
-              <div style={{
-                background: requiresCommercialApproval ? '#fef2f2' : '#f0fdf4',
-                border: `1px solid ${requiresCommercialApproval ? 'rgba(239, 68, 68, 0.25)' : 'rgba(34, 197, 94, 0.25)'}`,
-                padding: '12px 16px',
-                borderRadius: 'var(--radius-md)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <div style={{ fontSize: '10.5px', color: requiresCommercialApproval ? '#991b1b' : '#166534', fontWeight: 600 }}>
-                    Estimated Gross Margin
-                  </div>
-                  <div style={{ fontSize: '22px', fontWeight: 700, color: requiresCommercialApproval ? '#dc2626' : '#059669', fontFamily: 'var(--font-family-number)' }}>
-                    {grossMarginPercent.toFixed(1)}%
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                    Total Quote: <strong>₹{(totalAmount / 100000).toFixed(2)} Lakh</strong> (incl. 18% GST)
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'right', maxWidth: '260px' }}>
-                  {requiresCommercialApproval ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#dc2626', fontSize: '11px', fontWeight: 500 }}>
-                      <AlertTriangle size={15} />
-                      <span>Below {marginFloor}% floor or &gt;{maxDiscountAllowed}% discount: Requires Director sign-off</span>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#059669', fontSize: '11px', fontWeight: 500 }}>
-                      <CheckCircle2 size={15} />
-                      <span>Compliant Margin (≥{marginFloor}%): Pre-authorized</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsNewQuoteOpen(false)}>
-                Cancel
-              </button>
-              <button className="btn-lime" onClick={handleCreateQuote}>
-                <FileText size={14} />
-                <span>Save & Generate Quote</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 4: CUSTOMER PO VERIFICATION & KICKOFF GATE MODAL */}
-      {isKickoffModalOpen && selectedQuoteForKickoff && (() => {
-        const allGates = kickoffGateGroups.flatMap(grp => grp.gates);
-        const mandatoryGates = allGates.filter(g => g.isRequired);
-        const checkedMandatoryGates = mandatoryGates.filter(g => g.checked);
-        const isAllMandatoryCleared = mandatoryGates.length === 0 || checkedMandatoryGates.length === mandatoryGates.length;
-        const canLaunch = Boolean(poNumber.trim()) && Boolean(projectStartDate) && Boolean(projectEndDate) && isAllMandatoryCleared;
-
-        return (
-          <div className="modal-backdrop" onClick={() => setIsKickoffModalOpen(false)}>
-            <div className="modal-card" style={{ width: '100%', maxWidth: '720px', maxHeight: '92vh', overflowY: 'auto', overflowX: 'hidden' }} onClick={e => e.stopPropagation()}>
-              <div className="modal-header">
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Rocket size={18} color="#059669" />
-                    <h3 style={{ margin: 0 }}>Customer PO Verification & Kickoff Gate</h3>
-                  </div>
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                    Quotation <strong>{selectedQuoteForKickoff.quotationNumber}</strong> • {selectedQuoteForKickoff.customerName}
-                  </span>
-                </div>
-              </div>
-
-              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                {/* Baseline Comparison Card */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(15,23,42,0.06)' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.04em' }}>
-                    Commercial Baseline Comparison
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', fontSize: '12px' }}>
-                    <div>
-                      <span style={{ color: 'var(--text-muted)' }}>Quoted Subtotal: </span>
-                      <strong style={{ fontFamily: 'var(--font-family-number)' }}>₹{(selectedQuoteForKickoff.subtotal / 100000).toFixed(2)} Lakh</strong>
-                    </div>
-                    <div>
-                      <span style={{ color: 'var(--text-muted)' }}>Quoted +18% GST: </span>
-                      <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-family-number)' }}>₹{(selectedQuoteForKickoff.totalAmount / 100000).toFixed(2)} Lakh</strong>
-                    </div>
-                    <div style={{ gridColumn: 'span 2' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Quoted Terms: </span>
-                      <span style={{ fontWeight: 500 }}>{selectedQuoteForKickoff.paymentTerms}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* PO Ingestion & Schedule Inputs */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                  <div className="form-group">
-                    <label className="form-label">Client PO Number *</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g. PO/TATA/PUNE/2026/992"
-                      value={poNumber}
-                      onChange={e => setPoNumber(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Client PO Date *</label>
-                    <CrmDatePicker
-                      required
-                      align="end"
-                      aria-label="Client PO Date"
-                      value={poDate}
-                      onChange={setPoDate}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Client PO Value (₹ incl. GST) *</label>
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={orderValue}
-                      onChange={e => setOrderValue(Number(e.target.value))}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Delivery Timeline (Weeks)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={104}
-                      className="form-input"
-                      value={targetWeeks}
-                      onChange={e => handleWeeksChange(Number(e.target.value))}
-                    />
-                  </div>
-
-                  {/* Project Start Date & Project End Date with Smart Auto-Sync */}
-                  <div className="form-group">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <label className="form-label">Project Start Date *</label>
-                      <span style={{ fontSize: '10px', color: '#059669', fontWeight: 600 }}>Kickoff Day</span>
-                    </div>
-                    <CrmDatePicker
-                      required
-                      aria-label="Project Start Date"
-                      value={projectStartDate}
-                      onChange={handleStartDateChange}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <label className="form-label">Project End Date (Target Handover) *</label>
-                      <span style={{ fontSize: '10px', color: '#2563eb', fontWeight: 600 }}>
-                        {targetWeeks} wks ({targetWeeks * 7} days)
-                      </span>
-                    </div>
-                    <CrmDatePicker
-                      required
-                      align="end"
-                      aria-label="Project End Date"
-                      value={projectEndDate}
-                      onChange={handleEndDateChange}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label">Client PO Payment Terms *</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={poPaymentTerms}
-                      onChange={e => setPoPaymentTerms(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Assigned Project Lead *</label>
-                    <select
-                      className="form-select"
-                      value={kickoffProjectOwner}
-                      onChange={e => setKickoffProjectOwner(e.target.value)}
-                    >
-                      <option value="Kavita Menon (Heavy Fabrication Lead)">Kavita Menon (Heavy Fabrication Lead)</option>
-                      <option value="Naresh G. (Chief Civil Engg)">Naresh G. (Chief Civil Engg)</option>
-                      <option value="Deepak Varma (Machinist Lead)">Deepak Varma (Machinist Lead)</option>
-                      <option value="Raghavan S. (Shop Lead)">Raghavan S. (Shop Lead)</option>
-                      <option value="Andrew Forbat (Director)">Andrew Forbat (Director)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Dynamic Discrepancy Warnings */}
-                {Math.abs(orderValue - selectedQuoteForKickoff.totalAmount) > 100 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#fef2f2', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(239,68,68,0.2)' }}>
-                    <AlertTriangle size={16} color="#dc2626" />
-                    <span style={{ fontSize: '11px', color: '#991b1b', fontWeight: 500 }}>
-                      Rate Variance: Customer PO is {orderValue < selectedQuoteForKickoff.totalAmount ? 'lower by' : 'higher by'} ₹{Math.abs(orderValue - selectedQuoteForKickoff.totalAmount).toLocaleString()} compared to approved quote.
-                    </span>
-                  </div>
-                )}
-
-                {/* =========================================================================
-                    PROJECT BUDGETING & STAGE-WISE ALLOCATION STRATEGY
-                   ========================================================================= */}
-                <div style={{
-                  background: '#ffffff',
-                  padding: '16px 18px',
-                  borderRadius: '12px',
-                  border: '1.5px solid #cbd5e1',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '14px'
-                }}>
-                  {/* Header & Mode Switcher */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#059669' }}></span>
-                        <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                          Project Budget Setup
-                        </h4>
-                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', padding: '1px 7px', borderRadius: '6px', fontWeight: 700 }}>
-                          Cost Limit
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-                        Keep one total spending limit for the whole job (recommended), or split limits by stage.
-                      </div>
-                    </div>
-
-                    {/* Mode Toggle Pills */}
-                    <div style={{
-                      display: 'flex',
-                      background: '#f1f5f9',
-                      padding: '3px',
-                      borderRadius: '8px',
-                      border: '1px solid #e2e8f0'
-                    }}>
-                      <button
-                        type="button"
-                        onClick={() => setKickoffBudgetingMode('Whole Project')}
-                        style={{
-                          background: kickoffBudgetingMode === 'Whole Project' ? '#5e2004' : 'transparent',
-                          color: kickoffBudgetingMode === 'Whole Project' ? '#fda204' : '#64748b',
-                          border: 'none',
-                          padding: '5px 12px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        <PieChart size={12} />
-                        <span>Total Budget (Recommended)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setKickoffBudgetingMode('Stage-Wise')}
-                        style={{
-                          background: kickoffBudgetingMode === 'Stage-Wise' ? '#5e2004' : 'transparent',
-                          color: kickoffBudgetingMode === 'Stage-Wise' ? '#fda204' : '#64748b',
-                          border: 'none',
-                          padding: '5px 12px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        <Layers size={12} />
-                        <span>Split by Stage</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Top Row: Total Approved Project Budget & Margin Safeguard */}
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: '12px',
-                    padding: '12px 14px',
-                    borderRadius: '10px',
-                    background: '#f8fafc',
-                    border: '1px solid #e2e8f0'
-                  }}>
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <label className="form-label" style={{ marginBottom: '4px', fontSize: '11px' }}>
-                          Approved Project Budget (Cost Cap) *
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const b = Math.round(selectedQuoteForKickoff.subtotal * 0.82);
-                            setKickoffTotalBudget(b);
-                            const updated = generateDefaultStages(selectedQuoteForKickoff.vertical, undefined, false, [], b);
-                            setKickoffStages(updated);
-                          }}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#059669',
-                            fontSize: '10px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            padding: 0
-                          }}
-                          title="Reset to company standard 82% subtotal baseline"
-                        >
-                          Reset 82% Baseline
-                        </button>
-                      </div>
-                      <div style={{ position: 'relative' }}>
-                        <input
-                          type="number"
-                          className="form-input"
-                          value={kickoffTotalBudget}
-                          onChange={e => {
-                            const val = Number(e.target.value);
-                            setKickoffTotalBudget(val);
-                          }}
-                          style={{ fontWeight: 700, fontSize: '13px' }}
-                        />
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '3px' }}>
-                        ₹{(kickoffTotalBudget / 100000).toFixed(2)} Lakhs Approved
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="form-label" style={{ marginBottom: '4px', fontSize: '11px', display: 'block' }}>
-                        Planned Gross Margin
-                      </span>
-                      <div style={{ fontSize: '17px', fontWeight: 800, color: orderValue - kickoffTotalBudget >= 0 ? '#16a34a' : '#dc2626', marginTop: '6px' }}>
-                        ₹{((orderValue - kickoffTotalBudget) / 100000).toFixed(2)}L
-                        <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748b', marginLeft: '6px' }}>
-                          ({orderValue > 0 ? (((orderValue - kickoffTotalBudget) / orderValue) * 100).toFixed(1) : 0}%)
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '3px' }}>
-                        Contract PO Value: ₹{(orderValue / 100000).toFixed(2)}L
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="form-label" style={{ marginBottom: '4px', fontSize: '11px', display: 'block' }}>
-                        Budgeting Governance
-                      </span>
-                      <div style={{ fontSize: '12px', color: '#1e293b', fontWeight: 600, marginTop: '6px' }}>
-                        {kickoffBudgetingMode === 'Stage-Wise' ? (
-                          <span style={{ color: '#047857' }}>
-                            ⚡ Phased Milestone Gates Active ({kickoffStages.length} Stages)
-                          </span>
-                        ) : (
-                          <span style={{ color: '#0369a1' }}>
-                            🏢 Lump-Sum Centralized Drawdown
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '3px' }}>
-                        {kickoffBudgetingMode === 'Stage-Wise'
-                          ? 'Each stage enforces its own cost cap before advancement.'
-                          : 'Unified budget tracking across all stages.'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Stage-Wise Allocation Cards & Controls */}
-                  {kickoffBudgetingMode === 'Stage-Wise' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>
-                          Stage Budget Breakdown ({selectedQuoteForKickoff.vertical} SOP)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleNormalizeStageBudgets}
-                          style={{
-                            background: '#f1f5f9',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: '6px',
-                            padding: '3px 8px',
-                            fontSize: '10.5px',
-                            fontWeight: 700,
-                            color: '#0f172a',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '4px'
-                          }}
-                          title="Reconcile stages so their sum equals the approved project budget exactly"
-                        >
-                          <Sliders size={11} />
-                          <span>Re-balance to Target</span>
-                        </button>
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        {kickoffStages.map((stage, sIdx) => {
-                          const currentAlloc = stage.budgetAllocated || 0;
-                          const pct = kickoffTotalBudget > 0 ? ((currentAlloc / kickoffTotalBudget) * 100).toFixed(1) : '0';
-
-                          return (
-                            <div
-                              key={stage.id || sIdx}
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '75px minmax(0, 1fr) 130px 55px',
-                                alignItems: 'center',
-                                gap: '10px',
-                                padding: '8px 12px',
-                                borderRadius: '8px',
-                                background: '#f8fafc',
-                                border: '1px solid #e2e8f0',
-                                boxSizing: 'border-box'
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span style={{
-                                  fontSize: '10px',
-                                  fontWeight: 800,
-                                  background: '#5e2004',
-                                  color: '#fda204',
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  whiteSpace: 'nowrap'
-                                }}>
-                                  Stage 0{sIdx + 1}
-                                </span>
-                              </div>
-
-                              <div style={{ minWidth: 0, overflow: 'hidden' }}>
-                                <div
-                                  style={{
-                                    fontSize: '12px',
-                                    fontWeight: 700,
-                                    color: '#0f172a',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap'
-                                  }}
-                                  title={stage.title}
-                                >
-                                  {stage.title}
-                                </div>
-                                {stage.description && (
-                                  <div
-                                    style={{
-                                      fontSize: '10.5px',
-                                      color: '#64748b',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap'
-                                    }}
-                                    title={stage.description}
-                                  >
-                                    {stage.description}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div style={{ width: '100%', minWidth: 0 }}>
-                                <div style={{ position: 'relative', width: '100%' }}>
-                                  <span style={{
-                                    position: 'absolute',
-                                    left: '8px',
-                                    top: '50%',
-                                    transform: 'translateY(-50%)',
-                                    fontSize: '11px',
-                                    color: '#64748b',
-                                    fontWeight: 700,
-                                    pointerEvents: 'none',
-                                    userSelect: 'none'
-                                  }}>
-                                    ₹
-                                  </span>
-                                  <input
-                                    type="number"
-                                    className="form-input"
-                                    value={currentAlloc}
-                                    onChange={e => handleStageBudgetChange(stage.id, Number(e.target.value))}
-                                    style={{
-                                      fontSize: '12px',
-                                      padding: '4px 8px 4px 20px',
-                                      height: '30px',
-                                      fontWeight: 700,
-                                      fontFamily: 'var(--font-family-number)',
-                                      width: '100%',
-                                      boxSizing: 'border-box',
-                                      textAlign: 'right'
-                                    }}
-                                    min={0}
-                                    step={1000}
-                                  />
-                                </div>
-                              </div>
-
-                              <div style={{ textAlign: 'right', display: 'flex', justifyContent: 'flex-end' }}>
-                                <span style={{
-                                  fontSize: '10.5px',
-                                  fontWeight: 700,
-                                  color: '#047857',
-                                  background: '#ecfdf5',
-                                  padding: '2px 6px',
-                                  borderRadius: '6px',
-                                  border: '1px solid rgba(5, 150, 105, 0.2)',
-                                  whiteSpace: 'nowrap',
-                                  display: 'inline-block',
-                                  minWidth: '40px',
-                                  textAlign: 'center'
-                                }}>
-                                  {pct}%
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Live Reconciliation Summary Bar */}
-                      {(() => {
-                        const totalAllocated = kickoffStages.reduce((sum, s) => sum + (s.budgetAllocated || 0), 0);
-                        const diff = totalAllocated - kickoffTotalBudget;
-                        const isBalanced = Math.abs(diff) < 1;
-
-                        return (
-                          <div style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '8px 12px',
-                            borderRadius: '8px',
-                            background: isBalanced ? '#ecfdf5' : '#fffbeb',
-                            border: `1px solid ${isBalanced ? '#a7f3d0' : '#fde68a'}`,
-                            marginTop: '2px'
-                          }}>
-                            <div style={{ fontSize: '11.5px', color: isBalanced ? '#065f46' : '#92400e', fontWeight: 600 }}>
-                              Total Allocated: <strong>₹{(totalAllocated / 100000).toFixed(2)}L</strong> of <strong>₹{(kickoffTotalBudget / 100000).toFixed(2)}L</strong> Target
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              {isBalanced ? (
-                                <span style={{ fontSize: '11px', fontWeight: 700, color: '#047857' }}>
-                                  ✓ Exact Match (100% Balanced)
-                                </span>
-                              ) : (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#b45309' }}>
-                                    Variance: {diff > 0 ? `+₹${diff.toLocaleString()}` : `-₹${Math.abs(diff).toLocaleString()}`}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={handleNormalizeStageBudgets}
-                                    style={{
-                                      background: '#d97706',
-                                      color: '#ffffff',
-                                      border: 'none',
-                                      padding: '2px 6px',
-                                      borderRadius: '4px',
-                                      fontSize: '10px',
-                                      fontWeight: 700,
-                                      cursor: 'pointer'
-                                    }}
-                                  >
-                                    Auto-Fix
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {/* Whole Project Mode Info */}
-                  {kickoffBudgetingMode === 'Whole Project' && (
-                    <div style={{
-                      padding: '12px 14px',
-                      borderRadius: '8px',
-                      background: 'rgba(59, 130, 246, 0.05)',
-                      border: '1px solid rgba(59, 130, 246, 0.2)',
-                      fontSize: '11.5px',
-                      color: '#1e3a8a',
-                      lineHeight: '1.45',
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: '8px'
-                    }}>
-                      <span style={{ fontSize: '14px', lineHeight: 1 }}>🏢</span>
-                      <div>
-                        <strong>Default Whole Project Cap Active:</strong> A single commercial ceiling of <strong>₹{(kickoffTotalBudget / 100000).toFixed(2)} Lakhs</strong> applies across all phases.
-                        <div style={{ fontSize: '11px', color: '#475569', marginTop: '3px' }}>
-                          Standard milestone stages are pre-configured in the background. After kickoff, you can flexibly tune or transition this budget into stage-by-stage caps anytime in the <strong>Project Page</strong>.
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Grouped & Editable Mandatory Production Kickoff Gates */}
-                <div style={{
-                  background: '#f8fafc',
-                  padding: '14px',
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px'
-                }}>
-                  {/* Top Header & Status */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <div>
-                      <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1e293b' }}>
-                        Pre-Start Checklist
-                      </div>
-                      <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-                        Tick off each required item before releasing the job to the workshop
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {isAllMandatoryCleared ? (
-                        <span style={{
-                          background: '#ecfdf5',
-                          color: '#047857',
-                          border: '1px solid #a7f3d0',
-                          padding: '3px 10px',
-                          borderRadius: '9999px',
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}>
-                          <CheckCircle2 size={12} color="#059669" />
-                          <span>All {mandatoryGates.length} Mandatory Cleared</span>
-                        </span>
-                      ) : (
-                        <span style={{
-                          background: '#fffbeb',
-                          color: '#b45309',
-                          border: '1px solid #fde68a',
-                          padding: '3px 10px',
-                          borderRadius: '9999px',
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}>
-                          <AlertTriangle size={12} color="#d97706" />
-                          <span>{checkedMandatoryGates.length}/{mandatoryGates.length} Mandatory Cleared</span>
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                        onClick={() => setIsAddingGroup(true)}
-                        title="Add a new custom gate category/group"
-                      >
-                        <Plus size={12} />
-                        <span>Add Group</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '6px', color: '#64748b' }}
-                        onClick={handleResetGateGroups}
-                        title="Reset to company standard defaults"
-                      >
-                        <RotateCcw size={12} />
-                        <span>Defaults</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Add Group Inline Form */}
-                  {isAddingGroup && (
-                    <div style={{
-                      background: '#ffffff',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid #94a3b8',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="Enter new Group Name (e.g. Quality & NDT Inspection)"
-                        value={newGroupName}
-                        autoFocus
-                        onChange={e => setNewGroupName(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') handleAddNewGroup();
-                          if (e.key === 'Escape') setIsAddingGroup(false);
-                        }}
-                        style={{ height: '32px', fontSize: '12px' }}
-                      />
-                      <button className="btn-lime" style={{ padding: '4px 12px', fontSize: '11px' }} onClick={handleAddNewGroup}>
-                        Add
-                      </button>
-                      <button className="btn-secondary" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => setIsAddingGroup(false)}>
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Gate Groups List */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    {kickoffGateGroups.map((group) => {
-                      const grpTotal = group.gates.length;
-                      const grpChecked = group.gates.filter(g => g.checked).length;
-                      const isEditingThisGroup = editingGroupId === group.id;
-
-                      return (
-                        <div
-                          key={group.id}
-                          style={{
-                            background: '#ffffff',
-                            borderRadius: '10px',
-                            border: '1px solid #e2e8f0',
-                            overflow: 'hidden',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
-                          }}
-                        >
-                          {/* Group Header */}
-                          <div style={{
-                            background: '#f8fafc',
-                            padding: '8px 12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            borderBottom: '1px solid #e2e8f0'
-                          }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
-                              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: group.color || '#0284c7' }}></span>
-                              {isEditingThisGroup ? (
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  defaultValue={group.name}
-                                  onBlur={e => handleUpdateGroupName(group.id, e.target.value)}
-                                  onKeyDown={e => {
-                                    if (e.key === 'Enter') handleUpdateGroupName(group.id, e.currentTarget.value);
-                                    if (e.key === 'Escape') setEditingGroupId(null);
-                                  }}
-                                  style={{
-                                    fontSize: '12px',
-                                    fontWeight: 700,
-                                    border: '1px solid #3b82f6',
-                                    borderRadius: '4px',
-                                    padding: '2px 6px',
-                                    width: '260px'
-                                  }}
-                                />
-                              ) : (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#1e293b' }}>
-                                    {group.name}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingGroupId(group.id)}
-                                    title="Rename group"
-                                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px', color: '#94a3b8' }}
-                                  >
-                                    <Edit2 size={11} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <span style={{
-                                fontSize: '10.5px',
-                                padding: '2px 7px',
-                                borderRadius: '9999px',
-                                background: grpChecked === grpTotal && grpTotal > 0 ? '#ecfdf5' : '#f1f5f9',
-                                color: grpChecked === grpTotal && grpTotal > 0 ? '#047857' : '#64748b',
-                                fontWeight: 600
-                              }}>
-                                {grpChecked}/{grpTotal} Verified
-                              </span>
-
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteGroup(group.id)}
-                                title="Delete this group"
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px', color: '#94a3b8' }}
-                              >
-                                <Trash2 size={12} color="#94a3b8" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Group Gates Items */}
-                          <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            {group.gates.length === 0 ? (
-                              <div style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic', padding: '4px 0' }}>
-                                No gates in this group yet. Add one below.
-                              </div>
-                            ) : (
-                              group.gates.map((gate) => {
-                                const isEditingThisGate = editingGateId === gate.id;
-
-                                return (
-                                  <div
-                                    key={gate.id}
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: '8px',
-                                      padding: '5px 8px',
-                                      borderRadius: '6px',
-                                      background: gate.checked ? '#f0fdf4' : '#ffffff',
-                                      border: gate.checked ? '1px solid #bbf7d0' : '1px solid #f1f5f9',
-                                      transition: 'all 0.15s ease'
-                                    }}
-                                  >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
-                                      <input
-                                        type="checkbox"
-                                        checked={gate.checked}
-                                        onChange={() => handleToggleGate(group.id, gate.id)}
-                                        style={{ accentColor: '#059669', width: '15px', height: '15px', cursor: 'pointer', flexShrink: 0 }}
-                                      />
-
-                                      {isEditingThisGate ? (
-                                        <input
-                                          type="text"
-                                          autoFocus
-                                          defaultValue={gate.label}
-                                          onBlur={e => {
-                                            handleUpdateGateLabel(group.id, gate.id, e.target.value);
-                                            setEditingGateId(null);
-                                          }}
-                                          onKeyDown={e => {
-                                            if (e.key === 'Enter') {
-                                              handleUpdateGateLabel(group.id, gate.id, e.currentTarget.value);
-                                              setEditingGateId(null);
-                                            }
-                                            if (e.key === 'Escape') setEditingGateId(null);
-                                          }}
-                                          style={{
-                                            fontSize: '11.5px',
-                                            border: '1px solid #3b82f6',
-                                            borderRadius: '4px',
-                                            padding: '2px 6px',
-                                            width: '100%'
-                                          }}
-                                        />
-                                      ) : (
-                                        <span
-                                          onClick={() => handleToggleGate(group.id, gate.id)}
-                                          style={{
-                                            fontSize: '11.5px',
-                                            color: gate.checked ? '#0f172a' : '#475569',
-                                            cursor: 'pointer',
-                                            lineHeight: 1.35,
-                                            userSelect: 'none'
-                                          }}
-                                          title="Click to check / uncheck"
-                                        >
-                                          {gate.label}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {/* Action Buttons */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                                      {!isEditingThisGate && (
-                                        <button
-                                          type="button"
-                                          onClick={() => setEditingGateId(gate.id)}
-                                          title="Edit gate text"
-                                          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px', color: '#94a3b8' }}
-                                        >
-                                          <Edit2 size={11} />
-                                        </button>
-                                      )}
-
-                                      <button
-                                        type="button"
-                                        onClick={() => handleToggleMandatory(group.id, gate.id)}
-                                        title="Click to switch between Required and Optional"
-                                        style={{
-                                          fontSize: '9.5px',
-                                          padding: '2px 6px',
-                                          borderRadius: '4px',
-                                          cursor: 'pointer',
-                                          border: gate.isRequired ? '1px solid #fecaca' : '1px solid #e2e8f0',
-                                          background: gate.isRequired ? '#fef2f2' : '#f8fafc',
-                                          color: gate.isRequired ? '#b91c1c' : '#64748b',
-                                          fontWeight: 600
-                                        }}
-                                      >
-                                        {gate.isRequired ? 'Required' : 'Optional'}
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteGate(group.id, gate.id)}
-                                        title="Delete gate item"
-                                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px', color: '#94a3b8' }}
-                                      >
-                                        <Trash2 size={11} color="#94a3b8" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })
-                            )}
-
-                            {/* Add Gate Input Row */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
-                              <input
-                                type="text"
-                                className="form-input"
-                                placeholder={`+ Add gate item to ${group.name}...`}
-                                value={newGateLabelMap[group.id] || ''}
-                                onChange={e => setNewGateLabelMap(prev => ({ ...prev, [group.id]: e.target.value }))}
-                                onKeyDown={e => {
-                                  if (e.key === 'Enter') handleAddGate(group.id);
-                                }}
-                                style={{ height: '28px', fontSize: '11px', flex: 1 }}
-                              />
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ padding: '3px 8px', fontSize: '10.5px', height: '28px' }}
-                                onClick={() => handleAddGate(group.id)}
-                              >
-                                <Plus size={11} />
-                                <span>Add</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {!isAllMandatoryCleared ? (
-                    <span style={{ color: '#b91c1c', fontWeight: 500 }}>
-                      ⚠️ Clear all mandatory gates to authorize project launch
-                    </span>
-                  ) : !poNumber.trim() ? (
-                    <span style={{ color: '#d97706', fontWeight: 500 }}>
-                      ⚠️ Enter Customer PO Number to proceed
-                    </span>
-                  ) : (
-                    <span style={{ color: '#059669', fontWeight: 500 }}>
-                      ✓ All pre-flight requirements verified & ready for launch
-                    </span>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button className="btn-secondary" onClick={() => setIsKickoffModalOpen(false)}>
-                    Cancel
-                  </button>
-                  <button
-                    className="btn-lime"
-                    disabled={!canLaunch}
-                    onClick={handleConfirmKickoff}
-                    style={{ opacity: canLaunch ? 1 : 0.45, cursor: canLaunch ? 'pointer' : 'not-allowed' }}
-                    title={!canLaunch ? 'Please provide PO # and clear all mandatory kickoff gates' : 'Launch Project'}
-                  >
-                    <Rocket size={14} />
-                    <span>Authorize & Launch Project</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* MODAL 5: CREATE REVISION (Native <dialog>) */}
       <NativeModalDialog
@@ -6337,11 +4813,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({ onNavigateToTab, navIn
         open={Boolean(poInitQuote)}
         quotation={poInitQuote}
         onClose={() => setPoInitQuote(null)}
-        onInitiated={(projectCode, navigateTo, subTab) => {
+        onInitiated={(projectCode, navigateTo, subTab, modalTab) => {
           refresh();
           setLaunchedProjectNotice({ projectCode, customerName: poInitQuote?.customerName || projectCode });
           if (navigateTo) {
-            onNavigateToTab?.({ tab: navigateTo, subTab, projectCode });
+            onNavigateToTab?.({ tab: navigateTo, subTab, modalTab, projectCode });
           }
         }}
       />

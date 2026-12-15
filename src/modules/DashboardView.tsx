@@ -21,6 +21,7 @@ import { PriorityStrip, KpiSummaryGrid } from '../components/dashboards/Dashboar
 import { HorizontalBarsCard, StackedHealthCard } from '../components/dashboards/RoleCharts';
 import { industrialStore } from '../services/store';
 import { UserRole, BusinessScope, NavigationIntent } from '../types';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
 import { StorekeeperDashboard } from './dashboards/StorekeeperDashboard';
 import { ShopSupervisorDashboard } from './dashboards/ShopSupervisorDashboard';
 import { SalesLeadDashboard } from './dashboards/SalesLeadDashboard';
@@ -114,7 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const metricsSummary = industrialStore.getBusinessMetricsSummary();
   const inventory = industrialStore.getInventory();
   const projects = industrialStore.getProjects();
-  const invoices = industrialStore.getInvoices();
+  const invoices = industrialStore.getInvoices().filter(isStatutoryTaxInvoice);
   const leads = industrialStore.getLeads();
   const quotations = industrialStore.getQuotations();
   const sysSettings = industrialStore.getSystemSettings();
@@ -307,8 +308,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             label: 'Money Billed',
             value: `₹${displayIncome.toLocaleString('en-IN')}`,
             sublabel: isConsolidated ? 'Total billed across all 4 divisions' : `Billed in ${businessScope}`,
-            badgeText: '+12.5%',
-            badgeTone: 'completed',
+            badgeText: totalInvoicedAll > 0 ? `${Math.round((totalPaidAmount / totalInvoicedAll) * 100)}% Collected` : 'No Bills',
+            badgeTone: totalInvoicedAll > 0 ? 'completed' : 'neutral',
             icon: <DollarSign size={14} aria-hidden="true" />,
             iconBg: '#ecfdf5',
             iconColor: '#059669'
@@ -371,21 +372,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ]}
             actionLabel={isConsolidated ? 'View Insights' : 'Show All 4'}
             onAction={() => (isConsolidated ? onNavigateToTab('analytics') : industrialStore.setBusinessScope('ALL'))}
-            rows={metricsSummary.verticals.map(v => ({
-              id: v.unit.id,
-              label: v.unit.name,
-              sublabel: `${v.unit.activeEmployeeCount} staff • ${v.activeProjectsCount} active jobs`,
-              valueText: `₹${(v.invoicedRevenue / 100000).toFixed(1)}L`,
-              percent: Math.round((v.invoicedRevenue / maxDivRevenue) * 100),
-              color: v.unit.color || '#fd6702',
-              secondaryPercent: v.invoicedRevenue > 0 ? Math.min(100, Math.round((v.totalCosts / maxDivRevenue) * 100)) : 8,
-              secondaryColor: '#5e2004',
-              secondaryLabel: `Costs ₹${(v.totalCosts / 100000).toFixed(1)}L`,
-              statusText: `${v.marginPercent}% Profit`,
-              statusTone: v.status === 'At Risk' ? 'alert' : v.marginPercent >= 20 ? 'completed' : 'info',
-              isSelected: businessScope === v.unit.name,
-              onClick: () => industrialStore.setBusinessScope(businessScope === v.unit.name ? 'ALL' : v.unit.name)
-            }))}
+            rows={metricsSummary.verticals.map(v => {
+              const liveStaffCount = teamUsers.filter(
+                u => u.assignedBusiness === v.unit.name || u.assignedBusiness === 'ALL'
+              ).length;
+              return {
+                id: v.unit.id,
+                label: v.unit.name,
+                sublabel: `${liveStaffCount} staff • ${v.activeProjectsCount} active jobs`,
+                valueText: `₹${(v.invoicedRevenue / 100000).toFixed(1)}L`,
+                percent: Math.round((v.invoicedRevenue / maxDivRevenue) * 100),
+                color: v.unit.color || '#fd6702',
+                secondaryPercent: v.invoicedRevenue > 0 ? Math.min(100, Math.round((v.totalCosts / maxDivRevenue) * 100)) : 0,
+                secondaryColor: '#5e2004',
+                secondaryLabel: `Costs ₹${(v.totalCosts / 100000).toFixed(1)}L`,
+                statusText: `${v.marginPercent}% Profit`,
+                statusTone: v.status === 'At Risk' ? 'alert' : v.marginPercent >= 20 ? 'completed' : 'info',
+                isSelected: businessScope === v.unit.name,
+                onClick: () => industrialStore.setBusinessScope(businessScope === v.unit.name ? 'ALL' : v.unit.name)
+              };
+            })}
           />
 
           <StackedHealthCard

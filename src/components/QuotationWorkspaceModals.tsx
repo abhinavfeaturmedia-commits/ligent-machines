@@ -104,6 +104,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const [rawPasteText, setRawPasteText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractStatusMsg, setExtractStatusMsg] = useState('');
+  const [extractError, setExtractError] = useState<string | null>(null);
   const [clearedNotice, setClearedNotice] = useState('');
   const [extractionMeta, setExtractionMeta] = useState<QuotationExtractionResult | null>(null);
   const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
@@ -117,8 +118,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const [customerGstin, setCustomerGstin] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerStateCode, setCustomerStateCode] = useState('27');
+  const [projectTitle, setProjectTitle] = useState('');
   const [rfqNumber, setRfqNumber] = useState('');
   const [rfqDate, setRfqDate] = useState(new Date().toISOString().split('T')[0]);
+  const [rfqFileName, setRfqFileName] = useState('');
+  const [rfqSpecifications, setRfqSpecifications] = useState('');
   const [deliveryBasis, setDeliveryBasis] = useState('Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
   const [vertical, setVertical] = useState<BusinessVertical>('Fabrication');
   const [leadTimeWeeks, setLeadTimeWeeks] = useState(6);
@@ -165,6 +169,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setRawPasteText('');
     setExtracting(false);
     setExtractStatusMsg('');
+    setExtractError(null);
     setClearedNotice('');
     setExtractionMeta(null);
     setExpandedFieldTarget(null);
@@ -187,8 +192,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerGstin(existingQuote.customerGstin || '');
       setCustomerAddress(existingQuote.customerAddress || '');
       setCustomerStateCode(resolveGstStateInfo(existingQuote.customerGstin, existingQuote.customerStateCode).code);
+      setProjectTitle(existingQuote.projectTitle || '');
       setRfqNumber(existingQuote.rfqNumber || '');
       setRfqDate(existingQuote.rfqDate || existingQuote.date || new Date().toISOString().split('T')[0]);
+      setRfqFileName(existingQuote.rfqFileName || '');
+      setRfqSpecifications(existingQuote.rfqSpecifications || '');
       setDeliveryBasis(existingQuote.deliveryBasis || 'Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
       setVertical(existingQuote.vertical || 'Fabrication');
       setLeadTimeWeeks(existingQuote.deliveryWeeks || 6);
@@ -216,10 +224,19 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerGstin(initialLead.customerGstin || '');
       setCustomerAddress(initialLead.customerAddress || initialLead.location || '');
       setCustomerStateCode(resolveGstStateInfo(initialLead.customerGstin).code);
+      setProjectTitle(initialLead.rfqTitle || '');
       setRfqNumber(initialLead.rfqNumber || '');
       setRfqDate(new Date().toISOString().split('T')[0]);
+      setRfqFileName(initialLead.rfqFileName || initialLead.drawingRef || '');
+      setRfqSpecifications(initialLead.technicalScope || '');
+      setDeliveryBasis('Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
       setVertical(initialLead.vertical || 'Fabrication');
-      setPaymentTerms(initialPaymentTerms || '30% Advance with PO, 60% against Dispatch, 10% Commissioning');
+      setLeadTimeWeeks(6);
+      setValidityDays(30);
+      setDiscountPercent(0);
+      setPaymentTerms(initialPaymentTerms || initialLead.paymentTerms || '30% Advance with PO, 60% against Dispatch, 10% Commissioning');
+      setTermsAndConditions('GST extra as applicable. Delivery Ex-Works Moi, Pune unless specified. Inspection & test certificates included.');
+      setRevisionReason('');
       const seeded =
         initialItems && initialItems.length > 0
           ? initialItems
@@ -244,9 +261,18 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       setCustomerGstin('');
       setCustomerAddress('');
       setCustomerStateCode('27');
+      setProjectTitle('');
       setRfqNumber('');
       setRfqDate(new Date().toISOString().split('T')[0]);
+      setRfqFileName('');
+      setRfqSpecifications('');
+      setDeliveryBasis('Ex-Works Ligent Machines Works (Moi, Pune - 410501)');
       setVertical('Fabrication');
+      setLeadTimeWeeks(6);
+      setValidityDays(30);
+      setPaymentTerms('30% Advance with PO, 60% against FAT, 10% on Delivery');
+      setTermsAndConditions('GST extra as applicable. Delivery Ex-Works Moi, Pune unless specified. Inspection & test certificates included.');
+      setRevisionReason('');
       setDiscountPercent(0);
       setItems([makeBlankRow(0)]);
     }
@@ -258,6 +284,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
 
   const applyQuotationExtraction = (res: QuotationExtractionResult) => {
     setClearedNotice('');
+    setExtractError(null);
     setExtractionMeta(res);
     if (res.customerName) setCustomerName(res.customerName);
     if (res.contactPerson) setContactPerson(res.contactPerson);
@@ -267,6 +294,11 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     if (res.address) setCustomerAddress(res.address);
     const resolvedState = resolveGstStateInfo(res.gstin, res.stateCode).code;
     if (resolvedState) setCustomerStateCode(resolvedState);
+    if (res.sourceFileName) setRfqFileName(res.sourceFileName);
+    if (res.documentUnderstanding) {
+      setRfqSpecifications(res.documentUnderstanding.slice(0, 500));
+      if (!projectTitle.trim()) setProjectTitle(res.documentUnderstanding.slice(0, 90));
+    }
     if (res.rfqNumber) setRfqNumber(res.rfqNumber);
     if (res.rfqDate) setRfqDate(res.rfqDate);
     if (res.vertical) setVertical(res.vertical);
@@ -289,6 +321,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setAttachedFile(meta);
     if (!meta.rawFile) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg(`Reading ${meta.name}...`);
     try {
       const result = await extractQuotationFromFileWithAi(
@@ -297,6 +330,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         (msg) => setExtractStatusMsg(msg)
       );
       applyQuotationExtraction(result);
+    } catch (err: any) {
+      setExtractError(err?.message || `Failed to read "${meta.name}". Please enter quotation items manually.`);
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -309,6 +344,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   ) => {
     if (!textToParse.trim()) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg('Analyzing pasted document with OpenRouter AI...');
     try {
       const result = await extractQuotationFromTextWithAi(
@@ -319,6 +355,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         { onStatus: (msg) => setExtractStatusMsg(msg) }
       );
       applyQuotationExtraction(result);
+    } catch (err: any) {
+      setExtractError(err?.message || 'Failed to parse document text. Please enter quotation items manually.');
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -330,6 +368,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setRawPasteText('');
     setExtractionMeta(null);
     setExtractStatusMsg('');
+    setExtractError(null);
     setErrors([]);
     setSubmitAttempted(false);
     if (mode === 'create' && !initialLead) {
@@ -451,6 +490,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     if (mode === 'create') {
       const created = industrialStore.createQuotation({
         leadId,
+        projectTitle: projectTitle.trim() || undefined,
         customerName: customerName.trim(),
         contactPerson: contactPerson.trim(),
         customerEmail: customerEmail.trim(),
@@ -461,6 +501,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         customerStateName: partyState.name,
         rfqNumber: rfqNumber.trim() || undefined,
         rfqDate: rfqDate || undefined,
+        rfqFileName: rfqFileName.trim() || undefined,
+        rfqSpecifications: rfqSpecifications.trim() || undefined,
         deliveryBasis: deliveryBasis.trim() || undefined,
         vertical,
         items: cleanItems,
@@ -479,7 +521,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         termsAndConditions: termsAndConditions.trim(),
         costingVerified: allRowsCosted,
       });
-      onSaved(created, openShareAfter);
+      onSaved(created, openShareAfter && created.status === 'Sent');
       onClose();
       return;
     }
@@ -488,6 +530,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       const res = industrialStore.updateQuotation(
         existingQuote.id,
         {
+          projectTitle: projectTitle.trim() || undefined,
           customerName: customerName.trim(),
           contactPerson: contactPerson.trim(),
           customerEmail: customerEmail.trim(),
@@ -498,6 +541,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           customerStateName: partyState.name,
           rfqNumber: rfqNumber.trim() || undefined,
           rfqDate: rfqDate || undefined,
+          rfqFileName: rfqFileName.trim() || undefined,
+          rfqSpecifications: rfqSpecifications.trim() || undefined,
           deliveryBasis: deliveryBasis.trim() || undefined,
           vertical,
           items: cleanItems,
@@ -513,7 +558,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
         setErrors([res.message]);
         return;
       }
-      onSaved(res.quotation, openShareAfter);
+      onSaved(res.quotation, openShareAfter && (res.quotation.status === 'Sent' || res.quotation.status === 'Approved'));
       onClose();
       return;
     }
@@ -522,6 +567,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       const revised = industrialStore.createQuotationRevision(
         existingQuote.id,
         {
+          projectTitle: projectTitle.trim() || undefined,
           customerName: customerName.trim(),
           contactPerson: contactPerson.trim(),
           customerEmail: customerEmail.trim(),
@@ -532,6 +578,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
           customerStateName: partyState.name,
           rfqNumber: rfqNumber.trim() || undefined,
           rfqDate: rfqDate || undefined,
+          rfqFileName: rfqFileName.trim() || undefined,
+          rfqSpecifications: rfqSpecifications.trim() || undefined,
           deliveryBasis: deliveryBasis.trim() || undefined,
           vertical,
           items: cleanItems,
@@ -555,12 +603,12 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
       if (proceedToNextStage && allRowsCosted && revised.status === 'Draft') {
         const progressed = industrialStore.updateQuotation(revised.id, {}, true);
         if (progressed.quotation) {
-          onSaved(progressed.quotation, openShareAfter);
+          onSaved(progressed.quotation, openShareAfter && (progressed.quotation.status === 'Sent' || progressed.quotation.status === 'Approved'));
           onClose();
           return;
         }
       }
-      onSaved(revised, openShareAfter);
+      onSaved(revised, openShareAfter && (revised.status === 'Sent' || revised.status === 'Approved'));
       onClose();
     }
   };
@@ -679,6 +727,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
             extracting={extracting}
             extractStatusMsg={extractStatusMsg}
             progressAriaLabel="Analyzing document for quotation"
+            errorMessage={extractError}
             clearedNotice={clearedNotice}
             collapsible={true}
             defaultCollapsed={true}
@@ -1502,17 +1551,25 @@ export const QuotationShareModal: React.FC<{
       // Fallback to origin URL
     }
 
+    const esc = (v?: string | number | null) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     const rowsHtml = quotation.items
       .map((it, i) => {
         const effDisc = Number(it.discountPercent) || quotation.discountPercent || 0;
         const lineNet = it.qty * it.unitPrice * (1 - effDisc / 100);
         return `<tr>
           <td style="text-align:center">${i + 1}</td>
-          <td><strong>${it.description}</strong>${it.specifications ? `<div style="font-size:10px;color:#5c3a28">${it.specifications}</div>` : ''}</td>
-          <td style="text-align:center;font-family:monospace">${it.hsnSac || ''}</td>
+          <td><strong>${esc(it.description)}</strong>${it.specifications ? `<div style="font-size:10px;color:#5c3a28">${esc(it.specifications)}</div>` : ''}</td>
+          <td style="text-align:center;font-family:monospace">${esc(it.hsnSac || '')}</td>
           <td style="text-align:right">${formatMoney(it.taxRate ?? 18)}</td>
           <td style="text-align:right">${formatMoney(it.qty)}</td>
-          <td style="text-align:center">${it.uom}</td>
+          <td style="text-align:center">${esc(it.uom)}</td>
           <td style="text-align:right">${formatMoney(it.unitPrice)}</td>
           <td style="text-align:right">${effDisc > 0 ? formatMoney(effDisc) : ''}</td>
           <td style="text-align:right;font-weight:700">${formatMoney(lineNet)}</td>
@@ -1529,7 +1586,7 @@ export const QuotationShareModal: React.FC<{
       )
       .join('');
 
-    const htmlContent = `<!doctype html><html><head><meta charset="utf-8"><title>${verLabel} - ${quotation.customerName}</title>
+    const htmlContent = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(verLabel)} - ${esc(quotation.customerName)}</title>
 <style>
   body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;padding:24px;background:#f8f5f2;color:#1c1008;font-size:11px}
   .frame{max-width:794px;margin:0 auto;background:#fff;border:1.5px solid #5e2004}
@@ -1547,26 +1604,26 @@ export const QuotationShareModal: React.FC<{
 <div class="frame">
   <div class="bar"></div>
   <div class="hdr">
-    <img src="${logoSrc}" alt="${sys.companyName}" style="height:46px;width:auto" />
+    <img src="${esc(logoSrc)}" alt="${esc(sys.companyName)}" style="height:46px;width:auto" />
     <div style="text-align:right">
-      <div style="font-size:17px;font-weight:800;color:#2c1003">${sys.companyName}</div>
-      <div style="font-size:10px;color:#4a3529">${sys.companyAddress}</div>
-      <div style="font-size:10px;font-weight:600">Ph. No. ${sys.companyPhone} | Email: ${sys.companyEmail}</div>
+      <div style="font-size:17px;font-weight:800;color:#2c1003">${esc(sys.companyName)}</div>
+      <div style="font-size:10px;color:#4a3529">${esc(sys.companyAddress)}</div>
+      <div style="font-size:10px;font-weight:600">Ph. No. ${esc(sys.companyPhone)} | Email: ${esc(sys.companyEmail)}</div>
     </div>
   </div>
-  <div class="stat"><div><strong>GSTIN:</strong> ${sys.companyGstin}</div><div><strong>W.E.F.</strong> ${sys.gstWefDate || '01/07/2017'}</div><div><strong>State:</strong> ${seller.label}</div><div><strong>PAN:</strong> ${sys.companyPan}</div></div>
+  <div class="stat"><div><strong>GSTIN:</strong> ${esc(sys.companyGstin)}</div><div><strong>W.E.F.</strong> ${esc(sys.gstWefDate || '01/07/2017')}</div><div><strong>State:</strong> ${esc(seller.label)}</div><div><strong>PAN:</strong> ${esc(sys.companyPan)}</div></div>
   <div class="title">QUOTATION</div>
   <div class="grid2">
-    <div class="col"><strong>M/S :- ${quotation.customerName}</strong><div style="white-space:pre-line;margin-top:3px">${custAddress}</div><div style="margin-top:6px"><strong>GST No.:</strong> ${custGstin || 'UNREGISTERED'}</div></div>
-    <div class="col"><div><strong>No :-</strong> ${verLabel}</div><div><strong>Date :-</strong> ${formatDocumentDate(quotation.date, 'dash-month')}</div><div><strong>Ref.No :-</strong> ${quotation.rfqNumber || 'N/A'}</div><div><strong>Date :-</strong> ${formatDocumentDate(quotation.rfqDate || quotation.date, 'dash-month')}</div><div><strong>State Code :-</strong> ${party.label} (${taxSum.isLocal ? 'SC-GST (Local)' : 'IGST (Interstate)'})</div></div>
+    <div class="col"><strong>M/S :- ${esc(quotation.customerName)}</strong><div style="white-space:pre-line;margin-top:3px">${esc(custAddress)}</div><div style="margin-top:6px"><strong>GST No.:</strong> ${esc(custGstin || 'UNREGISTERED')}</div></div>
+    <div class="col"><div><strong>No :-</strong> ${esc(verLabel)}</div><div><strong>Date :-</strong> ${esc(formatDocumentDate(quotation.date, 'dash-month'))}</div><div><strong>Ref.No :-</strong> ${esc(quotation.rfqNumber || 'N/A')}</div><div><strong>Date :-</strong> ${esc(formatDocumentDate(quotation.rfqDate || quotation.date, 'dash-month'))}</div><div><strong>State Code :-</strong> ${esc(party.label)} (${taxSum.isLocal ? 'SC-GST (Local)' : 'IGST (Interstate)'})</div></div>
   </div>
-  <div style="padding:6px 10px;border-bottom:1px solid #5e2004">${sys.defaultQuotationIntro || 'We acknowledge with thanks the receipt of your above enquiry and have great pleasure in submitting our lowest quotation, subject to the conditions printed below.'}</div>
+  <div style="padding:6px 10px;border-bottom:1px solid #5e2004">${esc(sys.defaultQuotationIntro || 'We acknowledge with thanks the receipt of your above enquiry and have great pleasure in submitting our lowest quotation, subject to the conditions printed below.')}</div>
   <table><thead><tr><th>S.N.</th><th>Description</th><th>Hsn/Sac</th><th>Tax%</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Dis%</th><th>Amount</th></tr></thead>
-  <tbody>${rowsHtml}<tr><td colspan="7"></td><td style="text-align:right;font-weight:700">Sub Total</td><td style="text-align:right;font-weight:700">${formatMoney(taxSum.taxableSubtotal)}</td></tr>${taxRowsHtml}<tr style="background:#fff4ec"><td colspan="7"><strong>Amount In Words Rs.:</strong> ${numberToIndianCurrencyWords(taxSum.grandTotal, { includeZeroPaise: true })}</td><td style="text-align:right;font-weight:800;color:#5e2004">Grand Total</td><td style="text-align:right;font-weight:800;color:#5e2004">${formatMoney(taxSum.grandTotal)}</td></tr></tbody></table>
-  <div style="padding:8px 10px;border-top:1px solid #5e2004;border-bottom:1px solid #b8a397"><strong>TERMS AND CONDITIONS :</strong><div style="margin-top:4px">${quotation.termsAndConditions || ''}</div><div><strong>Payment:</strong> ${quotation.paymentTerms || 'As agreed'} | <strong>Delivery:</strong> ${quotation.deliveryWeeks} Weeks</div></div>
+  <tbody>${rowsHtml}<tr><td colspan="7"></td><td style="text-align:right;font-weight:700">Sub Total</td><td style="text-align:right;font-weight:700">${formatMoney(taxSum.taxableSubtotal)}</td></tr>${taxRowsHtml}<tr style="background:#fff4ec"><td colspan="7"><strong>Amount In Words Rs.:</strong> ${esc(numberToIndianCurrencyWords(taxSum.grandTotal, { includeZeroPaise: true }))}</td><td style="text-align:right;font-weight:800;color:#5e2004">Grand Total</td><td style="text-align:right;font-weight:800;color:#5e2004">${formatMoney(taxSum.grandTotal)}</td></tr></tbody></table>
+  <div style="padding:8px 10px;border-top:1px solid #5e2004;border-bottom:1px solid #b8a397"><strong>TERMS AND CONDITIONS :</strong><div style="margin-top:4px">${esc(quotation.termsAndConditions || '')}</div><div><strong>Payment:</strong> ${esc(quotation.paymentTerms || 'As agreed')} | <strong>Delivery:</strong> ${esc(quotation.deliveryWeeks)} Weeks</div></div>
   <div class="grid2" style="border-bottom:none">
-    <div class="col"><strong>Bank Details :</strong><br/>Bank Name : ${sys.bankName || 'HDFC Bank'}<br/>Account Name : ${sys.bankAccountName || sys.companyName}<br/>Branch : ${sys.bankBranch || 'Dehu-Alandi Road, Chikhali.'}<br/>A/c No : ${sys.bankAccountNumber || '99999999036999'} ${sys.bankAccountType || 'CURRENT'}<br/>IFSC/Neft Code : ${sys.bankIfsc || 'HDFC0007692'}</div>
-    <div class="col" style="text-align:right;display:flex;flex-direction:column;justify-content:space-between"><div><em>We Thank you for your enquiry.</em><br/><strong style="color:#5e2004">For ${sys.companyName}</strong></div><div style="padding-top:28px"><strong>Authorised Signatory</strong></div></div>
+    <div class="col"><strong>Bank Details :</strong><br/>Bank Name : ${esc(sys.bankName || 'HDFC Bank')}<br/>Account Name : ${esc(sys.bankAccountName || sys.companyName)}<br/>Branch : ${esc(sys.bankBranch || 'Dehu-Alandi Road, Chikhali.')}<br/>A/c No : ${esc(sys.bankAccountNumber || '99999999036999')} ${esc(sys.bankAccountType || 'CURRENT')}<br/>IFSC/Neft Code : ${esc(sys.bankIfsc || 'HDFC0007692')}</div>
+    <div class="col" style="text-align:right;display:flex;flex-direction:column;justify-content:space-between"><div><em>We Thank you for your enquiry.</em><br/><strong style="color:#5e2004">For ${esc(sys.companyName)}</strong></div><div style="padding-top:28px"><strong>Authorised Signatory</strong></div></div>
   </div>
 </div>
 <div style="text-align:center;font-size:9.5px;margin-top:6px;font-weight:700">As it is auto computer generated Quotation No Signature Is Required</div>
@@ -1581,14 +1638,27 @@ export const QuotationShareModal: React.FC<{
     setFeedback('Branded Ligent quotation document downloaded for Email / WhatsApp attachment.');
   };
 
+  const shareBlockedReason =
+    quotation.status === 'Pending Approval'
+      ? 'This quotation is pending Director discount/margin approval and cannot be sent externally yet.'
+      : quotation.status === 'Rejected'
+        ? 'This quotation was rejected during commercial review. Create a new revision before sharing.'
+        : quotation.costingVerified === false
+          ? 'Complete internal costing on all line items before sharing this quotation.'
+          : null;
+
   const handleDispatch = (launchExternal: boolean) => {
+    if (shareBlockedReason) {
+      setFeedback(shareBlockedReason);
+      return;
+    }
     const recipientContact = channel === 'Email' ? recipientEmail.trim() : recipientPhone.trim();
     if (!recipientContact) {
       setFeedback(`Please enter customer ${channel === 'Email' ? 'email address' : 'WhatsApp phone number'} before sending.`);
       return;
     }
 
-    industrialStore.logQuotationCommunication(quotation.id, {
+    const logRes = industrialStore.logQuotationCommunication(quotation.id, {
       channel,
       recipient: quotation.contactPerson || quotation.customerName,
       recipientContact,
@@ -1598,6 +1668,10 @@ export const QuotationShareModal: React.FC<{
       quotationVersion: verLabel,
       status: 'Sent',
     });
+    if (!logRes) {
+      setFeedback('Commercial approval is required before sharing this quotation (margin/discount policy gate).');
+      return;
+    }
 
     if (launchExternal) {
       if (channel === 'Email') {
@@ -1734,16 +1808,20 @@ export const QuotationShareModal: React.FC<{
           </div>
         </div>
 
-        <div className="modal-footer" style={{ padding: '12px 22px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between' }}>
+        <div className="modal-footer" style={{ padding: '12px 22px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="button" className="btn-secondary" onClick={() => handleDispatch(false)}>
-              Log Shared in CRM
-            </button>
-            <button type="button" className="btn-lime" onClick={() => handleDispatch(true)}>
-              Send via {channel} & Log Communication
-            </button>
-          </div>
+          {shareBlockedReason ? (
+            <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#b45309' }}>{shareBlockedReason}</span>
+          ) : (
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button type="button" className="btn-secondary" onClick={() => handleDispatch(false)}>
+                Log Shared in CRM
+              </button>
+              <button type="button" className="btn-lime" onClick={() => handleDispatch(true)}>
+                Send via {channel} &amp; Log Communication
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </NativeModalDialog>

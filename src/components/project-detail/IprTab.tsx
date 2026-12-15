@@ -39,6 +39,9 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
   const users = industrialStore.getUsers();
   const suppliers = industrialStore.getSuppliers();
   const sysSettings = industrialStore.getSystemSettings();
+  const currentRole = industrialStore.getCurrentRole();
+  const canLogVendorInvoice = ['Director', 'Procurement Officer', 'Project Manager', 'Finance Lead'].includes(currentRole);
+  const canVerifyAndPayIpr = ['Director', 'Finance Lead'].includes(currentRole);
   const projectIprs = industrialStore.getProjectIprs(liveProject.id);
   const budgetSummary = industrialStore.getProjectMultiLevelBudget(liveProject.id);
 
@@ -424,12 +427,12 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                       </span>
                     </td>
                     <td>
-                      {ipr.status === 'Approved' && (
+                      {ipr.status === 'Approved' && canLogVendorInvoice && (
                         <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 10px' }} onClick={() => openProcModal(ipr)}>
                           <Receipt size={12} /> Record Purchase Invoice
                         </button>
                       )}
-                      {ipr.status === 'Procured - Invoice Pending Verification' && (
+                      {ipr.status === 'Procured - Invoice Pending Verification' && canVerifyAndPayIpr && (
                         <button type="button" className="btn-lime" style={{ fontSize: '11px', padding: '4px 10px' }} onClick={() => openPayModal(ipr)}>
                           <CreditCard size={12} /> Verify & Pay (Finance)
                         </button>
@@ -695,7 +698,7 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
               </div>
               <div>
                 <label htmlFor="fp-amt" className="form-label">Verified Paid Amount (₹) *</label>
-                <input id="fp-amt" required type="number" min={1} className="form-input tabular-nums" value={paidAmount} onChange={e => setPaidAmount(Number(e.target.value))} />
+                <input id="fp-amt" required type="number" min={1} max={payTargetIpr.procurementRecord?.totalInvoiceAmount ?? payTargetIpr.estimatedTotal} className="form-input tabular-nums" value={paidAmount} onChange={e => setPaidAmount(Number(e.target.value))} />
               </div>
               <div>
                 <label htmlFor="fp-rem" className="form-label">Finance Settlement Notes</label>

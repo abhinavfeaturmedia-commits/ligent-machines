@@ -129,7 +129,10 @@ export function verifySameOriginMutation(request: Request): Response | null {
   }
 
   const origin = request.headers.get('origin');
-  const reqUrl = new URL(request.url);
+  const hostHeader = request.headers.get('host');
+  const protoHeader = request.headers.get('x-forwarded-proto') || 'https';
+  const fallbackBase = hostHeader ? `${protoHeader}://${hostHeader}` : 'https://ligent-machines.vercel.app';
+  const reqUrl = new URL(request.url, fallbackBase);
   if (origin && !isAllowedOrigin(origin, reqUrl)) {
     return jsonResponse({ error: 'Untrusted request origin' }, 403);
   }

@@ -23,6 +23,7 @@ import { ApprovalRequest, UserRole } from '../types';
 import { industrialStore } from '../services/store';
 import { filterApprovalsForRole, canRoleAuthorizeApproval } from '../services/rbac';
 import { useToast } from '../components/ui/ToastContext';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 
 interface ApprovalsModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -63,55 +64,30 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
     ? approvals
     : approvals.filter(a => a.status === filter);
 
-  // Segregation of Duties validation
-  // Directorial authority (Director, Admin) can approve all. Originators/Specialists cannot self-approve.
+  // Segregation of Duties validation driven directly by rbac.ts policy + requester guard
   const isSegregationBlocked = (appr: ApprovalRequest): { blocked: boolean; reason?: string } => {
-    if (currentRole === 'Director' || currentRole === 'Admin') {
+    const activeUser = industrialStore.getCurrentUser();
+    if (currentRole === 'Director') {
       return { blocked: false };
     }
 
-    if (currentRole === 'Sales Lead' && (appr.department.includes('Sales') || appr.type === 'Discount & Margin')) {
+    if (
+      activeUser?.name &&
+      appr.requester === activeUser.name
+    ) {
       return {
         blocked: true,
-        reason: 'Segregation of Duties (PRD Sec 4): Sales Leads cannot self-approve customer discounts or low margins. Requires Director sign-off.'
+        reason: 'Segregation of Duties: You cannot approve or reject a request you submitted yourself.'
       };
     }
 
-    if (currentRole === 'Procurement Officer' && (appr.department.includes('Procurement') || appr.type === 'Budget Overrun Lock' || appr.type === 'High-Value PO')) {
+    if (!canRoleAuthorizeApproval(currentRole, appr)) {
       return {
         blocked: true,
-        reason: 'Segregation of Duties (PRD Sec 4): Procurement Officers cannot self-authorize budget overrun locks or high-value POs. Requires Director sign-off.'
-      };
-    }
-
-    if (currentRole === 'Project Manager' && (appr.department.includes('Projects') || appr.type === 'Project Scope Change')) {
-      return {
-        blocked: true,
-        reason: 'Segregation of Duties (PRD Sec 4): Project Managers cannot self-authorize baseline budget increases. Requires Commercial Director sign-off.'
-      };
-    }
-
-    if (appr.type === 'Budget Cap Increase Request') {
-      return {
-        blocked: true,
-        reason: 'Segregation of Duties: Project budget cap expansions strictly require Director sign-off and commercial authorization.'
-      };
-    }
-
-    if (appr.type === 'Cost-Saving Incentive Award') {
-      return {
-        blocked: true,
-        reason: 'Segregation of Duties: Project Cost-Saving Gainsharing Incentives require Directorial sign-off and fund disbursement authorization.'
-      };
-    }
-
-    if (appr.type === 'Material Allocation' || appr.type === 'Project Purchase Request') {
-      if (currentRole === 'Project Manager') {
-        return { blocked: false };
-      }
-      return {
-        blocked: true,
-        reason: 'Segregation of Duties: Project material allocation and purchase authorization require Plant Head / Project Head sign-off.'
+        reason:
+          appr.type === 'Internal Purchase Request (IPR)' && appr.metadata?.requiredApproverRole === 'Director'
+            ? 'Director Escalation Required: IPRs above the PM limit or budget threshold strictly require Managing Director sign-off.'
+            : `Segregation of Duties: Role "${currentRole}" cannot authorize "${appr.type}" requests. Requires Director sign-off.`
       };
     }
 
@@ -120,7 +96,7 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
 
   const handleOpenReview = (appr: ApprovalRequest, type: 'Approved' | 'Rejected') => {
     const sod = isSegregationBlocked(appr);
-    if ((sod.blocked || !canRoleAuthorizeApproval(currentRole, appr)) && type === 'Approved') {
+    if (sod.blocked || !canRoleAuthorizeApproval(currentRole, appr)) {
       showToast(`${sod.reason || 'Requires Director authorization.'}`, 'warning', 'Segregation of Duties');
       return;
     }
@@ -535,18 +511,25 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
       </div>
 
       {/* Review Modal */}
-      {reviewModalAppr && (
-        <div className="modal-backdrop" onClick={() => setReviewModalAppr(null)}>
-          <div className="modal-card" style={{ maxWidth: '540px', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={Boolean(reviewModalAppr)}
+        onClose={() => setReviewModalAppr(null)}
+        ariaLabelledBy="approval-review-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '540px', width: '94vw', padding: 0 }}
+      >
+        {reviewModalAppr && (
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
             <div className="modal-header">
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                <h1 id="approval-review-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
                   {decisionType === 'Approved' ? 'Authorize Governance Approval' : 'Reject Request'}
-                </h2>
+                </h1>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                   Decision will be indelibly stamped in the corporate compliance audit log.
                 </div>
               </div>
+              <button type="button" className="modal-close-btn" aria-label="Close approval review dialog" onClick={() => setReviewModalAppr(null)}>×</button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ fontSize: '13px', color: 'var(--text-secondary)', background: 'var(--bg-canvas)', padding: '12px 14px', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
@@ -570,10 +553,11 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
               </div>
             </div>
             <div className="modal-footer" style={{ marginTop: '10px' }}>
-              <button className="btn-secondary" onClick={() => setReviewModalAppr(null)}>
+              <button type="button" className="btn-secondary" onClick={() => setReviewModalAppr(null)}>
                 Cancel
               </button>
               <button
+                type="button"
                 className={decisionType === 'Approved' ? "btn-lime" : "btn-danger"}
                 onClick={handleConfirmDecision}
               >
@@ -581,8 +565,8 @@ export const ApprovalsModule: React.FC<ApprovalsModuleProps> = ({ onNavigateToTa
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
     </div>
   );
 };

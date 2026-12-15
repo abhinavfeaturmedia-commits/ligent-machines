@@ -22,6 +22,7 @@ export interface BillingTabProps {
   totalBalanceDue: number;
   contractPoValue: number;
   remainingUninvoicedBalance: number;
+  canCreateInvoices?: boolean;
   onOpenCreateInvoice: (preselectedStage?: ProjectStage) => void;
   onOpenRemainingBalanceInvoice: () => void;
   onShareWhatsApp: (inv: CustomerInvoice) => void;
@@ -42,6 +43,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
   totalBalanceDue,
   contractPoValue,
   remainingUninvoicedBalance,
+  canCreateInvoices = true,
   onOpenCreateInvoice,
   onOpenRemainingBalanceInvoice,
   onShareWhatsApp,
@@ -73,14 +75,16 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         </div>
 
         <div className="pdm-actions-row">
-          <button
-            type="button"
-            className="btn-lime pdm-btn-compact"
-            onClick={() => onOpenCreateInvoice()}
-          >
-            <Plus size={13} aria-hidden="true" />
-            <span>Create Invoice</span>
-          </button>
+          {canCreateInvoices && (
+            <button
+              type="button"
+              className="btn-lime pdm-btn-compact"
+              onClick={() => onOpenCreateInvoice()}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>Create Invoice</span>
+            </button>
+          )}
 
           {onNavigateFinance && (
             <button
@@ -126,9 +130,11 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         <article className="pdm-kpi-card is-accent">
           <div className="pdm-kpi-head">
             <span className="eyebrow-pill" style={{ color: '#065f46' }}>Unbilled Balance</span>
-            <button type="button" className="pdm-inline-link" onClick={onOpenRemainingBalanceInvoice}>
-              + Bill
-            </button>
+            {canCreateInvoices && (
+              <button type="button" className="pdm-inline-link" onClick={onOpenRemainingBalanceInvoice}>
+                + Bill
+              </button>
+            )}
           </div>
           <strong className="pdm-kpi-val" style={{ color: '#059669' }}>
             {formatLakhs(remainingUninvoicedBalance, 2)}
@@ -198,15 +204,17 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                 ) : (
                   <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(15, 23, 42, 0.06)' }}>
                     <span>{st.budgetAllocated ? formatLakhs(st.budgetAllocated, 1) : 'Unbilled'}</span>
-                    <button
-                      type="button"
-                      className={isPassed ? 'btn-lime pdm-btn-compact' : 'btn-secondary pdm-btn-compact'}
-                      style={{ padding: '3px 8px', fontSize: '11px' }}
-                      onClick={() => onOpenCreateInvoice(st)}
-                    >
-                      <Plus size={10} aria-hidden="true" />
-                      <span>Bill</span>
-                    </button>
+                    {canCreateInvoices && (
+                      <button
+                        type="button"
+                        className={isPassed ? 'btn-lime pdm-btn-compact' : 'btn-secondary pdm-btn-compact'}
+                        style={{ padding: '3px 8px', fontSize: '11px' }}
+                        onClick={() => onOpenCreateInvoice(st)}
+                      >
+                        <Plus size={10} aria-hidden="true" />
+                        <span>Bill</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -227,14 +235,16 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         {invoices.length === 0 ? (
           <div style={{ padding: '32px 20px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12.5px' }}>
             <p style={{ margin: '0 0 12px' }}>No tax invoices generated for this project yet.</p>
-            <button
-              type="button"
-              className="btn-lime pdm-btn-compact"
-              onClick={() => onOpenCreateInvoice()}
-            >
-              <Plus size={13} aria-hidden="true" />
-              <span>Create First Invoice</span>
-            </button>
+            {canCreateInvoices && (
+              <button
+                type="button"
+                className="btn-lime pdm-btn-compact"
+                onClick={() => onOpenCreateInvoice()}
+              >
+                <Plus size={13} aria-hidden="true" />
+                <span>Create First Invoice</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="table-container" style={{ border: 'none', borderRadius: 0 }}>

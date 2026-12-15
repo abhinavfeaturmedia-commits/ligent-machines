@@ -10,9 +10,10 @@ dist
 .tmp
 *.log
 
-# Non-runtime workspace material, docs, and design references
+# Non-runtime workspace material, docs, tests, and design references
 Alex Hormozi Material
 directives
+tests
 *.md
 scraped_site.html
 ui ux 01.png

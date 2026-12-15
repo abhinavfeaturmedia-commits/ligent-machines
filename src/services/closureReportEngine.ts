@@ -6,8 +6,10 @@ import {
   Project,
   ProjectClosureReport,
   ProjectExpense,
+  PurchaseOrder,
   Quotation,
   ScopeChangeOrder,
+  ThreeWayMatchRecord,
 } from '../types';
 
 function daysBetween(startStr?: string, endStr?: string): number {
@@ -27,6 +29,8 @@ export function buildProjectClosureReport(params: {
   invoices: CustomerInvoice[];
   changeOrders: ScopeChangeOrder[];
   documents: EngineeringDocument[];
+  purchaseOrders?: PurchaseOrder[];
+  threeWayMatches?: ThreeWayMatchRecord[];
   lessonsLearned?: string;
   deviationsSummary?: string;
 }): ProjectClosureReport {
@@ -39,6 +43,8 @@ export function buildProjectClosureReport(params: {
     invoices,
     changeOrders,
     documents,
+    purchaseOrders = [],
+    threeWayMatches = [],
     lessonsLearned,
     deviationsSummary,
   } = params;
@@ -135,6 +141,44 @@ export function buildProjectClosureReport(params: {
     vendorMap.set(vName, entry);
   }
 
+  // Standard Procurement Purchase Orders & 3-Way Match vendor liabilities
+  const projectPurchaseOrders = purchaseOrders.filter(
+    po => po.projectCode === project.code && po.status !== 'Locked: Overrun'
+  );
+  const iprInvoiceRefs = new Set(
+    projectIprs.map(r => r.procurementRecord?.purchaseInvoiceNumber?.trim().toLowerCase()).filter(Boolean)
+  );
+  const projectMatches = threeWayMatches.filter(m => m.projectCode === project.code);
+
+  for (const po of projectPurchaseOrders) {
+    const vName = po.supplierName || 'Vendor';
+    const linkedMatches = projectMatches.filter(m => m.poNumber === po.poNumber);
+    const invoicedMatches = linkedMatches.filter(
+      m => m.supplierInvoiceNumber && !iprInvoiceRefs.has(m.supplierInvoiceNumber.trim().toLowerCase())
+    );
+    const billed = invoicedMatches.length > 0
+      ? invoicedMatches.reduce((s, m) => s + (m.totalBilledAmount || po.totalAmount || 0), 0)
+      : (po.status === 'Completed' || po.status === 'Issued' || po.status === 'Approved'
+          ? po.totalAmount || 0
+          : 0);
+    if (billed <= 0) continue;
+    const paid = invoicedMatches
+      .filter(m => m.status === 'Payment Settled')
+      .reduce((s, m) => s + (m.totalBilledAmount || 0), 0);
+    const entry = vendorMap.get(vName) || {
+      vendorName: vName,
+      totalBilled: 0,
+      totalPaid: 0,
+      pendingLiability: 0,
+      transactionsCount: 0,
+    };
+    entry.totalBilled += billed;
+    entry.totalPaid += paid;
+    entry.pendingLiability += Math.max(0, billed - paid);
+    entry.transactionsCount += 1;
+    vendorMap.set(vName, entry);
+  }
+
   const vendorBreakdown = Array.from(vendorMap.values());
   const vendorPayablesTotal = vendorBreakdown.reduce((s, v) => s + v.totalBilled, 0);
   const vendorPaidTotal = vendorBreakdown.reduce((s, v) => s + v.totalPaid, 0);
@@ -155,26 +199,26 @@ export function buildProjectClosureReport(params: {
     }))
   );
 
-  const timelineAndDelays =
-    planTasks.length > 0
-      ? planTasks.map(t => {
-          const ms = (project.milestones || []).find(m => m.id === t.milestoneId);
-          const lastDelayLog = [...(t.dailyLogs || [])].reverse().find(l => (l.delayDays || 0) > 0 || l.delayReason);
-          const dateDelay =
-            t.actualCompletedDate && t.dueDate ? Math.max(0, daysBetween(t.dueDate, t.actualCompletedDate)) : 0;
-          const loggedDelay = (t.dailyLogs || []).reduce((max, l) => Math.max(max, l.delayDays || 0), 0);
-          return {
-            taskTitle: t.title,
-            milestoneTitle: ms?.title || 'Project Milestone',
-            owner: t.owner,
-            plannedDue: t.dueDate,
-            actualDone: t.actualCompletedDate || t.completedAt?.slice(0, 10),
-            delayDays: Math.max(dateDelay, loggedDelay),
-            delayReason: lastDelayLog?.delayReason || t.blockerReason,
-            status: t.status,
-          };
-        })
-      : stageTasks;
+  const planTimeline = planTasks.map(t => {
+    const ms = (project.milestones || []).find(m => m.id === t.milestoneId);
+    const lastDelayLog = [...(t.dailyLogs || [])].reverse().find(l => (l.delayDays || 0) > 0 || l.delayReason);
+    const dateDelay =
+      t.actualCompletedDate && t.dueDate ? Math.max(0, daysBetween(t.dueDate, t.actualCompletedDate)) : 0;
+    const loggedDelay = (t.dailyLogs || []).reduce((max, l) => Math.max(max, l.delayDays || 0), 0);
+    return {
+      taskTitle: t.title,
+      milestoneTitle: ms?.title || 'Project Milestone',
+      owner: t.owner,
+      plannedDue: t.dueDate,
+      actualDone: t.actualCompletedDate || t.completedAt?.slice(0, 10),
+      delayDays: Math.max(dateDelay, loggedDelay),
+      delayReason: lastDelayLog?.delayReason || t.blockerReason,
+      status: t.status,
+    };
+  });
+  const planTitleKeys = new Set(planTimeline.map(p => p.taskTitle.trim().toLowerCase()));
+  const extraStageTasks = stageTasks.filter(st => !planTitleKeys.has(st.taskTitle.trim().toLowerCase()));
+  const timelineAndDelays = planTimeline.length > 0 ? [...planTimeline, ...extraStageTasks] : stageTasks;
 
   const totalTasks = timelineAndDelays.length;
   const completedTasks = timelineAndDelays.filter(t => t.status === 'Completed').length;

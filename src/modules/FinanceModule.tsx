@@ -33,8 +33,12 @@ import {
 } from 'lucide-react';
 import { CustomerInvoice, Project, CostSavingIncentiveRecord, ThreeWayMatchRecord, NavigationIntent } from '../types';
 import { industrialStore } from '../services/store';
+import { getAllowedSubTabs, getRolePolicy } from '../services/rbac';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
 import { PrintInvoiceModal } from '../components/PrintInvoiceModal';
 import { ProjectDetailModal } from '../components/ProjectDetailModal';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
+import { CrmDatePicker } from '../components/ui/CrmDatePicker';
 import { CrmCalendarView, CrmCalendarEvent } from '../components/ui/CrmCalendarView';
 import { UnifiedIprQueuePanel } from '../components/UnifiedIprQueuePanel';
 import { CustomerInvoiceBuilderModal, CustomerPaymentModal } from '../components/CustomerInvoiceBuilderModal';
@@ -46,6 +50,11 @@ interface FinanceModuleProps {
 }
 
 export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, navIntent, onClearIntent }) => {
+  const [currentRole, setCurrentRole] = useState(industrialStore.getCurrentRole());
+  const allowedSubTabs = getAllowedSubTabs(currentRole, 'finance') || ['budget', 'invoices', 'vendor-iprs', '3-way-match', 'incentives'];
+  const rolePolicy = getRolePolicy(currentRole);
+  const canManageFinance = rolePolicy.capabilities.canManageFinance;
+
   const [activeTab, setActiveTab] = useState<'budget' | 'invoices' | 'vendor-iprs' | '3-way-match' | 'incentives'>('budget');
   const [invoiceFilter, setInvoiceFilter] = useState<'all' | 'overdue' | 'sent' | 'paid'>('all');
   const [invoiceViewMode, setInvoiceViewMode] = useState<'ledger' | 'calendar'>('ledger');
@@ -60,9 +69,20 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<CustomerInvoice | null>(null);
   const [selectedProjectForDetail, setSelectedProjectForDetail] = useState<Project | null>(null);
   const [selectedStageProject, setSelectedStageProject] = useState<Project | null>(null);
+  const [vendorBillTarget, setVendorBillTarget] = useState<ThreeWayMatchRecord | null>(null);
+  const [vbInvNo, setVbInvNo] = useState('');
+  const [vbDate, setVbDate] = useState(new Date().toISOString().split('T')[0]);
+  const [vbQty, setVbQty] = useState(0);
+  const [vbRate, setVbRate] = useState(0);
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
+  const [focusedInvoiceId, setFocusedInvoiceId] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
+      const nextRole = industrialStore.getCurrentRole();
+      const nextAllowed = getAllowedSubTabs(nextRole, 'finance') || ['budget', 'invoices', 'vendor-iprs', '3-way-match', 'incentives'];
+      setCurrentRole(nextRole);
+      setActiveTab(prev => (nextAllowed.includes(prev) ? prev : 'budget'));
       setProjects(industrialStore.getProjects());
       setInvoices(industrialStore.getInvoices());
       setIncentiveRecords(industrialStore.getCostSavingIncentiveRecords());
@@ -73,7 +93,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
 
   useEffect(() => {
     if (!navIntent) return;
-    if (navIntent.subTab === 'budget' || navIntent.subTab === 'invoices' || navIntent.subTab === 'vendor-iprs' || navIntent.subTab === '3-way-match' || navIntent.subTab === 'incentives') {
+    if (
+      (navIntent.subTab === 'budget' || navIntent.subTab === 'invoices' || navIntent.subTab === 'vendor-iprs' || navIntent.subTab === '3-way-match' || navIntent.subTab === 'incentives') &&
+      allowedSubTabs.includes(navIntent.subTab)
+    ) {
       setActiveTab(navIntent.subTab);
     }
     if (navIntent.statusFilter === 'all' || navIntent.statusFilter === 'overdue' || navIntent.statusFilter === 'sent' || navIntent.statusFilter === 'paid') {
@@ -81,18 +104,29 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
     }
     if (navIntent.projectCode) {
       setSelectedProjCode(navIntent.projectCode);
+      setProjectFilter(navIntent.projectCode);
     }
-    if (navIntent.openCreateModal) {
+    if (navIntent.invoiceId) {
+      const targetInv = industrialStore.getInvoices().find(
+        i => i.id === navIntent.invoiceId || i.invoiceNumber === navIntent.invoiceId
+      );
+      if (allowedSubTabs.includes('invoices')) {
+        setActiveTab('invoices');
+      }
+      setInvoiceViewMode('ledger');
+      setInvoiceFilter('all');
+      setFocusedInvoiceId(targetInv?.id || navIntent.invoiceId);
+      if (!navIntent.projectCode) setProjectFilter(null);
+    }
+    if (navIntent.openCreateModal && canManageFinance) {
       setActiveTab('invoices');
       setIsNewInvoiceOpen(true);
     }
     onClearIntent?.();
-  }, [navIntent]);
+  }, [navIntent, allowedSubTabs, canManageFinance]);
 
   // New Invoice Form state
-  const [selectedProjCode, setSelectedProjCode] = useState('LGT-FAB-2026-018');
-  const [milestoneTitle, setMilestoneTitle] = useState('NDT Weld Inspection & Heat Treatment Stage');
-  const [invoiceAmount, setInvoiceAmount] = useState(1250000);
+  const [selectedProjCode, setSelectedProjCode] = useState(projects[0]?.code || '');
 
   const handleRecordPayment = (inv: CustomerInvoice) => {
     setPaymentModalInvoice(inv);
@@ -177,107 +211,115 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
     document.body.removeChild(link);
   };
 
-  const handleCreateInvoice = () => {
-    const proj = projects.find(p => p.code === selectedProjCode);
-    const tax = invoiceAmount * 0.18;
-    const total = invoiceAmount + tax;
-
-    const newInv: CustomerInvoice = {
-      id: `inv-${Date.now()}`,
-      invoiceNumber: `LGT-INV-2026-${String(Math.floor(Math.random() * 900) + 100)}`,
-      projectId: proj ? proj.id : 'proj-1',
-      projectCode: selectedProjCode,
-      vertical: proj?.vertical,
-      customerName: proj ? proj.customerName : 'Tata Projects Ltd.',
-      milestoneTitle,
-      amount: invoiceAmount,
-      taxAmount: tax,
-      totalAmount: total,
-      issueDate: new Date().toISOString().split('T')[0],
-      dueDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      status: 'Sent',
-      amountPaid: 0,
-      balanceDue: total
-    };
-
-    industrialStore.addInvoice(newInv);
-    setInvoices(industrialStore.getInvoices());
-    setIsNewInvoiceOpen(false);
-  };
-
   // 3-Way Match: Approve for Payment (persisted in store)
   const handleApproveMatch = (recordId: string) => {
-    industrialStore.approveThreeWayMatchPayment(recordId);
+    const res = industrialStore.approveThreeWayMatchPayment(recordId);
     setThreeWayMatches(industrialStore.getThreeWayMatches());
+    setFinanceToast(res.message);
   };
 
   // 3-Way Match: Apply Credit Note to fix discrepancy (persisted in store)
   const handleApplyCreditNote = (recordId: string) => {
-    industrialStore.applyThreeWayCreditNote(recordId);
+    const res = industrialStore.applyThreeWayCreditNote(recordId);
     setThreeWayMatches(industrialStore.getThreeWayMatches());
+    setFinanceToast(res.message);
   };
 
-  // Portfolio aggregation metrics
+  const openVendorBillModal = (record: ThreeWayMatchRecord) => {
+    setVendorBillTarget(record);
+    setVbInvNo(record.supplierInvoiceNumber || '');
+    setVbDate(record.supplierBillDate || new Date().toISOString().split('T')[0]);
+    setVbQty(record.invoiceBilledQty);
+    setVbRate(record.invoiceBilledRate || record.poRate);
+  };
+
+  const handleSaveVendorBill = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vendorBillTarget) return;
+    const res = industrialStore.recordVendorBillForThreeWayMatch(vendorBillTarget.id, {
+      supplierInvoiceNumber: vbInvNo,
+      supplierBillDate: vbDate,
+      invoiceBilledQty: Number(vbQty),
+      invoiceBilledRate: Number(vbRate)
+    });
+    setThreeWayMatches(industrialStore.getThreeWayMatches());
+    setFinanceToast(res.message);
+    if (res.success) {
+      setVendorBillTarget(null);
+    }
+  };
+
+  // Portfolio aggregation metrics (exclude Proforma & Converted PIs from statutory receivables)
   const totalApprovedBudget = projects.reduce((sum, p) => sum + p.budgetApproved, 0);
   const totalActualCost = projects.reduce((sum, p) => sum + p.actualCost, 0);
   const totalCommittedCost = projects.reduce((sum, p) => sum + p.committedCost, 0);
-  const totalReceivablesDue = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
+  const totalReceivablesDue = invoices.filter(isStatutoryTaxInvoice).reduce((sum, inv) => sum + inv.balanceDue, 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Apple Toolbar Switcher & Action */}
       <div className="apple-toolbar">
         <div className="apple-segmented-group" role="tablist" aria-label="Finance sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'budget'}
-            className={`apple-segmented-item ${activeTab === 'budget' ? 'active' : ''}`}
-            onClick={() => setActiveTab('budget')}
-          >
-            <Scale size={13} style={{ marginRight: '6px' }} />
-            <span>Job Budgets</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'invoices'}
-            className={`apple-segmented-item ${activeTab === 'invoices' ? 'active' : ''}`}
-            onClick={() => setActiveTab('invoices')}
-          >
-            <Receipt size={13} style={{ marginRight: '6px' }} />
-            <span>Customer Bills ({invoices.length})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === '3-way-match'}
-            className={`apple-segmented-item ${activeTab === '3-way-match' ? 'active' : ''}`}
-            onClick={() => setActiveTab('3-way-match')}
-          >
-            <ShieldCheck size={13} style={{ marginRight: '6px' }} />
-            <span>Check Supplier Bills</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'vendor-iprs'}
-            className={`apple-segmented-item ${activeTab === 'vendor-iprs' ? 'active' : ''}`}
-            onClick={() => setActiveTab('vendor-iprs')}
-          >
-            <Receipt size={13} style={{ marginRight: '6px' }} />
-            <span>Supplier Bills to Pay ({industrialStore.getIprs().filter(r => r.status === 'Procured - Invoice Pending Verification').length})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'incentives'}
-            className={`apple-segmented-item ${activeTab === 'incentives' ? 'active' : ''}`}
-            onClick={() => setActiveTab('incentives')}
-          >
-            <Award size={13} style={{ marginRight: '6px' }} />
-            <span>Team Savings Bonus ({incentiveRecords.length})</span>
-          </button>
+          {allowedSubTabs.includes('budget') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'budget'}
+              className={`apple-segmented-item ${activeTab === 'budget' ? 'active' : ''}`}
+              onClick={() => setActiveTab('budget')}
+            >
+              <Scale size={13} style={{ marginRight: '6px' }} />
+              <span>Job Budgets</span>
+            </button>
+          )}
+          {allowedSubTabs.includes('invoices') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'invoices'}
+              className={`apple-segmented-item ${activeTab === 'invoices' ? 'active' : ''}`}
+              onClick={() => setActiveTab('invoices')}
+            >
+              <Receipt size={13} style={{ marginRight: '6px' }} />
+              <span>Customer Bills ({invoices.length})</span>
+            </button>
+          )}
+          {allowedSubTabs.includes('3-way-match') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === '3-way-match'}
+              className={`apple-segmented-item ${activeTab === '3-way-match' ? 'active' : ''}`}
+              onClick={() => setActiveTab('3-way-match')}
+            >
+              <ShieldCheck size={13} style={{ marginRight: '6px' }} />
+              <span>Check Supplier Bills</span>
+            </button>
+          )}
+          {allowedSubTabs.includes('vendor-iprs') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'vendor-iprs'}
+              className={`apple-segmented-item ${activeTab === 'vendor-iprs' ? 'active' : ''}`}
+              onClick={() => setActiveTab('vendor-iprs')}
+            >
+              <Receipt size={13} style={{ marginRight: '6px' }} />
+              <span>Supplier Bills to Pay ({industrialStore.getIprs().filter(r => r.status === 'Procured - Invoice Pending Verification').length})</span>
+            </button>
+          )}
+          {allowedSubTabs.includes('incentives') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'incentives'}
+              className={`apple-segmented-item ${activeTab === 'incentives' ? 'active' : ''}`}
+              onClick={() => setActiveTab('incentives')}
+            >
+              <Award size={13} style={{ marginRight: '6px' }} />
+              <span>Team Savings Bonus ({incentiveRecords.length})</span>
+            </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -292,7 +334,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
               <span>Financial Report</span>
             </button>
           )}
-          {activeTab === 'invoices' && (
+          {activeTab === 'invoices' && canManageFinance && (
             <button type="button" className="btn-lime" style={{ padding: '8px 16px', fontSize: '12.5px', borderRadius: '10px' }} onClick={() => setIsNewInvoiceOpen(true)}>
               <Plus size={14} />
               <span>New Customer Bill</span>
@@ -410,10 +452,22 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                 Complies with PRD Section 7: Separate tracking for Incurred Actuals, Open PO Commitments, and Forecast at Completion.
               </div>
             </div>
-            <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={exportBudgetCSV}>
-              <Download size={14} />
-              <span>Export CSV</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {projectFilter && (
+                <button
+                  type="button"
+                  className="apple-filter-pill active"
+                  onClick={() => setProjectFilter(null)}
+                  title="Clear project filter and show all projects"
+                >
+                  <span>Project: {projectFilter} ×</span>
+                </button>
+              )}
+              <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={exportBudgetCSV}>
+                <Download size={14} />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="table-container">
@@ -431,10 +485,12 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                 </tr>
               </thead>
               <tbody>
-                {projects.map(p => {
+                {projects
+                  .filter(p => !projectFilter || p.code === projectFilter || p.id === projectFilter)
+                  .map(p => {
                   const totalSpentAndCommitted = p.actualCost + p.committedCost;
                   const availableBudget = p.budgetApproved - totalSpentAndCommitted;
-                  const utilization = Number(((totalSpentAndCommitted / p.budgetApproved) * 100).toFixed(1));
+                  const utilization = p.budgetApproved > 0 ? Number(((totalSpentAndCommitted / p.budgetApproved) * 100).toFixed(1)) : 0;
                   const isOver = utilization > 100;
 
                   return (
@@ -668,6 +724,26 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
               >
                 Settled Paid ({invoices.filter(i => i.status === 'Paid').length})
               </button>
+              {projectFilter && (
+                <button
+                  type="button"
+                  className="apple-filter-pill active"
+                  onClick={() => setProjectFilter(null)}
+                  title="Clear project filter"
+                >
+                  Project: {projectFilter} ×
+                </button>
+              )}
+              {focusedInvoiceId && (
+                <button
+                  type="button"
+                  className="apple-filter-pill active"
+                  onClick={() => setFocusedInvoiceId(null)}
+                  title="Show all customer invoices"
+                >
+                  Focused Invoice ×
+                </button>
+              )}
             </div>
 
             <div className="apple-segmented-group">
@@ -728,12 +804,14 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
               </thead>
               <tbody>
                 {invoices.filter(inv => {
+                  if (projectFilter && inv.projectCode !== projectFilter) return false;
+                  if (focusedInvoiceId && inv.id !== focusedInvoiceId && inv.invoiceNumber !== focusedInvoiceId) return false;
                   if (invoiceFilter === 'overdue') return inv.status === 'Overdue';
                   if (invoiceFilter === 'sent') return inv.status === 'Sent' || inv.status === 'Partially Paid';
                   if (invoiceFilter === 'paid') return inv.status === 'Paid';
                   return true;
                 }).map(inv => (
-                  <tr key={inv.id}>
+                  <tr key={inv.id} style={focusedInvoiceId && (inv.id === focusedInvoiceId || inv.invoiceNumber === focusedInvoiceId) ? { background: 'rgba(16, 185, 129, 0.06)' } : undefined}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '12.5px', color: 'var(--color-emerald)' }}>
@@ -746,14 +824,22 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                       <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
                         {inv.projectCode} {inv.poNumber ? `· PO ${inv.poNumber}` : ''}
                       </div>
-                      {inv.irn ? (
-                        <div style={{ fontSize: '10.5px', color: '#16a34a', marginTop: '3px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                          <span>✓ IRN Registered</span>
-                          {inv.ewbNumber && <span>• 🚛 EWB</span>}
-                        </div>
+                      {isStatutoryTaxInvoice(inv) ? (
+                        inv.irn ? (
+                          <div style={{ fontSize: '10.5px', color: '#16a34a', marginTop: '3px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
+                            <span>✓ IRN Registered</span>
+                            {inv.ewbNumber && <span>• 🚛 EWB</span>}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: '10px', color: '#d97706', marginTop: '3px', fontWeight: 600 }}>
+                            ⚡ Pending E-Invoice
+                          </div>
+                        )
                       ) : (
-                        <div style={{ fontSize: '10px', color: '#d97706', marginTop: '3px', fontWeight: 600 }}>
-                          ⚡ Pending E-Invoice
+                        <div style={{ fontSize: '10px', color: '#64748b', marginTop: '3px', fontWeight: 600 }}>
+                          {inv.status === 'Converted'
+                            ? `Converted → ${inv.convertedToTaxInvNumber || 'Tax Inv'}`
+                            : 'Proforma Estimate (Excluded from GST/Revenue)'}
                         </div>
                       )}
                     </td>
@@ -777,24 +863,27 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                     <td>
                       <span className={`status-pill ${
                         inv.status === 'Paid' ? 'completed' :
-                        inv.status === 'Overdue' ? 'alert' : 'pending'
+                        inv.status === 'Overdue' ? 'alert' :
+                        inv.status === 'Converted' ? 'info' : 'pending'
                       }`}>
                         {inv.status}
                       </span>
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
-                        <button
-                          className="btn-secondary"
-                          style={{ padding: '5px 8px', fontSize: '11px' }}
-                          title={inv.irn ? 'View Registered E-Invoice & E-Way Bill' : 'Generate Statutory E-Invoice & E-Way Bill'}
-                          onClick={() => {
-                            if (onNavigateToTab) onNavigateToTab({ tab: 'einvoice', invoiceId: inv.id });
-                          }}
-                        >
-                          <Truck size={12} />
-                          <span>{inv.irn ? 'E-Inv ✓' : 'Gen E-Inv'}</span>
-                        </button>
+                        {isStatutoryTaxInvoice(inv) && (
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '5px 8px', fontSize: '11px' }}
+                            title={inv.irn ? 'View Registered E-Invoice & E-Way Bill' : 'Generate Statutory E-Invoice & E-Way Bill'}
+                            onClick={() => {
+                              if (onNavigateToTab) onNavigateToTab({ tab: 'einvoice', invoiceId: inv.id });
+                            }}
+                          >
+                            <Truck size={12} />
+                            <span>{inv.irn ? 'E-Inv ✓' : 'Gen E-Inv'}</span>
+                          </button>
+                        )}
                         <button
                           className="btn-secondary"
                           style={{ padding: '5px 10px', fontSize: '11.5px' }}
@@ -807,7 +896,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                           <Printer size={12} />
                           <span>PDF</span>
                         </button>
-                        {inv.invoiceType === 'Proforma Invoice' && (
+                        {inv.invoiceType === 'Proforma Invoice' && inv.status !== 'Converted' && (
                           <button
                             type="button"
                             className="btn-secondary"
@@ -822,7 +911,9 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                             PI → Tax
                           </button>
                         )}
-                        {inv.status !== 'Paid' ? (
+                        {inv.status === 'Converted' ? (
+                          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Converted</span>
+                        ) : inv.status !== 'Paid' ? (
                           <button
                             className="btn-lime"
                             style={{ padding: '5px 10px', fontSize: '11.5px' }}
@@ -923,10 +1014,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                         {record.poNumber}
                       </div>
                       <div style={{ fontSize: '12.5px', marginTop: '6px', color: 'var(--text-primary)' }}>
-                        Ordered: <strong>{record.poQty} MT</strong>
+                        Ordered: <strong>{record.poQty} {record.uom || 'Nos'}</strong>
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-                        Agreed Rate: ₹{record.poRate.toLocaleString('en-IN')}/MT
+                        Agreed Rate: ₹{record.poRate.toLocaleString('en-IN')}/{record.uom || 'Nos'}
                       </div>
                     </div>
 
@@ -944,10 +1035,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                         {record.grnNumber}
                       </div>
                       <div style={{ fontSize: '12.5px', marginTop: '6px', color: 'var(--text-primary)' }}>
-                        Accepted: <strong style={{ color: 'var(--color-emerald)' }}>{record.grnAcceptedQty} MT</strong>
+                        Accepted: <strong style={{ color: 'var(--color-emerald)' }}>{record.grnAcceptedQty} {record.uom || 'Nos'}</strong>
                       </div>
                       <div style={{ fontSize: '11.5px', color: record.grnRejectedQty > 0 ? 'var(--color-red)' : 'var(--text-tertiary)', marginTop: '2px', fontWeight: record.grnRejectedQty > 0 ? 600 : 400 }}>
-                        Rejected: {record.grnRejectedQty} MT {record.grnRejectedQty > 0 ? '(Surface defect)' : ''}
+                        Rejected: {record.grnRejectedQty} {record.uom || 'Nos'} {record.grnRejectedQty > 0 ? '— Discrepancy flagged in QC' : ''}
                       </div>
                     </div>
 
@@ -960,10 +1051,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                         {record.supplierInvoiceNumber}
                       </div>
                       <div style={{ fontSize: '12.5px', marginTop: '6px', color: 'var(--text-primary)' }}>
-                        Billed Qty: <strong style={{ color: record.varianceQty > 0 ? 'var(--color-red)' : 'var(--text-primary)' }}>{record.invoiceBilledQty} MT</strong>
+                        Billed Qty: <strong style={{ color: record.varianceQty !== 0 ? 'var(--color-red)' : 'var(--text-primary)' }}>{record.invoiceBilledQty} {record.uom || 'Nos'}</strong>
                       </div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-                        Billed Rate: ₹{record.invoiceBilledRate.toLocaleString('en-IN')}/MT
+                      <div style={{ fontSize: '11.5px', color: record.varianceRate !== 0 ? 'var(--color-red)' : 'var(--text-secondary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                        Billed Rate: ₹{record.invoiceBilledRate.toLocaleString('en-IN')}/{record.uom || 'Nos'}
                       </div>
                     </div>
                   </div>
@@ -984,16 +1075,24 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
                   )}
 
                   {/* Action Buttons */}
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '4px' }}>
-                    {isDiscrepant && (
-                      <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={() => handleApplyCreditNote(record.id)}>
-                        <Scale size={14} />
-                        <span>Apply Vendor Credit Note for {record.varianceQty} MT</span>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '10px', paddingTop: '4px' }}>
+                    {!isSettled && ['Director', 'Finance Lead', 'Procurement Officer'].includes(currentRole) && (
+                      <button type="button" className="btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={() => openVendorBillModal(record)}>
+                        <Receipt size={14} />
+                        <span>Log / Edit Vendor Bill</span>
                       </button>
                     )}
 
-                    {!isSettled && (
+                    {isDiscrepant && canManageFinance && (
+                      <button type="button" className="btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={() => handleApplyCreditNote(record.id)}>
+                        <Scale size={14} />
+                        <span>Apply Vendor Credit Note ({Math.abs(record.varianceQty)} {record.uom || 'Nos'})</span>
+                      </button>
+                    )}
+
+                    {!isSettled && canManageFinance && (
                       <button
+                        type="button"
                         className={isDiscrepant ? "btn-secondary" : "btn-lime"}
                         disabled={isDiscrepant}
                         style={{ opacity: isDiscrepant ? 0.6 : 1, padding: '8px 14px', fontSize: '12.5px' }}
@@ -1208,6 +1307,59 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({ onNavigateToTab, n
           onNavigateToTab={onNavigateToTab}
         />
       )}
+
+      {/* 3-Way Match Vendor Tax Invoice Log Modal */}
+      <NativeModalDialog open={Boolean(vendorBillTarget)} onClose={() => setVendorBillTarget(null)} ariaLabelledBy="vb-modal-title" style={{ maxWidth: '500px', width: '94vw', padding: 0 }}>
+        {vendorBillTarget && (
+          <form onSubmit={handleSaveVendorBill} style={{ display: 'flex', flexDirection: 'column' }}>
+            <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+              <div>
+                <h1 id="vb-modal-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
+                  Log Vendor Tax Invoice — {vendorBillTarget.poNumber}
+                </h1>
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#64748b' }}>
+                  {vendorBillTarget.itemName} · GRN Accepted: {vendorBillTarget.grnAcceptedQty} {vendorBillTarget.uom || 'Nos'} @ PO Rate ₹{vendorBillTarget.poRate.toLocaleString('en-IN')}
+                </p>
+              </div>
+              <button type="button" className="modal-close-btn" aria-label="Close vendor bill dialog" onClick={() => setVendorBillTarget(null)}>×</button>
+            </div>
+            <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '10px' }}>
+                <div>
+                  <label htmlFor="vb-invno" className="form-label">Vendor Invoice No. *</label>
+                  <input id="vb-invno" required className="form-input" value={vbInvNo} onChange={e => setVbInvNo(e.target.value)} />
+                </div>
+                <div>
+                  <label htmlFor="vb-date" className="form-label">Invoice Date *</label>
+                  <CrmDatePicker id="vb-date" required align="end" value={vbDate} onChange={setVbDate} />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label htmlFor="vb-qty" className="form-label">Billed Qty ({vendorBillTarget.uom || 'Nos'}) *</label>
+                  <input id="vb-qty" required type="number" min={0} step="any" className="form-input tabular-nums" value={vbQty} onChange={e => setVbQty(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label htmlFor="vb-rate" className="form-label">Billed Unit Rate (₹) *</label>
+                  <input id="vb-rate" required type="number" min={1} step="any" className="form-input tabular-nums" value={vbRate} onChange={e => setVbRate(Number(e.target.value))} />
+                </div>
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', background: 'var(--bg-canvas)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                Computed Bill Total: <strong className="tabular-nums">₹{((Number(vbQty) || 0) * (Number(vbRate) || 0)).toLocaleString('en-IN')}</strong>
+                {(Number(vbQty) !== vendorBillTarget.grnAcceptedQty || Number(vbRate) !== vendorBillTarget.poRate) && (
+                  <div style={{ color: '#dc2626', marginTop: '4px', fontWeight: 600 }}>
+                    Warning: Billed qty or rate differs from GRN/PO — saving will flag this record on Discrepancy Hold until reconciled.
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" className="btn-secondary" onClick={() => setVendorBillTarget(null)}>Cancel</button>
+              <button type="submit" className="btn-lime">Save &amp; Run 3-Way Match</button>
+            </div>
+          </form>
+        )}
+      </NativeModalDialog>
     </div>
   );
 };

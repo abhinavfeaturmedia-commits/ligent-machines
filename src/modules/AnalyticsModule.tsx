@@ -32,17 +32,19 @@ import { industrialStore } from '../services/store';
 import {
   AnalyticsTimeframe,
   BusinessScope,
-  ExecutiveAnalyticsData
+  ExecutiveAnalyticsData,
+  NavigationIntent
 } from '../types';
 import { NavTab } from '../components/Sidebar';
 
 interface AnalyticsModuleProps {
-  onNavigateToTab: (tab: NavTab) => void;
+  onNavigateToTab: (tab: NavTab | NavigationIntent) => void;
 }
 
 export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTab }) => {
   const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>('fy');
   const [selectedScope, setSelectedScope] = useState<BusinessScope>(industrialStore.getBusinessScope());
+  const [incentivePct, setIncentivePct] = useState<number>(industrialStore.getDefaultIncentivePercentage());
   const [hoveredTrajectoryIdx, setHoveredTrajectoryIdx] = useState<number | null>(null);
 
   // What-If Simulator state
@@ -50,22 +52,22 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
   const [simDsoReduction, setSimDsoReduction] = useState<number>(10); // days faster
   const [simWinRateBoost, setSimWinRateBoost] = useState<number>(5.0); // % higher win rate
 
-  // Store data subscription
-  const [analytics, setAnalytics] = useState<ExecutiveAnalyticsData>(() =>
-    industrialStore.getExecutiveAnalytics('fy', industrialStore.getBusinessScope())
-  );
+  // Store data subscription (syncs scope & incentive policy dynamically)
+  const [storeTick, setStoreTick] = useState(0);
 
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
-      setAnalytics(industrialStore.getExecutiveAnalytics(timeframe, selectedScope));
+      setStoreTick(t => t + 1);
+      setSelectedScope(industrialStore.getBusinessScope());
+      setIncentivePct(industrialStore.getDefaultIncentivePercentage());
     });
     return unsub;
-  }, [timeframe, selectedScope]);
+  }, []);
 
-  // Update on timeframe or scope change
-  useEffect(() => {
-    setAnalytics(industrialStore.getExecutiveAnalytics(timeframe, selectedScope));
-  }, [timeframe, selectedScope]);
+  const analytics: ExecutiveAnalyticsData = useMemo(
+    () => industrialStore.getExecutiveAnalytics(timeframe, selectedScope),
+    [timeframe, selectedScope, storeTick]
+  );
 
   const kpis = analytics.kpis;
   const trajectory = analytics.trajectory;
@@ -142,7 +144,11 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
             </span>
             <select
               value={selectedScope}
-              onChange={(e) => setSelectedScope(e.target.value as BusinessScope)}
+              onChange={(e) => {
+                const next = e.target.value as BusinessScope;
+                setSelectedScope(next);
+                industrialStore.setBusinessScope(next);
+              }}
               className="card-dropdown-select"
               aria-label="Filter analytics by business scope"
               style={{
@@ -221,9 +227,9 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
                 Realized Revenue
               </span>
             </div>
-            <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', background: '#ecfdf5', padding: '2px 6px', borderRadius: '9999px', display: 'flex', alignItems: 'center', gap: '2px' }}>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: kpis.revenueGrowthYoY >= 0 ? '#059669' : '#dc2626', background: kpis.revenueGrowthYoY >= 0 ? '#ecfdf5' : '#fef2f2', padding: '2px 6px', borderRadius: '9999px', display: 'flex', alignItems: 'center', gap: '2px' }}>
               <ArrowUpRight size={11} />
-              +{kpis.revenueGrowthYoY}%
+              {kpis.revenueGrowthYoY > 0 ? `+${kpis.revenueGrowthYoY}%` : `${kpis.revenueGrowthYoY}%`}
             </span>
           </div>
           <div>
@@ -256,7 +262,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
               ₹{(kpis.netProfit / 100000).toFixed(1)}L
             </div>
             <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {kpis.marginDeltaVsTarget >= 0 ? `+${kpis.marginDeltaVsTarget}%` : `${kpis.marginDeltaVsTarget}%`} vs 25% target hurdle
+              {kpis.marginDeltaVsTarget >= 0 ? `+${kpis.marginDeltaVsTarget}%` : `${kpis.marginDeltaVsTarget}%`} vs {analytics.targetMargin ?? 20}% target hurdle
             </div>
           </div>
         </div>
@@ -297,8 +303,8 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
                 Liquid Buffer
               </span>
             </div>
-            <span style={{ fontSize: '10px', fontWeight: 700, color: '#b45309', background: '#fffbeb', padding: '2px 6px', borderRadius: '9999px' }}>
-              Safe
+            <span style={{ fontSize: '10px', fontWeight: 700, color: kpis.cashBalance >= 0 ? '#b45309' : '#dc2626', background: kpis.cashBalance >= 0 ? '#fffbeb' : '#fef2f2', padding: '2px 6px', borderRadius: '9999px' }}>
+              {kpis.cashBalance > 0 ? 'Positive' : kpis.cashBalance < 0 ? 'Deficit' : 'Neutral'}
             </span>
           </div>
           <div>
@@ -306,7 +312,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
               ₹{(kpis.cashBalance / 10000000).toFixed(2)} Cr
             </div>
             <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              6.5 Months operational runway
+              Collections minus PO &amp; site spend
             </div>
           </div>
         </div>
@@ -322,8 +328,8 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
                 Avg. Payment Wait
               </span>
             </div>
-            <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', background: '#ecfdf5', padding: '2px 6px', borderRadius: '9999px' }}>
-              Healthy
+            <span style={{ fontSize: '10px', fontWeight: 700, color: kpis.dsoHealth === 'Critical' || kpis.dsoHealth === 'Attention' ? '#b45309' : '#059669', background: kpis.dsoHealth === 'Critical' || kpis.dsoHealth === 'Attention' ? '#fffbeb' : '#ecfdf5', padding: '2px 6px', borderRadius: '9999px' }}>
+              {kpis.dsoHealth}
             </span>
           </div>
           <div>
@@ -362,11 +368,11 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
                 Gainsharing & Value-Engineering Performance (USP)
               </span>
               <span style={{ fontSize: '10.5px', fontWeight: 600, background: '#ecfdf5', color: '#047857', padding: '2px 7px', borderRadius: '9999px', border: '1px solid rgba(5, 150, 105, 0.2)' }}>
-                Director Incentive Policy (20%)
+                Director Incentive Policy ({incentivePct}%)
               </span>
             </div>
             <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Cumulative Cost Savings: <strong style={{ color: '#059669' }}>₹{(kpis.totalCostSavingsAchieved || 50000).toLocaleString('en-IN')}</strong> • Team Incentives: <strong style={{ color: '#047857' }}>₹{(kpis.totalIncentivesDisbursed || 10000).toLocaleString('en-IN')}</strong> • Net Company Retained: <strong style={{ color: '#0284c7' }}>+₹{(kpis.netRetainedSavings || 40000).toLocaleString('en-IN')}</strong>
+              Cumulative Cost Savings: <strong style={{ color: '#059669' }}>₹{(kpis.totalCostSavingsAchieved || 0).toLocaleString('en-IN')}</strong> • Team Incentives: <strong style={{ color: '#047857' }}>₹{(kpis.totalIncentivesDisbursed || 0).toLocaleString('en-IN')}</strong> • Net Company Retained: <strong style={{ color: '#0284c7' }}>+₹{(kpis.netRetainedSavings || 0).toLocaleString('en-IN')}</strong>
             </div>
           </div>
         </div>
@@ -374,7 +380,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
         <button
           className="btn-lime"
           style={{ fontSize: '11.5px', padding: '6px 14px', borderRadius: '9999px', display: 'flex', alignItems: 'center', gap: '5px' }}
-          onClick={() => onNavigateToTab('finance')}
+          onClick={() => onNavigateToTab({ tab: 'finance', subTab: 'incentives' })}
         >
           <span>Open Gainsharing Ledger</span>
           <ArrowRight size={13} />
@@ -515,7 +521,9 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid rgba(15,23,42,0.06)', paddingTop: '10px', marginTop: '6px' }}>
             <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-              Projected Q4 trajectory outperforming baseline budget by <strong>+12.4%</strong>.
+              {kpis.totalInvoicedRevenue > 0
+                ? <>Rolling 6-month realized margin: <strong>{kpis.netMarginPercent}%</strong> against {analytics.targetMargin ?? 20}% floor.</>
+                : 'No realized billings in selected period yet.'}
             </span>
             <button
               onClick={() => onNavigateToTab('finance')}
@@ -578,8 +586,10 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
 
           <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(15,23,42,0.06)', marginTop: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Average Sales Velocity</div>
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>18.5 Days (Lead to PO)</div>
+              <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Lead-to-Order Yield</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                {funnel[3]?.count || 0} POs won from {funnel[0]?.count || 0} leads
+              </div>
             </div>
             <button
               onClick={() => onNavigateToTab('commercial')}
@@ -728,7 +738,11 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
 
           {/* Client List */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-            {topClients.slice(0, 5).map((client, idx) => (
+            {topClients.length === 0 ? (
+              <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: '8px' }}>
+                No invoiced client revenue recorded in this scope and timeframe yet.
+              </div>
+            ) : topClients.slice(0, 5).map((client, idx) => (
               <div
                 key={idx}
                 style={{
@@ -800,7 +814,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
           </div>
 
           <div style={{ marginTop: '12px', padding: '7px 10px', borderRadius: '8px', background: 'rgba(16,185,129,0.06)', fontSize: '11px', color: '#065f46', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span>Top 3 accounts account for <strong>76.2%</strong> of total volume.</span>
+            <span>Top 3 accounts account for <strong>{analytics.topClientsSharePercent ?? 0}%</strong> of total volume.</span>
             <button
               onClick={() => onNavigateToTab('master-data')}
               style={{ background: 'none', border: 'none', color: '#047857', fontWeight: 600, cursor: 'pointer', fontSize: '11px' }}
@@ -848,7 +862,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11.5px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: '1px solid rgba(15,23,42,0.05)' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Quotes Below 20% Target:</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Quotes Below {analytics.targetMargin ?? 20}% Target:</span>
                 <span style={{ fontWeight: 600, color: '#d97706' }}>{marginLeakage.lowMarginQuotesCount} quotes flagged</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: '1px solid rgba(15,23,42,0.05)' }}>
@@ -904,10 +918,10 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
             </p>
 
             {/* Apple Screen Time / Storage Capsule Bar */}
-            <div style={{ display: 'flex', height: '8px', borderRadius: '9999px', overflow: 'hidden', gap: '2px', marginBottom: '10px' }}>
-              <div style={{ width: `${(receivablesAging.currentUnder30Days / receivablesAging.totalReceivables) * 100}%`, background: '#10b981' }} title="0-30 Days Current" />
-              <div style={{ width: `${(receivablesAging.aging31To60Days / receivablesAging.totalReceivables) * 100}%`, background: '#f59e0b' }} title="31-60 Days Overdue" />
-              <div style={{ width: `${(receivablesAging.overdue60PlusDays / receivablesAging.totalReceivables) * 100}%`, background: '#ef4444' }} title="60+ Days High Risk" />
+            <div style={{ display: 'flex', height: '8px', borderRadius: '9999px', overflow: 'hidden', gap: '2px', marginBottom: '10px', background: '#f1f5f9' }}>
+              <div style={{ width: `${receivablesAging.totalReceivables > 0 ? (receivablesAging.currentUnder30Days / receivablesAging.totalReceivables) * 100 : 0}%`, background: '#10b981' }} title="0-30 Days Current" />
+              <div style={{ width: `${receivablesAging.totalReceivables > 0 ? (receivablesAging.aging31To60Days / receivablesAging.totalReceivables) * 100 : 0}%`, background: '#f59e0b' }} title="31-60 Days Overdue" />
+              <div style={{ width: `${receivablesAging.totalReceivables > 0 ? (receivablesAging.overdue60PlusDays / receivablesAging.totalReceivables) * 100 : 0}%`, background: '#ef4444' }} title="60+ Days High Risk" />
             </div>
 
             {/* Tri-Band Breakdown */}
@@ -919,17 +933,23 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
 
             {/* High-risk Overdue Invoices List */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              {receivablesAging.highRiskInvoices.slice(0, 2).map((inv, idx) => (
-                <div key={idx} style={{ background: '#f8fafc', padding: '6px 8px', borderRadius: '6px', fontSize: '10.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ overflow: 'hidden' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--color-primary-dark)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{inv.customerName}</div>
-                    <div style={{ color: '#64748b', fontSize: '9.5px' }}>{inv.invoiceNumber} • {inv.daysOverdue} days past due</div>
-                  </div>
-                  <div style={{ fontWeight: 700, color: '#dc2626', flexShrink: 0 }}>
-                    ₹{(inv.amount / 100000).toFixed(1)}L
-                  </div>
+              {receivablesAging.highRiskInvoices.length === 0 ? (
+                <div style={{ padding: '10px', textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: '6px' }}>
+                  No overdue customer bills in this scope.
                 </div>
-              ))}
+              ) : (
+                receivablesAging.highRiskInvoices.slice(0, 2).map((inv, idx) => (
+                  <div key={idx} style={{ background: '#f8fafc', padding: '6px 8px', borderRadius: '6px', fontSize: '10.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ overflow: 'hidden' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--color-primary-dark)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{inv.customerName}</div>
+                      <div style={{ color: '#64748b', fontSize: '9.5px' }}>{inv.invoiceNumber} • {inv.daysOverdue} days past due</div>
+                    </div>
+                    <div style={{ fontWeight: 700, color: '#dc2626', flexShrink: 0 }}>
+                      ₹{(inv.amount / 100000).toFixed(1)}L
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
@@ -991,9 +1011,15 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
             </div>
 
             <div style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              • <strong>EN24 Round Bars:</strong> 450 Kg sitting in Bay 2 (₹2.8L)<br />
-              • <strong>Hardox 400 Wear Plates:</strong> 6 Nos in Rack A (₹3.4L)<br />
-              • <strong>Hydraulic Seal Kits:</strong> 12 sets for rigs (₹1.2L)
+              {(analytics.dormantItemsList || []).length === 0 ? (
+                <div style={{ color: 'var(--text-muted)' }}>No unreserved dormant stock lots in this scope.</div>
+              ) : (
+                (analytics.dormantItemsList || []).map((item, idx) => (
+                  <div key={idx}>
+                    • <strong>{item.name}:</strong> {item.qtyLabel} at {item.location} (₹{(item.value / 100000).toFixed(2)}L)
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
@@ -1040,11 +1066,16 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
             </p>
           </div>
           <span className="eyebrow-pill" style={{ background: '#ecfdf5', color: '#065f46' }}>
-            4 HIGH-IMPACT DIRECTIVES
+            {recommendations.length} LIVE DIRECTIVE{recommendations.length === 1 ? '' : 'S'}
           </span>
         </div>
 
-        {/* 4 Cards Grid */}
+        {/* Live Directives Grid */}
+        {recommendations.length === 0 ? (
+          <div style={{ padding: '20px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: '10px' }}>
+            All active metrics are neutral or no transactions logged in this scope yet.
+          </div>
+        ) : (
         <div className="apple-kpi-grid-4">
           {recommendations.map((rec) => {
             const badgeBg =
@@ -1120,6 +1151,7 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({ onNavigateToTa
             );
           })}
         </div>
+        )}
       </div>
 
       {/* 7. Section 5: Interactive "What-If" Sensitivity Simulator (Custom Apple Sliders) */}

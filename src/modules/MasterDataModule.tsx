@@ -27,13 +27,15 @@ import { getAllowedSubTabs } from '../services/rbac';
 import { StaffAccessManager } from '../components/StaffAccessManager';
 import { useToast } from '../components/ui/ToastContext';
 import { extractPanFromGstin, resolveGstStateInfo } from '../utils/documentFormatting';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 
 interface MasterDataModuleProps {
   onNavigateToTab?: (tab: any) => void;
   navIntent?: NavigationIntent | null;
+  onClearIntent?: () => void;
 }
 
-export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateToTab, navIntent }) => {
+export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateToTab, navIntent, onClearIntent }) => {
   const { showToast } = useToast();
   const [currentRole, setCurrentRole] = useState(industrialStore.getCurrentRole());
   const allowedSubTabs = getAllowedSubTabs(currentRole, 'master-data') || ['customers', 'suppliers', 'divisions'];
@@ -42,13 +44,15 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
   );
 
   useEffect(() => {
+    if (!navIntent) return;
     if (
-      (navIntent?.subTab === 'customers' || navIntent?.subTab === 'suppliers' || navIntent?.subTab === 'divisions') &&
+      (navIntent.subTab === 'customers' || navIntent.subTab === 'suppliers' || navIntent.subTab === 'divisions') &&
       allowedSubTabs.includes(navIntent.subTab)
     ) {
       setActiveTab(navIntent.subTab);
     }
-  }, [navIntent, allowedSubTabs]);
+    onClearIntent?.();
+  }, [navIntent, allowedSubTabs, onClearIntent]);
   const [customers, setCustomers] = useState<CustomerRecord[]>(industrialStore.getCustomers());
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>(industrialStore.getSuppliers());
   const [searchQuery, setSearchQuery] = useState('');
@@ -784,19 +788,24 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
       )}
 
       {/* Add / Edit Customer Modal with Duplicate Checker */}
-      {isAddCustomerOpen && (
-        <div className="modal-backdrop" onClick={() => setIsAddCustomerOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '660px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isAddCustomerOpen}
+        onClose={() => setIsAddCustomerOpen(false)}
+        ariaLabelledBy="master-cust-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '660px', width: '95vw', maxHeight: '90vh', padding: 0, overflow: 'hidden' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                <h1 id="master-cust-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
                   {editingCustomerId ? 'Edit Customer Master Record' : 'Register New Customer Master'}
-                </h2>
+                </h1>
                 <span style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>
                   Monitors duplicate company names &amp; GSTINs and stores Buyer/Consignee print defaults
                 </span>
               </div>
-              <button type="button" className="modal-close-btn" onClick={() => setIsAddCustomerOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close customer form" onClick={() => setIsAddCustomerOpen(false)}>×</button>
             </div>
 
             <div className="modal-body">
@@ -943,32 +952,36 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
             </div>
 
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsAddCustomerOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsAddCustomerOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-primary" onClick={handleSaveCustomer}>
+              <button type="button" className="btn-primary" onClick={handleSaveCustomer}>
                 <Building2 size={15} />
                 <span>{editingCustomerId ? 'Update Customer' : 'Save to Master Directory'}</span>
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
 
       {/* Add / Edit Supplier Modal */}
-      {isAddSupplierOpen && (
-        <div className="modal-backdrop" onClick={() => setIsAddSupplierOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isAddSupplierOpen}
+        onClose={() => setIsAddSupplierOpen(false)}
+        ariaLabelledBy="master-sup-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '680px', width: '95vw', maxHeight: '90vh', padding: 0, overflow: 'hidden' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
               <div>
-                <h3 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+                <h1 id="master-sup-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
                   {editingSupplierId ? 'Edit Approved Supplier Record' : 'Register Approved Supplier'}
-                </h3>
+                </h1>
                 <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
                   Stores Vendor Code, Address, GSTIN/State, Payment Terms &amp; Bank details for Purchase Orders.
                 </div>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsAddSupplierOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close supplier form" onClick={() => setIsAddSupplierOpen(false)}>×</button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1150,17 +1163,16 @@ export const MasterDataModule: React.FC<MasterDataModuleProps> = ({ onNavigateTo
             </div>
 
             <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setIsAddSupplierOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setIsAddSupplierOpen(false)}>
                 Cancel
               </button>
-              <button className="btn-primary" onClick={handleSaveSupplier}>
+              <button type="button" className="btn-primary" onClick={handleSaveSupplier}>
                 <Building2 size={15} />
                 <span>{editingSupplierId ? 'Update Supplier' : 'Save Approved Supplier'}</span>
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
     </div>
   );
 };

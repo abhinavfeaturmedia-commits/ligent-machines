@@ -8,6 +8,7 @@ export const config: VercelConfig = {
   fluid: true,
   rewrites: [
     routes.rewrite('/api/auth/(.*)', '/api/auth?__ba_path=$1'),
+    routes.rewrite('/api/ai/extract-rfq', '/api/ai/extract-document'),
     routes.rewrite('/((?!api/).*)', '/index.html'),
   ],
   headers: [

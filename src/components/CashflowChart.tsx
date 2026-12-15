@@ -1,7 +1,7 @@
 // Cashflow & Revenue Multi-Curve Area Chart
 // Apple Health / Financial style smooth spline area chart with interactive tooltip and tabular figures
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { industrialStore } from '../services/store';
 
 interface DataPoint {
@@ -31,7 +31,7 @@ export const CashflowChart: React.FC = () => {
 
   const points: DataPoint[] = cashflowData.points;
 
-  // SVG dimensions
+  // SVG dimensions & cached spline/grid geometry (recomputes only when data or period changes, not on pointer hover)
   const width = 640;
   const height = 230;
   const paddingLeft = 44; // Room for Y-axis currency scale labels
@@ -40,35 +40,51 @@ export const CashflowChart: React.FC = () => {
   const graphWidth = width - paddingLeft - paddingRight;
   const graphHeight = height - paddingY * 2;
 
-  // Adaptive dynamic Y-scale
-  const maxVal = Math.max(...points.map(p => Math.max(p.income, p.expense)));
-  const step = activePeriod === 'fy' ? 3000 : activePeriod === '30d' ? 1000 : 500;
-  const maxY = Math.max(step * 4, Math.ceil((maxVal * 1.15) / step) * step);
-  const gridLevels = [step, step * 2, step * 3, maxY];
+  const {
+    gridLevels,
+    getX,
+    getY,
+    incomeLine,
+    expenseLine,
+    incomeArea,
+    peakPoint,
+  } = useMemo(() => {
+    const safePoints = points.length > 0 ? points : [{ day: '-', income: 0, expense: 0, note: '' }];
+    const maxVal = Math.max(...safePoints.map(p => Math.max(p.income, p.expense)));
+    const step = activePeriod === 'fy' ? 3000 : activePeriod === '30d' ? 1000 : 500;
+    const computedMaxY = Math.max(step * 4, Math.ceil((maxVal * 1.15) / step) * step);
+    const levels = [step, step * 2, step * 3, computedMaxY];
+    const denom = Math.max(1, safePoints.length - 1);
 
-  // Helper to map coordinates
-  const getX = (index: number) => paddingLeft + (index / (points.length - 1)) * graphWidth;
-  const getY = (val: number) => height - paddingY - (val / maxY) * graphHeight;
+    const calcX = (index: number) => paddingLeft + (index / denom) * graphWidth;
+    const calcY = (val: number) => height - paddingY - (val / computedMaxY) * graphHeight;
 
-  // Generate cubic bezier smooth spline path
-  const makeSmoothPath = (getDataVal: (p: DataPoint) => number) => {
-    return points.reduce((acc, point, i, arr) => {
-      const x = getX(i);
-      const y = getY(getDataVal(point));
-      if (i === 0) return `M ${x},${y}`;
-      const prevX = getX(i - 1);
-      const prevY = getY(getDataVal(arr[i - 1]));
-      const controlX1 = prevX + (x - prevX) / 2;
-      const controlX2 = prevX + (x - prevX) / 2;
-      return `${acc} C ${controlX1},${prevY} ${controlX2},${y} ${x},${y}`;
-    }, '');
-  };
+    const makeSmoothPath = (getDataVal: (p: DataPoint) => number) =>
+      safePoints.reduce((acc, point, i, arr) => {
+        const x = calcX(i);
+        const y = calcY(getDataVal(point));
+        if (i === 0) return `M ${x},${y}`;
+        const prevX = calcX(i - 1);
+        const prevY = calcY(getDataVal(arr[i - 1]));
+        const controlX = prevX + (x - prevX) / 2;
+        return `${acc} C ${controlX},${prevY} ${controlX},${y} ${x},${y}`;
+      }, '');
 
-  const incomeLine = makeSmoothPath(p => p.income);
-  const expenseLine = makeSmoothPath(p => p.expense);
+    const inLine = makeSmoothPath(p => p.income);
+    const exLine = makeSmoothPath(p => p.expense);
+    const inArea = `${inLine} L ${calcX(safePoints.length - 1)},${height - paddingY} L ${calcX(0)},${height - paddingY} Z`;
+    const peak = safePoints.reduce((prev, curr) => (curr.income > prev.income ? curr : prev), safePoints[0]);
 
-  // Close area under income curve
-  const incomeArea = `${incomeLine} L ${getX(points.length - 1)},${height - paddingY} L ${getX(0)},${height - paddingY} Z`;
+    return {
+      gridLevels: levels,
+      getX: calcX,
+      getY: calcY,
+      incomeLine: inLine,
+      expenseLine: exLine,
+      incomeArea: inArea,
+      peakPoint: peak,
+    };
+  }, [points, activePeriod, graphWidth, graphHeight]);
 
   // Format currency scale benchmark label
   const formatGridLabel = (val: number) => {
@@ -77,8 +93,6 @@ export const CashflowChart: React.FC = () => {
     return `₹${Math.round(lakhs)}L`;
   };
 
-  // Find peak income milestone point
-  const peakPoint = points.reduce((prev, curr) => (curr.income > prev.income ? curr : prev), points[0]);
   const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
 
   return (
@@ -86,12 +100,17 @@ export const CashflowChart: React.FC = () => {
       {/* Header Row */}
       <div className="card-header-row" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', minInlineSize: 0 }}>
+          {/* Header peak badge */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h2 className="card-title">Money In vs. Money Out</h2>
             <span className="status-pill info" style={{ fontSize: '10px' }}>{cashflowData.scopeLabel}</span>
             <div className="cashflow-peak-pill" title="Highest inflow in this period">
               <span className="peak-dot" />
-              <span>Peak: {formatGridLabel(peakPoint.income)} ({peakPoint.day})</span>
+              <span>
+                {peakPoint && peakPoint.income > 0
+                  ? `Peak: ${formatGridLabel(peakPoint.income)} (${peakPoint.day})`
+                  : 'No inflows in period'}
+              </span>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '3px' }}>
@@ -234,7 +253,7 @@ export const CashflowChart: React.FC = () => {
 
           {/* Magnetic Vertical Tracking Indicator & Glowing Halos */}
           {hoverIndex !== null && (
-            <g style={{ transition: 'all 0.12s ease-out' }}>
+            <g>
               {/* Vertical Guide Line */}
               <line
                 x1={getX(hoverIndex)}
@@ -331,18 +350,15 @@ export const CashflowChart: React.FC = () => {
                   : hoverIndex >= points.length - 2
                   ? 'translateX(-88%)'
                   : 'translateX(-50%)',
-              background: 'rgba(255, 255, 255, 0.94)',
-              backdropFilter: 'blur(16px)',
-              WebkitBackdropFilter: 'blur(16px)',
-              border: '1px solid rgba(15, 23, 42, 0.08)',
+              background: 'rgba(255, 255, 255, 0.98)',
+              border: '1px solid rgba(15, 23, 42, 0.1)',
               borderRadius: 'var(--radius-sm)',
               boxShadow: '0 8px 24px -4px rgba(15, 23, 42, 0.12)',
               padding: '9px 13px',
               pointerEvents: 'none',
               zIndex: 10,
               minWidth: '165px',
-              animation: 'fadeIn 0.15s ease-out',
-              transition: 'left 0.12s ease-out, transform 0.12s ease-out'
+              transition: 'transform 0.1s ease-out'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>

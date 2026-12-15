@@ -4,6 +4,8 @@
 import React, { useState, useEffect } from 'react';
 import { X, PackageCheck, AlertTriangle, CheckCircle, Truck, MapPin } from 'lucide-react';
 import { industrialStore } from '../services/store';
+import { FileAttachmentPicker, AttachedFileMeta } from './FileAttachmentPicker';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
 
 interface GrnReceivingModalProps {
   isOpen: boolean;
@@ -25,6 +27,8 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
   const [challanNumber, setChallanNumber] = useState('DC-2026-' + Math.floor(Math.random() * 8999 + 1000));
   const [warehouseLocation, setWarehouseLocation] = useState('Peenya Yard - Bay A-1');
   const [receivedBy, setReceivedBy] = useState(industrialStore.getCurrentUser()?.name || 'Gururaj P. (Stores)');
+  const [photoFile, setPhotoFile] = useState<AttachedFileMeta | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const selectedPO = purchaseOrders.find(p => p.poNumber === selectedPoNumber) || purchaseOrders[0];
 
@@ -39,8 +43,6 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
     const openPos = industrialStore.getPurchaseOrders().filter(
       p => p.status === 'Approved' || p.status === 'Issued'
     );
@@ -48,6 +50,8 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
     setSelectedPoNumber(firstPo?.poNumber || '');
     setChallanNumber('DC-2026-' + Math.floor(Math.random() * 8999 + 1000));
     setReceivedBy(industrialStore.getCurrentUser()?.name || 'Gururaj P. (Stores)');
+    setPhotoFile(null);
+    setErrorMsg('');
     setItems(
       firstPo
         ? firstPo.items.map(it => ({
@@ -60,8 +64,7 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
           }))
         : []
     );
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose, initialPoNumber]);
+  }, [isOpen, initialPoNumber]);
 
   if (!isOpen) return null;
 
@@ -81,23 +84,65 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
   };
 
   const handleCompleteGRN = () => {
+    setErrorMsg('');
     if (!selectedPO || items.length === 0) return;
-    industrialStore.createGoodsReceiptNote({
+    if (!challanNumber.trim() || !receivedBy.trim()) {
+      setErrorMsg('Supplier Delivery Challan No. and Receiving Storekeeper Name are required.');
+      return;
+    }
+    for (const it of items) {
+      if (it.receivedQty < 0 || it.acceptedQty < 0 || it.rejectedQty < 0) {
+        setErrorMsg(`Quantities for "${it.itemName}" cannot be negative.`);
+        return;
+      }
+      if (it.acceptedQty + it.rejectedQty > it.receivedQty) {
+        setErrorMsg(`Accepted + Rejected qty cannot exceed Delivered qty for "${it.itemName}".`);
+        return;
+      }
+      if (it.rejectedQty > 0 && !it.discrepancyNote.trim()) {
+        setErrorMsg(`Please enter a Discrepancy / Rejection Reason for rejected units of "${it.itemName}".`);
+        return;
+      }
+    }
+
+    const res = industrialStore.createGoodsReceiptNote({
       poNumber: selectedPoNumber,
       supplierName: selectedPO.supplierName,
-      challanNumber,
+      challanNumber: challanNumber.trim(),
       warehouseLocation,
-      receivedBy,
+      receivedBy: receivedBy.trim(),
+      photoAttachment: photoFile
+        ? {
+            id: `grn-att-${Date.now()}`,
+            name: photoFile.name,
+            type: photoFile.type === 'image' ? 'image' : 'document',
+            uploadedAt: new Date().toISOString().split('T')[0],
+            uploadedBy: receivedBy.trim(),
+            size: photoFile.size,
+            fileData: photoFile.dataUrl
+          }
+        : undefined,
       items
     });
+
+    if (!res.success) {
+      setErrorMsg(res.error || 'Failed to record delivery receipt.');
+      return;
+    }
 
     if (onSuccess) onSuccess();
     onClose();
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ maxWidth: '680px' }} onClick={e => e.stopPropagation()}>
+    <NativeModalDialog
+      open={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="grn-receiving-dialog-title"
+      className="modal-card"
+      style={{ maxWidth: '680px', padding: 0 }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
         {/* Header */}
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -105,19 +150,24 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
               <Truck size={18} />
             </div>
             <div>
-              <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+              <h1 id="grn-receiving-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
                 Receive Supplier Delivery (GRN)
-              </h2>
+              </h1>
               <span style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px', display: 'block' }}>
                 Check what arrived against the Purchase Order and pick where to store it
               </span>
             </div>
           </div>
-          <button className="modal-close-btn" onClick={onClose}>×</button>
+          <button type="button" className="modal-close-btn" aria-label="Close delivery receipt dialog" onClick={onClose}>×</button>
         </div>
 
         {/* Body */}
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {errorMsg && (
+            <div role="alert" style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', fontWeight: 600 }}>
+              {errorMsg}
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
             <div className="form-group">
               <label className="form-label">Select Issued Purchase Order</label>
@@ -210,12 +260,14 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
                     <label className="form-label">Delivered Qty</label>
                     <input
                       type="number"
+                      min={0}
                       className="form-input"
                       value={it.receivedQty}
                       onChange={e => {
-                        const val = Number(e.target.value);
+                        const val = Math.max(0, Number(e.target.value));
                         const updated = [...items];
                         updated[idx].receivedQty = val;
+                        updated[idx].rejectedQty = Math.min(updated[idx].rejectedQty, val);
                         updated[idx].acceptedQty = Math.max(0, val - updated[idx].rejectedQty);
                         setItems(updated);
                       }}
@@ -226,10 +278,12 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
                     <label className="form-label" style={{ color: 'var(--color-emerald)' }}>Accepted</label>
                     <input
                       type="number"
+                      min={0}
+                      max={it.receivedQty}
                       className="form-input"
                       value={it.acceptedQty}
                       onChange={e => {
-                        const val = Number(e.target.value);
+                        const val = Math.max(0, Math.min(it.receivedQty, Number(e.target.value)));
                         const updated = [...items];
                         updated[idx].acceptedQty = val;
                         updated[idx].rejectedQty = Math.max(0, updated[idx].receivedQty - val);
@@ -242,10 +296,12 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
                     <label className="form-label" style={{ color: 'var(--color-red)' }}>Damaged/Reject</label>
                     <input
                       type="number"
+                      min={0}
+                      max={it.receivedQty}
                       className="form-input"
                       value={it.rejectedQty}
                       onChange={e => {
-                        const val = Number(e.target.value);
+                        const val = Math.max(0, Math.min(it.receivedQty, Number(e.target.value)));
                         const updated = [...items];
                         updated[idx].rejectedQty = val;
                         updated[idx].acceptedQty = Math.max(0, updated[idx].receivedQty - val);
@@ -276,6 +332,18 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
               </div>
             ))}
           </div>
+
+          <div className="form-group">
+            <label className="form-label">Attach Challan / Unloading Inspection Photo (Optional)</label>
+            <FileAttachmentPicker
+              value={photoFile}
+              onChange={setPhotoFile}
+              placeholder="Attach signed challan scan or unloading photo..."
+              allowCamera={true}
+              compact={true}
+              style={{ width: '100%' }}
+            />
+          </div>
         </div>
 
         {/* Footer */}
@@ -289,6 +357,6 @@ export const GrnReceivingModal: React.FC<GrnReceivingModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </NativeModalDialog>
   );
 };

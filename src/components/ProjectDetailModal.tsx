@@ -33,6 +33,7 @@ import {
 } from '../types';
 import { industrialStore } from '../services/store';
 import { getRolePolicy } from '../services/rbac';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
 import { SiteExpenseModal } from './SiteExpenseModal';
 import { AttachedFileMeta } from './FileAttachmentPicker';
 import { FilePreviewModal, FilePreviewData } from './FilePreviewModal';
@@ -58,6 +59,7 @@ export { getTaskHealth } from './project-detail/helpers';
 
 interface ProjectDetailModalProps {
   project: Project | null;
+  defaultTab?: ModalTabId;
   onClose: () => void;
   onNavigateToTab?: (tab: any) => void;
   onAdvanceMilestone?: (project: Project) => void;
@@ -67,6 +69,7 @@ type ModalTabId = 'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'b
 
 export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   project,
+  defaultTab,
   onClose,
   onNavigateToTab,
   onAdvanceMilestone
@@ -74,8 +77,9 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   if (!project) return null;
   return (
     <ProjectDetailModalInner
-      key={project.id}
+      key={`${project.id}-${defaultTab || 'overview'}`}
       project={project}
+      defaultTab={defaultTab}
       onClose={onClose}
       onNavigateToTab={onNavigateToTab}
       onAdvanceMilestone={onAdvanceMilestone}
@@ -85,6 +89,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
 interface InnerProps {
   project: Project;
+  defaultTab?: ModalTabId;
   onClose: () => void;
   onNavigateToTab?: (tab: any) => void;
   onAdvanceMilestone?: (project: Project) => void;
@@ -92,12 +97,13 @@ interface InnerProps {
 
 const ProjectDetailModalInner: React.FC<InnerProps> = ({
   project,
+  defaultTab,
   onClose,
   onNavigateToTab,
   onAdvanceMilestone
 }) => {
   const { showToast, confirmAction } = useToast();
-  const [activeTab, setActiveTab] = useState<'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'billing' | 'checklist' | 'planning' | 'iprs' | 'notes' | 'documents' | 'stock' | 'procurement'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'billing' | 'checklist' | 'planning' | 'iprs' | 'notes' | 'documents' | 'stock' | 'procurement'>(defaultTab || 'overview');
   const [workSubView, setWorkSubView] = useState<'checklist' | 'planning'>('checklist');
   const [materialsPanelView, setMaterialsPanelView] = useState<'stock' | 'iprs'>('stock');
   const [filesSubView, setFilesSubView] = useState<'notes' | 'documents'>('notes');
@@ -107,6 +113,12 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
   const [liveProject, setLiveProject] = useState<Project>(
     () => industrialStore.getProjects().find(p => p.id === project.id) || project
   );
+
+  useEffect(() => {
+    if (defaultTab) {
+      setActiveTab(defaultTab);
+    }
+  }, [defaultTab, project.id]);
 
   // Subscribed Reactive Data
   const [notes, setNotes] = useState<ProjectNote[]>(() => industrialStore.getProjectNotes(project.code));
@@ -519,11 +531,12 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       .getApprovals()
       .find(a => a.type === 'Cost-Saving Incentive Award' && a.projectCode === liveProject.code && a.status === 'Pending');
     if (appr) {
+      const actor = currentUser?.name || 'Director';
       industrialStore.resolveApproval(
         appr.id,
         'Approved',
-        `Authorized under Directorial Authority (Andrew Forbat). ₹${appr.amount.toLocaleString('en-IN')} performance award released to team.`,
-        'Director (Andrew Forbat)'
+        `Authorized under Directorial Authority (${actor}). ₹${appr.amount.toLocaleString('en-IN')} performance award released to team.`,
+        actor
       );
       setIncentiveActionMessage(`Cost-Saving Incentive award of ₹${appr.amount.toLocaleString('en-IN')} approved and disbursed.`);
       refreshData();
@@ -538,11 +551,12 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         .getApprovals()
         .find(a => a.type === 'Cost-Saving Incentive Award' && a.projectCode === liveProject.code && a.status === 'Pending');
       if (newAppr) {
+        const actor = currentUser?.name || 'Director';
         industrialStore.resolveApproval(
           newAppr.id,
           'Approved',
           'Direct Director authorization: 100% completed & payment-settled project cost-saving incentive released.',
-          'Director (Andrew Forbat)'
+          actor
         );
         setIncentiveActionMessage('Cost-Saving Incentive authorized by Director.');
         refreshData();
@@ -566,15 +580,20 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
     }
   }, [isBudgetBreachModalOpen, liveProject.budgetApproved, totalSpent]);
 
-  const totalPOAmount = purchaseOrders.reduce((sum, po) => sum + po.totalAmount, 0);
-  const totalYardAllocatedCost = allocations.reduce((sum, al) => sum + (al.totalCost || al.qty * al.unitCost), 0);
+  const totalPOAmount = purchaseOrders
+    .filter(po => po.status !== 'Locked: Overrun')
+    .reduce((sum, po) => sum + po.totalAmount, 0);
+  const totalYardAllocatedCost = allocations
+    .filter(al => al.status === 'Approved & Issued')
+    .reduce((sum, al) => sum + (al.totalCost || al.qty * al.unitCost), 0);
   const combinedMaterialCost = totalPOAmount + totalYardAllocatedCost;
   const pendingAllocations = allocations.filter(a => a.status === 'Pending Approval');
   const pendingPurchases = standardizedPurchases.filter(sp => sp.status === 'Pending Plant Head Approval');
   const totalPendingAuthCount = pendingAllocations.length + pendingPurchases.length;
   const totalPendingPurchaseCost = pendingPurchases.reduce((sum, p) => sum + p.totalCost, 0);
-  const totalInvoicedAmount = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-  const totalBalanceDue = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
+  const statutoryInvoices = invoices.filter(isStatutoryTaxInvoice);
+  const totalInvoicedAmount = statutoryInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
+  const totalBalanceDue = statutoryInvoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
   const totalPaidAmount = Math.max(0, totalInvoicedAmount - totalBalanceDue);
   const lockedPOsCount = purchaseOrders.filter(po => po.status === 'Locked: Overrun').length;
   const contractPoValue = liveProject.poValue || liveProject.budgetApproved || 1020000;
@@ -678,7 +697,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       item.approvalId,
       'Approved',
       `Authorized in Project 360 hub for ${liveProject.code}. Official PO generated automatically.`,
-      currentUser?.name || liveProject.owner || 'Plant Head (Andrew Forbat)'
+      currentUser?.name || liveProject.owner || 'Director'
     );
     refreshData();
   };
@@ -688,7 +707,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       item.approvalId,
       'Rejected',
       'Rejected in Project 360 hub. Commercial scope or budget threshold not aligned.',
-      currentUser?.name || liveProject.owner || 'Plant Head (Andrew Forbat)'
+      currentUser?.name || liveProject.owner || 'Director'
     );
     refreshData();
   };
@@ -703,7 +722,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       item.approvalId,
       'Approved',
       'Stock allocation authorized in Project 360 hub. Materials issued from Peenya Stores.',
-      currentUser?.name || liveProject.owner || 'Plant Head (Andrew Forbat)'
+      currentUser?.name || liveProject.owner || 'Director'
     );
     refreshData();
   };
@@ -713,7 +732,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       item.approvalId,
       'Rejected',
       'Yard allocation rejected in Project 360 hub.',
-      currentUser?.name || liveProject.owner || 'Plant Head (Andrew Forbat)'
+      currentUser?.name || liveProject.owner || 'Director'
     );
     refreshData();
   };
@@ -728,7 +747,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       liveProject.id,
       Number(directorNewBudgetCap),
       directorBudgetRemark.trim() || 'Director budget increase authorization',
-      currentUser?.name || 'Director (Andrew Forbat)'
+      currentUser?.name || 'Director'
     );
     if (res.success) {
       showToast(res.message, 'success');
@@ -859,32 +878,33 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       showToast('Please enter a valid milestone title and taxable amount.', 'warning');
       return;
     }
-    const taxAmount = Math.round(invBaseAmount * (invTaxRate / 100));
-    const totalAmount = invBaseAmount + taxAmount;
-    const invNumber = `LGT-INV-2026-${String(Math.floor(Math.random() * 900) + 100)}`;
     const issueDate = new Date().toISOString().split('T')[0];
-
-    industrialStore.addInvoice({
-      id: `inv-${Date.now()}`,
-      invoiceNumber: invNumber,
-      projectId: liveProject.id,
-      projectCode: liveProject.code,
-      vertical: liveProject.vertical,
-      customerName: liveProject.customerName,
+    const hsn = liveProject.vertical === 'Civil Construction' ? '995413' : '998717';
+    const res = industrialStore.createCustomerInvoice({
+      projectIdOrCode: liveProject.id,
+      invoiceType: 'Tax Invoice',
       milestoneTitle: invMilestoneTitle.trim(),
-      amount: invBaseAmount,
-      taxAmount,
-      totalAmount,
+      lineItems: [
+        {
+          description: invMilestoneTitle.trim(),
+          hsnSac: hsn,
+          uom: 'Job',
+          qty: 1,
+          rate: invBaseAmount,
+          discountPercent: 0,
+          taxRate: invTaxRate
+        }
+      ],
       issueDate,
-      dueDate: invDueDate || issueDate,
-      status: 'Sent',
-      amountPaid: 0,
-      balanceDue: totalAmount,
-      hsnCode: liveProject.vertical === 'Civil Construction' ? '995413' : '998717'
+      dueDate: invDueDate || issueDate
     });
+    if (!res.success || !res.invoice) {
+      showToast(res.message || 'Could not generate customer invoice.', 'error');
+      return;
+    }
     refreshData();
     setIsCreateInvoiceModalOpen(false);
-    setCopiedInvoiceToast(`Invoice ${invNumber} generated.`);
+    setCopiedInvoiceToast(`Invoice ${res.invoice.invoiceNumber} generated.`);
     setTimeout(() => setCopiedInvoiceToast(null), 4000);
   };
 
@@ -1098,7 +1118,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
     if (res.stageCompleted) {
       setDirectorialNotificationAlert({
         title: 'Directorial Notification Dispatched',
-        message: `Stage "${stage?.title || 'Milestone'}" reached 100% completion. Executive notification sent to Andrew Forbat.`,
+        message: `Stage "${stage?.title || 'Milestone'}" reached 100% completion. Executive notification sent to Managing Director.`,
         stageTitle: stage?.title || 'Milestone'
       });
       setTimeout(() => setDirectorialNotificationAlert(null), 7000);
@@ -1336,16 +1356,18 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
       });
       if (!proceed) return;
     }
-    const res = industrialStore.advanceProjectStage(liveProject.id, currentUser?.name);
+    const res = industrialStore.advanceProjectStage(liveProject.id, currentUser?.name, isDirector);
     refreshData();
-    if (res.success) {
-      setDirectorialNotificationAlert({
-        title: 'Milestone Signed Off & Director Notified',
-        message: `Stage "${activeStage?.title || 'Milestone'}" signed off. Project progress is now ${res.progress}%. Next: "${res.newMilestone}".`,
-        stageTitle: activeStage?.title || 'Milestone'
-      });
-      setTimeout(() => setDirectorialNotificationAlert(null), 7000);
+    if (!res.success) {
+      showToast(res.message, 'warning');
+      return;
     }
+    setDirectorialNotificationAlert({
+      title: 'Milestone Signed Off & Director Notified',
+      message: `Stage "${activeStage?.title || 'Milestone'}" signed off. Project progress is now ${res.progress}%. Next: "${res.newMilestone}".`,
+      stageTitle: activeStage?.title || 'Milestone'
+    });
+    setTimeout(() => setDirectorialNotificationAlert(null), 7000);
     if (onAdvanceMilestone) {
       const refreshed = industrialStore.getProjects().find(p => p.id === liveProject.id) || liveProject;
       onAdvanceMilestone(refreshed);
@@ -1358,7 +1380,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
     industrialStore.addProjectNote({
       projectId: project.id,
       projectCode: project.code,
-      author: currentUser?.name || 'Andrew Forbat',
+      author: currentUser?.name || liveProject.owner || 'Project Lead',
       authorRole: currentUser?.role || 'Director',
       category: noteCategory,
       content: noteContent.trim() || `Attached file: ${attachedNoteFile?.name}`,
@@ -1394,12 +1416,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
   };
 
   const handleSaveBlocker = (newBlocker: string | undefined) => {
-    const updatedProjects = industrialStore.getProjects().map(p =>
-      p.id === project.id ? { ...p, mainBlocker: newBlocker, status: (newBlocker ? 'At Risk' : 'Active') as Project['status'] } : p
-    );
-    (industrialStore as any).projects = updatedProjects;
-    (industrialStore as any).saveToStorage();
-    (industrialStore as any).notify();
+    industrialStore.updateProjectBlocker(project.id, newBlocker);
     setIsEditingBlocker(false);
     refreshData();
   };
@@ -1576,15 +1593,17 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         </div>
 
         <div className="pdm-close-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button
-            type="button"
-            className="btn-secondary pdm-btn-compact"
-            onClick={() => setIsClosureReportOpen(true)}
-            style={{ fontSize: '11.5px', padding: '5px 10px', borderColor: '#a7f3d0', background: '#ecfdf5', color: '#065f46' }}
-            title="View Project Closure Report & Formally Close Project"
-          >
-            {liveProject.status === 'Closed' ? 'Closure Report ✓' : 'Closure / Report'}
-          </button>
+          {(isDirector || currentRole === 'Project Manager' || currentRole === 'Finance Lead') && (
+            <button
+              type="button"
+              className="btn-secondary pdm-btn-compact"
+              onClick={() => setIsClosureReportOpen(true)}
+              style={{ fontSize: '11.5px', padding: '5px 10px', borderColor: '#a7f3d0', background: '#ecfdf5', color: '#065f46' }}
+              title="View Project Closure Report & Formally Close Project"
+            >
+              {liveProject.status === 'Closed' ? 'Closure Report ✓' : 'Closure / Report'}
+            </button>
+          )}
           <kbd className="pdm-kbd">ESC</kbd>
           <button
             type="button"
@@ -1841,6 +1860,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
               <MaterialsTab
                 liveProject={liveProject}
                 isDirector={isDirector}
+                canApproveMaterial={rolePolicy.capabilities.canApproveTeamMaterial}
                 isOverBudget={isOverBudget}
                 isWarning={isWarning}
                 totalSpent={totalSpent}
@@ -1911,6 +1931,7 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
             totalBalanceDue={totalBalanceDue}
             contractPoValue={contractPoValue}
             remainingUninvoicedBalance={remainingUninvoicedBalance}
+            canCreateInvoices={rolePolicy.capabilities.canManageFinance}
             onOpenCreateInvoice={handleOpenCreateInvoice}
             onOpenRemainingBalanceInvoice={() => {
               setInvoicingMode('remaining');
@@ -2106,19 +2127,6 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         setNonDirectorReqReason={setNonDirectorReqReason}
         onDirectorUpdateBudget={handleDirectorUpdateBudget}
         onNonDirectorRequestBudgetIncrease={handleNonDirectorRequestBudgetIncrease}
-        onDemoFastTrackBudget={() => {
-          const res = industrialStore.updateProjectBudget(
-            liveProject.id,
-            Number(nonDirectorReqBudget || liveProject.budgetApproved + 200000),
-            'Director Quick Override Authorized',
-            'Director (Andrew Forbat)'
-          );
-          if (res.success) {
-            showToast(res.message, 'success');
-            setIsBudgetBreachModalOpen(false);
-            refreshData();
-          }
-        }}
         proofModalPo={proofModalPo}
         setProofModalPo={setProofModalPo}
         selectedProofFile={selectedProofFile}

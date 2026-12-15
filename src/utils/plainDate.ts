@@ -34,8 +34,9 @@ export function parseIsoParts(value?: string | null): PlainDateParts | null {
 }
 
 /** Parse an ISO YYYY-MM-DD string into a local Date without UTC offset drift. */
-export function parseIsoToLocalDate(value?: string | null, fallbackIso = '2026-10-26'): Date {
-  const parts = parseIsoParts(value) ?? parseIsoParts(fallbackIso) ?? { year: 2026, month: 10, day: 26 };
+export function parseIsoToLocalDate(value?: string | null, fallbackIso?: string): Date {
+  const effectiveFallback = fallbackIso ?? getTodayIso();
+  const parts = parseIsoParts(value) ?? parseIsoParts(effectiveFallback) ?? parseIsoParts(getTodayIso())!;
   return new Date(parts.year, parts.month - 1, parts.day);
 }
 

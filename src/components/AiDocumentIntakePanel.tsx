@@ -89,6 +89,7 @@ interface AiDocumentIntakePanelProps {
   extractStatusMsg: string;
   progressAriaLabel: string;
   diagnostics?: AiDiagnosticsSummary | null;
+  errorMessage?: string | null;
   clearedNotice?: string;
   collapsible?: boolean;
   defaultCollapsed?: boolean;
@@ -119,6 +120,7 @@ export const AiDocumentIntakePanel: React.FC<AiDocumentIntakePanelProps> = ({
   extractStatusMsg,
   progressAriaLabel,
   diagnostics,
+  errorMessage,
   clearedNotice,
   collapsible = false,
   defaultCollapsed = false,
@@ -607,6 +609,28 @@ export const AiDocumentIntakePanel: React.FC<AiDocumentIntakePanelProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {errorMessage && !extracting && (
+        <div
+          role="alert"
+          style={{
+            marginTop: '8px',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            fontSize: '12px',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span>{errorMessage}</span>
         </div>
       )}
 

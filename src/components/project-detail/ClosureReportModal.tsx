@@ -44,6 +44,9 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
 
   if (!report) return null;
 
+  const currentRole = industrialStore.getCurrentRole();
+  const canCloseProject = currentRole === 'Director' || currentRole === 'Project Manager';
+  const canOverrideClosureGate = currentRole === 'Director';
   const isAlreadyClosed = project.status === 'Closed' && Boolean(project.closureRecord);
 
   const handleCloseProject = (e: React.FormEvent) => {
@@ -289,8 +292,8 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
             </div>
           </div>
 
-          {/* Close Project Form (if not closed yet) */}
-          {!isAlreadyClosed && (
+          {/* Close Project Form (if not closed yet and authorized) */}
+          {!isAlreadyClosed && canCloseProject && (
             <form onSubmit={handleCloseProject} style={{ borderTop: '1px solid #e2e8f0', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
                 Formal Project Closure Sign-Off
@@ -315,11 +318,13 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
                   <textarea id="cls-les" className="form-textarea" rows={2} value={lessonsLearned} onChange={e => setLessonsLearned(e.target.value)} />
                 </div>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#475569' }}>
-                <input type="checkbox" checked={overrideGate} onChange={e => setOverrideGate(e.target.checked)} />
-                <AlertTriangle size={13} color="#d97706" />
-                <span>Confirm executive closure sign-off (even if minor pending settlement/tasks remain)</span>
-              </label>
+              {canOverrideClosureGate && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#475569' }}>
+                  <input type="checkbox" checked={overrideGate} onChange={e => setOverrideGate(e.target.checked)} />
+                  <AlertTriangle size={13} color="#d97706" />
+                  <span>Executive closure override (Director only — close even if minor pending tasks remain)</span>
+                </label>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                 <button type="button" className="btn-ghost" onClick={onClose}>Close Preview</button>

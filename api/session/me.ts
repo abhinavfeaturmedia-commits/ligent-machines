@@ -7,33 +7,60 @@ import {
   normalizeRole,
 } from '../../server/security.js';
 
+// Warm-container cache: once users exist, unauthenticated background checks skip Postgres & Better Auth.
+let hasConfiguredUsersCache = false;
+
+async function checkAnyUserExists(pool: ReturnType<typeof getPool>): Promise<boolean> {
+  const existsRes = await pool.query<{ has_users: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM "user" LIMIT 1) AS has_users`
+  );
+  const hasUsers = Boolean(existsRes.rows[0]?.has_users);
+  hasConfiguredUsersCache = hasUsers;
+  return hasUsers;
+}
+
 async function handleGet(request: Request): Promise<Response> {
   try {
-    await ensureAppSchema();
-    const pool = getPool();
+    const cookieHeader = request.headers.get('cookie') || '';
+    const hasSessionCookie = cookieHeader.includes('ligent_auth');
+    const url = new URL(request.url, 'http://localhost');
+    const includeSetup = url.searchParams.get('includeSetup') === '1';
 
-    const countRes = await pool.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM "user"`
-    );
-    const needsSetup = (countRes.rows[0]?.cnt ?? 0) === 0;
+    if (!hasSessionCookie) {
+      if (hasConfiguredUsersCache && !includeSetup) {
+        return jsonResponse({
+          authenticated: false,
+          needsSetup: false,
+          user: null,
+        });
+      }
 
-    if (needsSetup) {
+      await ensureAppSchema();
+      const pool = getPool();
+      const hasUsers = await checkAnyUserExists(pool);
       return jsonResponse({
         authenticated: false,
-        needsSetup: true,
+        needsSetup: !hasUsers,
         user: null,
       });
     }
+
+    await ensureAppSchema();
+    const pool = getPool();
 
     const auth = getAuth();
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
+      const hasUsers =
+        hasConfiguredUsersCache && !includeSetup ? true : await checkAnyUserExists(pool);
       return jsonResponse({
         authenticated: false,
-        needsSetup: false,
+        needsSetup: !hasUsers,
         user: null,
       });
     }
+
+    hasConfiguredUsersCache = true;
 
     const userRes = await pool.query<{
       id: string;

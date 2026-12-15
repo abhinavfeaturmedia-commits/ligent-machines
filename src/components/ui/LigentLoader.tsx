@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import '../../styles/loader.css';
 
 export interface LigentLoaderProps {
   /** Short message explaining what is currently loading */

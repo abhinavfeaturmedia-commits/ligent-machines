@@ -92,6 +92,7 @@ export const ROLE_POLICIES: Record<UserRole, RolePolicy> = {
       'inventory',
       'approvals',
       'incentives',
+      'audit',
     ],
     allowedNotificationTypes: ['budget', 'approval', 'blocker', 'stock', 'invoice', 'milestone'],
     searchableEntities: [
@@ -284,7 +285,6 @@ export const ROLE_POLICIES: Record<UserRole, RolePolicy> = {
       'einvoice',
       'approvals',
       'master-data',
-      'staff',
       'reports',
       'inbox',
     ],
@@ -355,9 +355,9 @@ export const ROLE_POLICIES: Record<UserRole, RolePolicy> = {
     dashboardSubtitle: 'Staff accounts, approval rules, GST setup, and backups',
     defaultTab: 'dashboard',
     allowedTabs: ['dashboard', 'master-data', 'staff', 'settings', 'inbox', 'reports'],
-    allowedReportCategories: ['overview', 'approvals'],
+    allowedReportCategories: ['overview', 'approvals', 'audit'],
     allowedNotificationTypes: ['budget', 'approval', 'blocker', 'stock', 'invoice', 'milestone'],
-    searchableEntities: ['reports', 'customers', 'suppliers', 'projects'],
+    searchableEntities: ['reports', 'customers', 'suppliers'],
     quickActions: ['reports_center'],
     capabilities: {
       canViewFinancialMargins: false,

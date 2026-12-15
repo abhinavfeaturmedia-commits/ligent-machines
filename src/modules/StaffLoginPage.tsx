@@ -2,6 +2,7 @@
 // Powered by Better Auth + Neon Postgres with zero demo shortcuts or client bypasses
 
 import React, { useId, useState } from 'react';
+import '../styles/login.css';
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,6 +21,7 @@ import {
   completeInitialAdminSetup,
   signInWithCredentials,
 } from '../services/authClient';
+import { OptimizedPicture } from '../components/ui/OptimizedPicture';
 
 interface StaffLoginPageProps {
   needsSetup: boolean;
@@ -124,16 +126,13 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
             aria-label="Ligent Machines Pvt. Ltd. — Return to Public Website"
             onClick={onNavigateToHome}
           >
-            <picture>
-              <source srcSet="/website_images/ligent-logo-full.webp" type="image/webp" />
-              <img
-                src="/website_images/ligent-logo-full.png"
-                alt="Ligent Machines Pvt. Ltd."
-                className="lm-login-brand-logo"
-                width="210"
-                height="98"
-              />
-            </picture>
+            <OptimizedPicture
+              src="/website_images/ligent-logo-full.png"
+              alt="Ligent Machines Pvt. Ltd."
+              className="lm-login-brand-logo"
+              width={210}
+              height={98}
+            />
           </button>
 
           <button type="button" className="lm-login-back-btn" onClick={onNavigateToHome}>
@@ -149,11 +148,11 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
           {/* Left Column: Porcelain Sign-In or Initial Director Setup Card */}
           <section className="lm-login-card" aria-labelledby={formHeadingId}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginBlockEnd: '0.75rem' }}>
-              <img
+              <OptimizedPicture
                 src="/website_images/ligent-mark.png"
                 alt=""
-                width="24"
-                height="24"
+                width={24}
+                height={24}
                 style={{ width: 24, height: 24, objectFit: 'contain' }}
               />
               <span className="lm-login-eyebrow" style={{ marginBlockEnd: 0 }}>
@@ -281,7 +280,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
                       id={setupPasswordHintId}
                       style={{ margin: '0.2rem 0 0', fontSize: '0.76rem', color: '#5c3a28', lineHeight: 1.4 }}
                     >
-                      Use at least 8 characters. Once signed in, you can create logins for your team inside Master Data &rarr; Staff &amp; Access.
+                      Use at least 8 characters. Once signed in, you can create logins for your team inside Staff &amp; Logins (Profile menu or Settings folder).
                     </p>
                   </div>
 
@@ -393,7 +392,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
                         lineHeight: 1.5,
                       }}
                     >
-                      <strong>Password resets are managed internally:</strong> Contact your Managing Director or ERP Administrator to issue a fresh password under <strong>Master Data &rarr; Staff &amp; Access</strong>, or sign in and update it via the top-right profile menu.
+                      <strong>Password resets are managed internally:</strong> Contact your Managing Director or ERP Administrator to issue a fresh password under <strong>Staff &amp; Logins</strong>, or sign in and update it via the top-right profile menu.
                     </div>
                   )}
 
@@ -429,10 +428,14 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
             </p>
 
             <div className="lm-login-showcase-card">
-              <img
+              <OptimizedPicture
                 src="/website_images/HBM-3.1-960x647-1-600x500.jpeg"
                 alt="HBM-3 4-Axis Heavy Boring Machine inside Pune Workshop Bay 2"
-                {...({ fetchpriority: 'high' } as any)}
+                width={600}
+                height={500}
+                loading="eager"
+                decoding="sync"
+                fetchPriority="high"
               />
               <div className="lm-login-showcase-overlay">
                 <div>

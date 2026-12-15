@@ -1,15 +1,17 @@
 import { createAuthClient } from 'better-auth/react';
 import type { BusinessScope, UserProfile, UserRole } from '../types';
+import {
+  fetchSessionStatus,
+  parseJsonSafe,
+  submitPublicRfq,
+  type SessionStatusResponse,
+} from './publicApi';
+
+export { fetchSessionStatus, submitPublicRfq, type SessionStatusResponse };
 
 export const authClient = createAuthClient({
   basePath: '/api/auth',
 });
-
-export interface SessionStatusResponse {
-  authenticated: boolean;
-  needsSetup: boolean;
-  user: (UserProfile & { isActive?: boolean }) | null;
-}
 
 export interface StaffAdminUser extends UserProfile {
   isActive: boolean;
@@ -22,27 +24,6 @@ export interface WorkspaceLoadResponse {
   updatedBy: string | null;
   state: Record<string, any>;
   directory: UserProfile[];
-}
-
-async function parseJsonSafe<T>(res: Response): Promise<T & { error?: string }> {
-  try {
-    return (await res.json()) as T & { error?: string };
-  } catch {
-    return {} as T & { error?: string };
-  }
-}
-
-export async function fetchSessionStatus(): Promise<SessionStatusResponse> {
-  const res = await fetch('/api/session/me', {
-    method: 'GET',
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const data = await parseJsonSafe<SessionStatusResponse>(res);
-  if (!res.ok) {
-    throw new Error(data.error || 'Unable to verify session status');
-  }
-  return data;
 }
 
 export async function completeInitialAdminSetup(input: {
@@ -181,37 +162,6 @@ export async function deleteAdminUser(userId: string): Promise<void> {
   }
 }
 
-export async function submitPublicRfq(input: {
-  companyName: string;
-  contactPerson?: string;
-  email: string;
-  phone?: string;
-  selectedServices: string[];
-  notes?: string;
-  companyWebsite?: string;
-}): Promise<{ rfqId: string; leadId: string; vertical: string }> {
-  const res = await fetch('/api/public/rfq', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    body: JSON.stringify(input),
-  });
-  const data = await parseJsonSafe<{
-    rfqId?: string;
-    leadId?: string;
-    vertical?: string;
-    error?: string;
-  }>(res);
-  if (!res.ok) {
-    throw new Error(data.error || 'Unable to submit your request right now.');
-  }
-  return {
-    rfqId: data.rfqId || '',
-    leadId: data.leadId || '',
-    vertical: data.vertical || 'Civil Construction',
-  };
-}
-
 export async function fetchWorkspaceState(): Promise<WorkspaceLoadResponse> {
   const res = await fetch('/api/workspace/state', {
     method: 'GET',
@@ -227,18 +177,35 @@ export async function fetchWorkspaceState(): Promise<WorkspaceLoadResponse> {
 
 export async function saveWorkspaceState(
   state: Record<string, unknown>,
-  options?: { keepalive?: boolean }
+  options?: {
+    keepalive?: boolean;
+    baseVersion?: number;
+    strictVersion?: boolean;
+    mode?: 'sync' | 'restore';
+    deletedIds?: Record<string, string[]>;
+  }
 ): Promise<{ version: number; updatedBy: string }> {
   const res = await fetch('/api/workspace/state', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     keepalive: options?.keepalive,
-    body: JSON.stringify({ state }),
+    body: JSON.stringify({
+      state,
+      ...(typeof options?.baseVersion === 'number' && options.baseVersion > 0
+        ? { baseVersion: options.baseVersion }
+        : {}),
+      ...(options?.strictVersion ? { strictVersion: true } : {}),
+      ...(options?.mode ? { mode: options.mode } : {}),
+      ...(options?.deletedIds && Object.keys(options.deletedIds).length > 0
+        ? { deletedIds: options.deletedIds }
+        : {}),
+    }),
   });
   const data = await parseJsonSafe<{
     version?: number;
     updatedBy?: string;
+    conflict?: boolean;
     error?: string;
   }>(res);
   if (!res.ok) {
@@ -248,6 +215,30 @@ export async function saveWorkspaceState(
     version: data.version || 1,
     updatedBy: data.updatedBy || '',
   };
+}
+
+export interface AuditLogEntryDto {
+  id: string;
+  actorId: string | null;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  details: Record<string, unknown>;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export async function fetchAuditLogs(limit = 120): Promise<AuditLogEntryDto[]> {
+  const res = await fetch(`/api/admin/audit?limit=${limit}`, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = await parseJsonSafe<{ logs?: AuditLogEntryDto[]; error?: string }>(res);
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to load audit logs');
+  }
+  return data.logs || [];
 }
 
 export interface AiModelOptionDto {

@@ -47,21 +47,59 @@ export interface ResolvedStateInfo {
   label: string;
 }
 
+const STATE_ADDRESS_HINTS: Array<{ keywords: string[]; code: string }> = [
+  { keywords: ['maharashtra', 'pune', 'mumbai', 'thane', 'nashik', 'nagpur', 'aurangabad', 'chakan', 'pimpri', 'chinchwad', 'bhoasari', 'bhosari', 'kolhapur', 'solapur', 'raigad', 'satara'], code: '27' },
+  { keywords: ['karnataka', 'bengaluru', 'bangalore', 'peenya', 'mysuru', 'mysore', 'hubli', 'dharwad', 'mangalore', 'belagavi', 'ballari', 'toranagallu', 'kgf'], code: '29' },
+  { keywords: ['tamil nadu', 'chennai', 'coimbatore', 'hosur', 'madurai', 'trichy', 'tiruchirappalli', 'salem', 'ambattur'], code: '33' },
+  { keywords: ['gujarat', 'ahmedabad', 'vadodara', 'surat', 'rajkot', 'bharuch', 'ankleshwar', 'vapi', 'hazira', 'jamnagar'], code: '24' },
+  { keywords: ['telangana', 'hyderabad', 'secunderabad', 'warangal'], code: '36' },
+  { keywords: ['andhra pradesh', 'visakhapatnam', 'vijayawada', 'tirupati', 'kakinada'], code: '37' },
+  { keywords: ['delhi', 'new delhi'], code: '07' },
+  { keywords: ['haryana', 'gurugram', 'gurgaon', 'faridabad', 'manesar', 'panipat'], code: '06' },
+  { keywords: ['uttar pradesh', 'noida', 'ghaziabad', 'lucknow', 'kanpur'], code: '09' },
+  { keywords: ['rajasthan', 'jaipur', 'udaipur', 'jodhpur', 'bhiwadi'], code: '08' },
+  { keywords: ['jharkhand', 'jamshedpur', 'bokaro', 'ranchi', 'dhanbad'], code: '20' },
+  { keywords: ['odisha', 'bhubaneswar', 'rourkela', 'kalinganagar', 'jajpur'], code: '21' },
+  { keywords: ['west bengal', 'kolkata', 'howrah', 'durgapur', 'haldia'], code: '19' },
+  { keywords: ['madhya pradesh', 'indore', 'bhopal', 'jabalpur', 'pithampur'], code: '23' },
+  { keywords: ['chhattisgarh', 'raipur', 'bhilai', 'korba'], code: '22' },
+  { keywords: ['kerala', 'kochi', 'ernakulam', 'thiruvananthapuram'], code: '32' },
+  { keywords: ['punjab', 'ludhiana', 'chandigarh', 'mohali', 'jalandhar'], code: '03' },
+  { keywords: ['goa', 'panaji', 'verna', 'vasco'], code: '30' }
+];
+
+export function inferStateCodeFromAddress(address?: string): string {
+  const lower = (address || '').trim().toLowerCase();
+  if (!lower) return '';
+  for (const hint of STATE_ADDRESS_HINTS) {
+    if (hint.keywords.some(kw => lower.includes(kw))) {
+      return hint.code;
+    }
+  }
+  return '';
+}
+
 export function resolveGstStateInfo(
   gstin?: string,
   explicitCode?: string,
   explicitName?: string,
-  defaultCode = '27'
+  defaultCode = '27',
+  addressHint?: string
 ): ResolvedStateInfo {
   const cleanGstin = (gstin || '').trim().toUpperCase();
   const gstPrefix = /^\d{2}[A-Z0-9]{5,}/.test(cleanGstin) ? cleanGstin.slice(0, 2) : '';
-  const code = (explicitCode || gstPrefix || defaultCode || '27').trim().slice(0, 2).padStart(2, '0');
+  const inferredFromAddr = !explicitCode && !gstPrefix ? inferStateCodeFromAddress(addressHint) : '';
+  const code = (explicitCode || gstPrefix || inferredFromAddr || defaultCode || '27').trim().slice(0, 2).padStart(2, '0');
   const name = (explicitName || INDIAN_STATE_CODES[code] || 'Maharashtra').trim();
   return {
     code,
     name,
     label: `${code} ${name}`
   };
+}
+
+export function isStatutoryTaxInvoice(inv: { invoiceType?: string; status?: string }): boolean {
+  return inv.invoiceType !== 'Proforma Invoice' && inv.status !== 'Converted';
 }
 
 export function extractPanFromGstin(gstin?: string): string {
@@ -276,14 +314,19 @@ export function computeDocumentTaxSummary(
   for (const [rate, data] of Array.from(slabMap.entries()).sort((a, b) => a[0] - b[0])) {
     const base = Number(data.taxableBase.toFixed(2));
     if (isLocal) {
-      const halfTax = Number((data.taxTotal / 2).toFixed(2));
-      cgstTotal += halfTax;
-      sgstTotal += halfTax;
+      // Exact integer-paise split guarantees CGST + SGST === rounded totalTax even on odd paise
+      const totalTaxPaise = Math.round(data.taxTotal * 100);
+      const cgstPaise = Math.floor(totalTaxPaise / 2);
+      const sgstPaise = totalTaxPaise - cgstPaise;
+      const cgstAmount = Number((cgstPaise / 100).toFixed(2));
+      const sgstAmount = Number((sgstPaise / 100).toFixed(2));
+      cgstTotal += cgstAmount;
+      sgstTotal += sgstAmount;
       slabs.push({
         rate,
         taxableBase: base,
-        cgstAmount: halfTax,
-        sgstAmount: halfTax,
+        cgstAmount,
+        sgstAmount,
         igstAmount: 0
       });
     } else {

@@ -35,10 +35,16 @@ import {
   DollarSign,
   Package,
   Award,
-  ChevronRight
+  ChevronRight,
+  ShieldCheck,
+  Table2
 } from 'lucide-react';
 import { industrialStore } from '../services/store';
-import { getRolePolicy } from '../services/rbac';
+import { filterApprovalsForRole, getRolePolicy } from '../services/rbac';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
+import { downloadCsvFile, downloadXlsxFile, ExportCellValue } from '../utils/exportUtils';
+import { AuditLogViewer } from '../components/AuditLogViewer';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 import {
   BusinessScope,
   BusinessVertical,
@@ -50,7 +56,8 @@ import {
   InventoryItem,
   ApprovalRequest,
   CostSavingIncentiveRecord,
-  ProjectExpense
+  ProjectExpense,
+  NavigationIntent
 } from '../types';
 import { NavTab } from '../components/Sidebar';
 
@@ -63,12 +70,13 @@ export type ReportCategory =
   | 'procurement'
   | 'inventory'
   | 'approvals'
-  | 'incentives';
+  | 'incentives'
+  | 'audit';
 
 export type ReportTimeframe = 'all' | 'fy26' | 'q3' | '90d' | '30d';
 
 interface ReportsModuleProps {
-  onNavigateToTab: (tab: NavTab) => void;
+  onNavigateToTab: (tab: NavTab | NavigationIntent) => void;
   initialCategory?: ReportCategory;
 }
 
@@ -93,11 +101,12 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     title: string;
     data: any;
     mathExplanation?: string;
-    targetTab?: NavTab;
+    targetIntent?: NavTab | NavigationIntent;
+    targetTabLabel?: string;
   } | null>(null);
 
   // Sync with store updates & enforce role report scope
-  const [, setStoreTick] = useState(0);
+  const [storeTick, setStoreTick] = useState(0);
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
       const nextRole = industrialStore.getCurrentRole();
@@ -112,37 +121,51 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     return unsub;
   }, []);
 
+  const canViewFinancialMargins = policy.capabilities.canViewFinancialMargins;
   const businessUnits = industrialStore.getBusinessUnits();
 
-  // Primary Datasets
-  const projects = useMemo(() => industrialStore.getProjects(selectedScope), [selectedScope]);
-  const quotations = useMemo(() => industrialStore.getQuotations(selectedScope), [selectedScope]);
-  const invoices = useMemo(() => industrialStore.getInvoices(selectedScope), [selectedScope]);
-  const purchaseOrders = useMemo(() => industrialStore.getPurchaseOrders(selectedScope), [selectedScope]);
-  const inventory = useMemo(() => industrialStore.getInventory(selectedScope), [selectedScope]);
-  const approvals = useMemo(() => industrialStore.getApprovals(selectedScope), [selectedScope]);
-  const incentives = useMemo(() => industrialStore.getCostSavingIncentiveRecords(selectedScope), [selectedScope]);
-  const siteExpenses = useMemo(() => industrialStore.getProjectExpenses(selectedScope), [selectedScope]);
+  // Primary Datasets (live & role-scoped)
+  const projects = useMemo(() => industrialStore.getProjects(selectedScope), [selectedScope, storeTick]);
+  const quotations = useMemo(() => industrialStore.getQuotations(selectedScope), [selectedScope, storeTick]);
+  const invoices = useMemo(() => industrialStore.getInvoices(selectedScope), [selectedScope, storeTick]);
+  const statutoryInvoices = useMemo(() => invoices.filter(isStatutoryTaxInvoice), [invoices]);
+  const purchaseOrders = useMemo(() => industrialStore.getPurchaseOrders(selectedScope), [selectedScope, storeTick]);
+  const inventory = useMemo(() => industrialStore.getInventory(selectedScope), [selectedScope, storeTick]);
+  const approvals = useMemo(
+    () => filterApprovalsForRole(industrialStore.getApprovals(selectedScope), currentRole),
+    [selectedScope, currentRole, storeTick]
+  );
+  const incentives = useMemo(() => industrialStore.getCostSavingIncentiveRecords(selectedScope), [selectedScope, storeTick]);
+  const siteExpenses = useMemo(() => industrialStore.getProjectExpenses(selectedScope), [selectedScope, storeTick]);
+
+  const nowDate = useMemo(() => new Date(), [storeTick]);
+  const activeFyStartYear = nowDate.getMonth() >= 3 ? nowDate.getFullYear() : nowDate.getFullYear() - 1;
+  const activeFyLabel = `FY ${activeFyStartYear}-${String(activeFyStartYear + 1).slice(-2)}`;
+  const activeQuarterNumber = Math.floor(nowDate.getMonth() / 3) + 1;
 
   // Date filtering helper
   const isDateInTimeframe = (dateStr?: string) => {
     if (!dateStr || timeframe === 'all') return true;
     try {
       const itemDate = new Date(dateStr).getTime();
-      const now = new Date('2026-10-26').getTime();
-      const daysDiff = (now - itemDate) / (1000 * 3600 * 24);
+      if (Number.isNaN(itemDate)) return true;
+      const now = new Date();
+      const daysDiff = (now.getTime() - itemDate) / (1000 * 3600 * 24);
 
       if (timeframe === '30d') return daysDiff <= 30 && daysDiff >= -2;
       if (timeframe === '90d') return daysDiff <= 90 && daysDiff >= -2;
       if (timeframe === 'q3') {
         const d = new Date(dateStr);
-        return d.getFullYear() === 2026 && d.getMonth() >= 9 && d.getMonth() <= 11;
+        return (
+          d.getFullYear() === now.getFullYear() &&
+          Math.floor(d.getMonth() / 3) === Math.floor(now.getMonth() / 3)
+        );
       }
       if (timeframe === 'fy26') {
         const d = new Date(dateStr);
         const y = d.getFullYear();
         const m = d.getMonth();
-        return (y === 2026 && m >= 3) || (y === 2027 && m <= 2);
+        return (y === activeFyStartYear && m >= 3) || (y === activeFyStartYear + 1 && m <= 2);
       }
       return true;
     } catch {
@@ -150,26 +173,175 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     }
   };
 
+  // Unified filtered datasets (timeframe + searchQuery) driving Overview, KPIs, Insights, Tables & Exports
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredQuotations = useMemo(
+    () =>
+      quotations.filter(q => {
+        if (!isDateInTimeframe(q.date)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          q.quotationNumber.toLowerCase().includes(normalizedQuery) ||
+          q.customerName.toLowerCase().includes(normalizedQuery) ||
+          q.vertical.toLowerCase().includes(normalizedQuery) ||
+          (q.contactPerson && q.contactPerson.toLowerCase().includes(normalizedQuery))
+        );
+      }),
+    [quotations, timeframe, normalizedQuery]
+  );
+
+  const filteredProjects = useMemo(
+    () =>
+      projects.filter(p => {
+        if (!isDateInTimeframe(p.startDate)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          p.code.toLowerCase().includes(normalizedQuery) ||
+          p.name.toLowerCase().includes(normalizedQuery) ||
+          p.customerName.toLowerCase().includes(normalizedQuery) ||
+          p.vertical.toLowerCase().includes(normalizedQuery)
+        );
+      }),
+    [projects, timeframe, normalizedQuery]
+  );
+
+  const filteredInvoices = useMemo(
+    () =>
+      statutoryInvoices.filter(inv => {
+        if (!isDateInTimeframe(inv.issueDate)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          inv.invoiceNumber.toLowerCase().includes(normalizedQuery) ||
+          inv.customerName.toLowerCase().includes(normalizedQuery) ||
+          inv.projectCode.toLowerCase().includes(normalizedQuery) ||
+          inv.milestoneTitle.toLowerCase().includes(normalizedQuery) ||
+          (inv.vertical && inv.vertical.toLowerCase().includes(normalizedQuery))
+        );
+      }),
+    [statutoryInvoices, timeframe, normalizedQuery]
+  );
+
+  const filteredPOs = useMemo(
+    () =>
+      purchaseOrders.filter(po => {
+        if (!isDateInTimeframe(po.issueDate)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          po.poNumber.toLowerCase().includes(normalizedQuery) ||
+          po.supplierName.toLowerCase().includes(normalizedQuery) ||
+          po.projectCode.toLowerCase().includes(normalizedQuery) ||
+          (po.vertical && po.vertical.toLowerCase().includes(normalizedQuery))
+        );
+      }),
+    [purchaseOrders, timeframe, normalizedQuery]
+  );
+
+  const filteredExpenses = useMemo(
+    () =>
+      siteExpenses.filter(exp => {
+        if (!isDateInTimeframe(exp.date)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          exp.projectCode.toLowerCase().includes(normalizedQuery) ||
+          exp.expenseNumber.toLowerCase().includes(normalizedQuery) ||
+          exp.vendorName.toLowerCase().includes(normalizedQuery) ||
+          exp.billNumber.toLowerCase().includes(normalizedQuery) ||
+          exp.category.toLowerCase().includes(normalizedQuery) ||
+          (exp.stageTitle && exp.stageTitle.toLowerCase().includes(normalizedQuery)) ||
+          (exp.vertical && exp.vertical.toLowerCase().includes(normalizedQuery))
+        );
+      }),
+    [siteExpenses, timeframe, normalizedQuery]
+  );
+
+  const filteredInventory = useMemo(
+    () =>
+      inventory.filter(item => {
+        if (!normalizedQuery) return true;
+        return (
+          item.code.toLowerCase().includes(normalizedQuery) ||
+          item.name.toLowerCase().includes(normalizedQuery) ||
+          item.category.toLowerCase().includes(normalizedQuery) ||
+          item.warehouseLocation.toLowerCase().includes(normalizedQuery)
+        );
+      }),
+    [inventory, normalizedQuery]
+  );
+
+  const filteredApprovals = useMemo(
+    () =>
+      approvals.filter(appr => {
+        if (!isDateInTimeframe(appr.timestamp)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          appr.id.toLowerCase().includes(normalizedQuery) ||
+          appr.type.toLowerCase().includes(normalizedQuery) ||
+          appr.title.toLowerCase().includes(normalizedQuery) ||
+          appr.requester.toLowerCase().includes(normalizedQuery) ||
+          appr.department.toLowerCase().includes(normalizedQuery) ||
+          (appr.projectCode && appr.projectCode.toLowerCase().includes(normalizedQuery))
+        );
+      }),
+    [approvals, timeframe, normalizedQuery]
+  );
+
+  const filteredIncentives = useMemo(
+    () =>
+      incentives.filter(inc => {
+        if (!isDateInTimeframe(inc.approvalDate || inc.claimDate)) return false;
+        if (!normalizedQuery) return true;
+        return (
+          inc.projectCode.toLowerCase().includes(normalizedQuery) ||
+          inc.projectName.toLowerCase().includes(normalizedQuery) ||
+          inc.poNumber.toLowerCase().includes(normalizedQuery) ||
+          inc.vertical.toLowerCase().includes(normalizedQuery)
+        );
+      }),
+    [incentives, timeframe, normalizedQuery]
+  );
+
+  const filteredBusinessUnits = useMemo(
+    () =>
+      businessUnits.filter(unit => {
+        if (selectedScope !== 'ALL' && unit.name !== selectedScope) return false;
+        if (!normalizedQuery) return true;
+        const unitMatch =
+          unit.name.toLowerCase().includes(normalizedQuery) ||
+          unit.code.toLowerCase().includes(normalizedQuery) ||
+          unit.headOfBusiness.toLowerCase().includes(normalizedQuery);
+        if (unitMatch) return true;
+        return (
+          filteredProjects.some(p => p.vertical === unit.name) ||
+          filteredQuotations.some(q => q.vertical === unit.name) ||
+          filteredInvoices.some(i => i.vertical === unit.name) ||
+          filteredPOs.some(po => po.vertical === unit.name) ||
+          filteredExpenses.some(e => e.vertical === unit.name)
+        );
+      }),
+    [businessUnits, selectedScope, normalizedQuery, filteredProjects, filteredQuotations, filteredInvoices, filteredPOs, filteredExpenses]
+  );
+
   /* =========================================================================
      EXECUTIVE SUMMARY METRICS
      ========================================================================= */
   const metrics = useMemo(() => {
-    // 1. Invoiced & Cash
-    const totalInvoiced = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const totalCollected = invoices.reduce((sum, inv) => sum + inv.amountPaid, 0);
-    const totalOutstanding = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
-    const overdueInvoices = invoices.filter(inv => inv.status === 'Overdue');
+    // 1. Invoiced & Cash (exclude Proforma & Converted drafts from realized revenue & receivables)
+    const totalInvoiced = filteredInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
+    const totalCollected = filteredInvoices.reduce((sum, inv) => sum + inv.amountPaid, 0);
+    const totalOutstanding = filteredInvoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
+    const overdueInvoices = filteredInvoices.filter(inv => inv.status === 'Overdue');
     const totalOverdueAmount = overdueInvoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
     const collectionRate = totalInvoiced > 0 ? (totalCollected / totalInvoiced) * 100 : 0;
 
     // 2. Sales Pipeline
-    const currentQuotes = quotations.filter(q => q.isCurrent);
+    const currentQuotes = filteredQuotations.filter(q => q.isCurrent);
     const totalPipelineValue = currentQuotes.reduce((sum, q) => sum + q.totalAmount, 0);
     const wonQuotes = currentQuotes.filter(q => q.status === 'Accepted');
     const winRate = currentQuotes.length > 0 ? (wonQuotes.length / currentQuotes.length) * 100 : 0;
 
     // 3. Projects Execution
-    const activeProjects = projects.filter(p => p.status === 'Active' || p.status === 'At Risk');
+    const activeProjects = filteredProjects.filter(p => p.status === 'Active' || p.status === 'At Risk');
     const totalApprovedBudget = activeProjects.reduce((sum, p) => sum + p.budgetApproved, 0);
     const totalActualCost = activeProjects.reduce((sum, p) => sum + p.actualCost, 0);
     const totalCommittedCost = activeProjects.reduce((sum, p) => sum + p.committedCost, 0);
@@ -179,15 +351,15 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       : 0;
 
     // 4. Warehouse Valuation
-    const totalStockValuation = inventory.reduce((sum, item) => sum + (item.onHand * item.unitCost), 0);
-    const lowStockCount = inventory.filter(i => i.available <= i.minThreshold).length;
+    const totalStockValuation = filteredInventory.reduce((sum, item) => sum + (item.onHand * item.unitCost), 0);
+    const lowStockCount = filteredInventory.filter(i => i.available <= i.minThreshold).length;
 
     // 5. Governance & Approvals
-    const pendingApprovalsCount = approvals.filter(a => a.status === 'Pending').length;
+    const pendingApprovalsCount = filteredApprovals.filter(a => a.status === 'Pending').length;
 
     // 6. Cost Savings
-    const totalSavings = incentives.reduce((sum, inc) => sum + inc.savingsAchieved, 0);
-    const totalRetained = incentives.reduce((sum, inc) => sum + inc.retainedCompanyGain, 0);
+    const totalSavings = filteredIncentives.reduce((sum, inc) => sum + inc.savingsAchieved, 0);
+    const totalRetained = filteredIncentives.reduce((sum, inc) => sum + inc.retainedCompanyGain, 0);
 
     return {
       totalInvoiced,
@@ -209,7 +381,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       totalSavings,
       totalRetained
     };
-  }, [invoices, quotations, projects, inventory, approvals, incentives]);
+  }, [filteredInvoices, filteredQuotations, filteredProjects, filteredInventory, filteredApprovals, filteredIncentives]);
 
   /* =========================================================================
      SMART NARRATIVE INSIGHTS
@@ -217,23 +389,24 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   const smartInsights = useMemo(() => {
     const lines: { text: string; tag: 'success' | 'warning' | 'info'; icon: any }[] = [];
 
-    // Financial & Cashflow Alert
-    if (metrics.overdueCount > 0) {
-      lines.push({
-        text: `Receivables Alert: ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)} Lakh across ${metrics.overdueCount} customer invoice(s) is past payment terms. Priority followup required.`,
-        tag: 'warning',
-        icon: AlertTriangle
-      });
-    } else {
-      lines.push({
-        text: `Cashflow Health: 100% of issued customer milestones are within credit terms or settled. Total realization is ${metrics.collectionRate.toFixed(1)}%.`,
-        tag: 'success',
-        icon: CheckCircle2
-      });
+    if (canViewFinancialMargins) {
+      if (metrics.overdueCount > 0) {
+        lines.push({
+          text: `Receivables Alert: ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)} Lakh across ${metrics.overdueCount} customer invoice(s) is past payment terms. Priority followup required.`,
+          tag: 'warning',
+          icon: AlertTriangle
+        });
+      } else {
+        lines.push({
+          text: `Cashflow Health: All filtered tax invoices are settled or within terms. Collection rate: ${metrics.collectionRate.toFixed(1)}%.`,
+          tag: 'success',
+          icon: CheckCircle2
+        });
+      }
     }
 
     // Projects Execution
-    const atRisk = projects.filter(p => p.status === 'At Risk' || (p.actualCost + p.committedCost > p.budgetApproved));
+    const atRisk = filteredProjects.filter(p => p.status === 'At Risk' || (p.actualCost + p.committedCost > p.budgetApproved));
     if (atRisk.length > 0) {
       lines.push({
         text: `Execution Flag: Project ${atRisk[0].code} (${atRisk[0].name}) is flagged for attention. Milestone: "${atRisk[0].currentMilestone}".`,
@@ -248,195 +421,294 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       });
     }
 
+    // Governance Signal for Admin / Reviewers
+    if (!canViewFinancialMargins) {
+      lines.push({
+        text: `Governance Queue: ${metrics.pendingApprovalsCount} approval request(s) visible in current filter scope.`,
+        tag: metrics.pendingApprovalsCount > 0 ? 'warning' : 'info',
+        icon: ShieldCheck
+      });
+    }
+
     // Yard & Inventory
     if (metrics.lowStockCount > 0) {
       lines.push({
-        text: `Peenya Yard Alert: ${metrics.lowStockCount} raw material/tooling SKU(s) reached minimum reorder thresholds. Auto-PR suggestions generated.`,
+        text: `Warehouse Alert: ${metrics.lowStockCount} raw material/tooling SKU(s) reached minimum reorder thresholds.`,
         tag: 'warning',
         icon: AlertTriangle
       });
     } else {
       lines.push({
-        text: `Warehouse Integrity: ₹${(metrics.totalStockValuation / 100000).toFixed(2)} Lakh stock valuation in Peenya Yard with zero stockouts.`,
+        text: `Warehouse Integrity: ${filteredInventory.length} distinct SKU(s) in current filter with zero low-stock alerts.`,
         tag: 'success',
         icon: CheckCircle2
       });
     }
 
     return lines;
-  }, [metrics, projects]);
+  }, [metrics, filteredProjects, filteredInventory, canViewFinancialMargins]);
 
   /* =========================================================================
-     CSV EXPORT GENERATOR
+     UNIFIED SAFE EXPORT DATASET BUILDER (CSV + XLSX)
      ========================================================================= */
-  const handleExportCSV = () => {
-    let headers: string[] = [];
-    let rows: (string | number)[][] = [];
+  const buildActiveReportDataset = (): {
+    headers: string[];
+    rows: ExportCellValue[][];
+    filenameBase: string;
+    sheetName: string;
+  } => {
     const dateStamp = new Date().toISOString().split('T')[0];
-    let filename = `ligent-report-${activeCategory}-${dateStamp}.csv`;
+    const filenameBase = `ligent-report-${activeCategory}-${dateStamp}`;
+    const now = new Date();
 
     if (activeCategory === 'commercial') {
-      headers = ['Quote / Lead Ref', 'Customer Name', 'Vertical', 'Value (INR)', 'Estimated Cost (INR)', 'Gross Margin %', 'Revisions', 'Status', 'Date'];
-      rows = quotations.map(q => [
-        q.quotationNumber,
-        `"${q.customerName.replace(/"/g, '""')}"`,
-        q.vertical,
-        q.totalAmount,
-        q.totalCost,
-        q.grossMarginPercent.toFixed(1),
-        q.revisionNumber,
-        q.status,
-        q.date
-      ]);
-    } else if (activeCategory === 'projects') {
-      headers = ['Project Code', 'Project Name', 'Client', 'Vertical', 'Milestone', 'Progress %', 'Approved Budget (INR)', 'Actual Cost (INR)', 'Committed Cost (INR)', 'Status'];
-      rows = projects.map(p => [
-        p.code,
-        `"${p.name.replace(/"/g, '""')}"`,
-        `"${p.customerName.replace(/"/g, '""')}"`,
-        p.vertical,
-        `"${p.currentMilestone.replace(/"/g, '""')}"`,
-        p.progressPercent,
-        p.budgetApproved,
-        p.actualCost,
-        p.committedCost,
-        p.status
-      ]);
-    } else if (activeCategory === 'financials') {
-      headers = ['Project / Account', 'Vertical', 'Invoiced Revenue (INR)', 'PO Direct Costs (INR)', 'Site Expenses (INR)', 'Net Profit (INR)', 'Margin %'];
-      rows = projects.map(p => {
-        const pInvoices = invoices.filter(i => i.projectCode === p.code);
-        const pPOs = purchaseOrders.filter(po => po.projectCode === p.code);
-        const pExps = siteExpenses.filter(e => e.projectCode === p.code);
-        const rev = pInvoices.reduce((sum, i) => sum + i.totalAmount, 0);
-        const poCosts = pPOs.reduce((sum, po) => sum + po.totalAmount, 0);
-        const expCosts = pExps.reduce((sum, e) => sum + e.amount, 0);
-        const totalCost = poCosts + expCosts;
-        const netProfit = rev - totalCost;
-        const margin = rev > 0 ? ((netProfit / rev) * 100).toFixed(1) : '0.0';
-        return [
-          p.code,
-          p.vertical,
-          rev,
-          poCosts,
-          expCosts,
-          netProfit,
-          margin
-        ];
-      });
-    } else if (activeCategory === 'receivables') {
-      headers = ['Invoice Number', 'Customer Name', 'Project Code', 'Vertical', 'Issue Date', 'Due Date', 'Total Amount (INR)', 'GST Tax Amount (INR)', 'Paid (INR)', 'Balance Due (INR)', 'IRN Status', 'IRN Hash', 'E-Way Bill Number', 'Days Overdue', 'Status'];
-      rows = invoices.map(inv => {
-        const isOverdue = inv.status === 'Overdue';
-        const dueDate = new Date(inv.dueDate);
-        const now = new Date('2026-10-26');
-        const diffDays = Math.max(0, Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 3600 * 24)));
-        return [
-          inv.invoiceNumber,
-          `"${inv.customerName.replace(/"/g, '""')}"`,
-          inv.projectCode,
-          inv.vertical || 'Commercial',
-          inv.issueDate,
-          inv.dueDate,
-          inv.totalAmount,
-          inv.taxAmount,
-          inv.amountPaid,
-          inv.balanceDue,
-          inv.irnStatus || 'Not Generated',
-          inv.irn || 'N/A',
-          inv.ewbNumber || 'N/A',
-          isOverdue ? diffDays : 0,
-          inv.status
-        ];
-      });
-    } else if (activeCategory === 'procurement') {
-      headers = ['PO Number', 'Supplier Name', 'Project Code', 'PO Amount (INR)', 'Status', 'Issue Date', 'Expected Delivery', 'Budget Overrun Flag'];
-      rows = purchaseOrders.map(po => [
-        po.poNumber,
-        `"${po.supplierName.replace(/"/g, '""')}"`,
-        po.projectCode,
-        po.totalAmount,
-        po.status,
-        po.issueDate,
-        po.expectedDelivery,
-        po.budgetCheck?.isOverBudget ? 'OVERRUN LOCKED' : 'CLEAR'
-      ]);
-    } else if (activeCategory === 'inventory') {
-      headers = ['Part Code', 'Material Name', 'Category', 'Warehouse Bay', 'On Hand', 'Reserved', 'Available', 'Unit Cost (INR)', 'Valuation (INR)', 'Threshold', 'Health'];
-      rows = inventory.map(item => [
-        item.code,
-        `"${item.name.replace(/"/g, '""')}"`,
-        item.category,
-        `"${item.warehouseLocation.replace(/"/g, '""')}"`,
-        item.onHand,
-        item.reserved,
-        item.available,
-        item.unitCost,
-        item.onHand * item.unitCost,
-        item.minThreshold,
-        item.available <= item.minThreshold ? 'LOW STOCK' : 'HEALTHY'
-      ]);
-    } else if (activeCategory === 'approvals') {
-      headers = ['Approval ID', 'Type', 'Requester', 'Department', 'Reference', 'Amount (INR)', 'Status', 'Timestamp'];
-      rows = approvals.map(appr => [
-        appr.id,
-        appr.type,
-        appr.requester,
-        appr.department,
-        appr.projectCode || 'N/A',
-        appr.amount,
-        appr.status,
-        appr.timestamp
-      ]);
-    } else if (activeCategory === 'incentives') {
-      headers = ['Project Code', 'PO Value (INR)', 'Director Expense Cap (INR)', 'Actual Final Cost (INR)', 'Savings Achieved (INR)', 'Gainshare %', 'Incentive Pool (INR)', 'Retained Company Profit (INR)', 'Status'];
-      rows = incentives.map(inc => [
-        inc.projectCode,
-        inc.poValue,
-        inc.expenseLimit,
-        inc.actualCost,
-        inc.savingsAchieved,
-        inc.incentivePercentage,
-        inc.incentiveAmount,
-        inc.retainedCompanyGain,
-        inc.status
-      ]);
-    } else {
-      // Overview Multi-Vertical
-      headers = ['Vertical Unit', 'Active Projects', 'Open Quotes', 'Invoiced Revenue (INR)', 'Operational Costs (INR)', 'Net Profit (INR)', 'Margin %', 'Health Status'];
-      rows = businessUnits.map(unit => {
-        const pList = projects.filter(p => p.vertical === unit.name);
-        const qList = quotations.filter(q => q.vertical === unit.name);
-        const invList = invoices.filter(i => i.vertical === unit.name);
-        const poList = purchaseOrders.filter(po => po.vertical === unit.name);
-        const expList = siteExpenses.filter(e => e.vertical === unit.name);
-        const rev = invList.reduce((sum, i) => sum + i.totalAmount, 0);
-        const costs = poList.reduce((sum, po) => sum + po.totalAmount, 0) + expList.reduce((sum, e) => sum + e.amount, 0);
-        const net = Math.max(0, rev - costs);
-        const margin = rev > 0 ? ((net / rev) * 100).toFixed(1) : '25.0';
-        return [
-          unit.name,
-          pList.length,
-          qList.length,
-          rev,
-          costs,
-          net,
-          margin,
-          pList.some(p => Boolean(p.mainBlocker)) ? 'At Risk' : 'Healthy'
-        ];
-      });
+      return {
+        filenameBase,
+        sheetName: 'Commercial Pipeline',
+        headers: [
+          'Quote Ref',
+          'Customer Name',
+          'Vertical',
+          'Value (INR)',
+          'Estimated Cost (INR)',
+          ...(canViewFinancialMargins ? ['Gross Margin %'] : []),
+          'Revisions',
+          'Status',
+          'Date'
+        ],
+        rows: filteredQuotations.map(q => [
+          q.quotationNumber,
+          q.customerName,
+          q.vertical,
+          q.totalAmount,
+          q.totalCost,
+          ...(canViewFinancialMargins ? [Number(q.grossMarginPercent.toFixed(1))] : []),
+          q.revisionNumber,
+          q.status,
+          q.date
+        ])
+      };
     }
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + 
-      [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (activeCategory === 'projects') {
+      return {
+        filenameBase,
+        sheetName: 'Projects Execution',
+        headers: [
+          'Project Code',
+          'Project Name',
+          'Client',
+          'Vertical',
+          'Milestone',
+          'Progress %',
+          'Approved Budget (INR)',
+          'Actual Cost (INR)',
+          'Committed Cost (INR)',
+          'Status'
+        ],
+        rows: filteredProjects.map(p => [
+          p.code,
+          p.name,
+          p.customerName,
+          p.vertical,
+          p.currentMilestone,
+          p.progressPercent,
+          p.budgetApproved,
+          p.actualCost,
+          p.committedCost,
+          p.status
+        ])
+      };
+    }
+
+    if (activeCategory === 'financials') {
+      return {
+        filenameBase,
+        sheetName: 'Project Financials',
+        headers: [
+          'Project / Account',
+          'Vertical',
+          'Invoiced Revenue (INR)',
+          'PO Direct Costs (INR)',
+          'Site Expenses (INR)',
+          'Net Profit (INR)',
+          'Margin %'
+        ],
+        rows: filteredProjects.map(p => {
+          const pInvoices = filteredInvoices.filter(i => i.projectCode === p.code);
+          const pPOs = filteredPOs.filter(po => po.projectCode === p.code);
+          const pExps = filteredExpenses.filter(e => e.projectCode === p.code);
+          const rev = pInvoices.reduce((sum, i) => sum + i.totalAmount, 0);
+          const poCosts = pPOs.reduce((sum, po) => sum + po.totalAmount, 0);
+          const expCosts = pExps.reduce((sum, e) => sum + e.amount, 0);
+          const totalCost = poCosts + expCosts;
+          const netProfit = rev - totalCost;
+          const margin = rev > 0 ? Number(((netProfit / rev) * 100).toFixed(1)) : 0;
+          return [p.code, p.vertical, rev, poCosts, expCosts, netProfit, margin];
+        })
+      };
+    }
+
+    if (activeCategory === 'receivables') {
+      return {
+        filenameBase,
+        sheetName: 'Receivables Aging',
+        headers: [
+          'Invoice Number',
+          'Customer Name',
+          'Project Code',
+          'Vertical',
+          'Issue Date',
+          'Due Date',
+          'Total Amount (INR)',
+          'GST Tax Amount (INR)',
+          'Paid (INR)',
+          'Balance Due (INR)',
+          'IRN Status',
+          'IRN Hash',
+          'E-Way Bill Number',
+          'Days Overdue',
+          'Status'
+        ],
+        rows: filteredInvoices.map(inv => {
+          const isOverdue = inv.status === 'Overdue';
+          const dueDate = new Date(inv.dueDate);
+          const diffDays = Number.isNaN(dueDate.getTime())
+            ? 0
+            : Math.max(0, Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 3600 * 24)));
+          return [
+            inv.invoiceNumber,
+            inv.customerName,
+            inv.projectCode,
+            inv.vertical || 'Commercial',
+            inv.issueDate,
+            inv.dueDate,
+            inv.totalAmount,
+            inv.taxAmount,
+            inv.amountPaid,
+            inv.balanceDue,
+            inv.irnStatus || 'Not Generated',
+            inv.irn || 'N/A',
+            inv.ewbNumber || 'N/A',
+            isOverdue ? diffDays : 0,
+            inv.status
+          ];
+        })
+      };
+    }
+
+    if (activeCategory === 'procurement') {
+      return {
+        filenameBase,
+        sheetName: 'Procurement POs',
+        headers: ['PO Number', 'Supplier Name', 'Project Code', 'PO Amount (INR)', 'Status', 'Issue Date', 'Expected Delivery', 'Budget Overrun Flag'],
+        rows: filteredPOs.map(po => [
+          po.poNumber,
+          po.supplierName,
+          po.projectCode,
+          po.totalAmount,
+          po.status,
+          po.issueDate,
+          po.expectedDelivery,
+          po.budgetCheck?.isOverBudget ? 'OVERRUN LOCKED' : 'CLEAR'
+        ])
+      };
+    }
+
+    if (activeCategory === 'inventory') {
+      return {
+        filenameBase,
+        sheetName: 'Warehouse Stock',
+        headers: ['Part Code', 'Material Name', 'Category', 'Warehouse Bay', 'On Hand', 'Reserved', 'Available', 'Unit Cost (INR)', 'Valuation (INR)', 'Threshold', 'Health'],
+        rows: filteredInventory.map(item => [
+          item.code,
+          item.name,
+          item.category,
+          item.warehouseLocation,
+          item.onHand,
+          item.reserved,
+          item.available,
+          item.unitCost,
+          item.onHand * item.unitCost,
+          item.minThreshold,
+          item.available <= item.minThreshold ? 'LOW STOCK' : 'HEALTHY'
+        ])
+      };
+    }
+
+    if (activeCategory === 'approvals') {
+      return {
+        filenameBase,
+        sheetName: 'Approvals Ledger',
+        headers: ['Approval ID', 'Type', 'Requester', 'Department', 'Reference', 'Amount (INR)', 'Status', 'Timestamp'],
+        rows: filteredApprovals.map(appr => [
+          appr.id,
+          appr.type,
+          appr.requester,
+          appr.department,
+          appr.projectCode || 'N/A',
+          appr.amount,
+          appr.status,
+          appr.timestamp
+        ])
+      };
+    }
+
+    if (activeCategory === 'incentives') {
+      return {
+        filenameBase,
+        sheetName: 'Cost Savings Ledger',
+        headers: ['Project Code', 'PO Value (INR)', 'Director Expense Cap (INR)', 'Actual Final Cost (INR)', 'Savings Achieved (INR)', 'Gainshare %', 'Incentive Pool (INR)', 'Retained Company Profit (INR)', 'Status'],
+        rows: filteredIncentives.map(inc => [
+          inc.projectCode,
+          inc.poValue,
+          inc.expenseLimit,
+          inc.actualCost,
+          inc.savingsAchieved,
+          inc.incentivePercentage,
+          inc.incentiveAmount,
+          inc.retainedCompanyGain,
+          inc.status
+        ])
+      };
+    }
+
+    // Overview Multi-Vertical (respects canViewFinancialMargins for Admin role)
+    return {
+      filenameBase,
+      sheetName: '360 Overview',
+      headers: canViewFinancialMargins
+        ? ['Vertical Unit', 'Head of Unit', 'Active Projects', 'Open Quotes', 'Invoiced Revenue (INR)', 'Operational Costs (INR)', 'Net Profit (INR)', 'Margin %', 'Health Status']
+        : ['Vertical Unit', 'Head of Unit', 'Active Projects', 'Open Quotes', 'Health Status'],
+      rows: filteredBusinessUnits.map(unit => {
+        const pList = filteredProjects.filter(p => p.vertical === unit.name);
+        const qList = filteredQuotations.filter(q => q.vertical === unit.name && q.isCurrent);
+        const health = pList.some(p => Boolean(p.mainBlocker)) ? 'At Risk' : 'Healthy';
+        if (!canViewFinancialMargins) {
+          return [unit.name, unit.headOfBusiness, pList.length, qList.length, health];
+        }
+        const invList = filteredInvoices.filter(i => i.vertical === unit.name);
+        const poList = filteredPOs.filter(po => po.vertical === unit.name);
+        const expList = filteredExpenses.filter(e => e.vertical === unit.name);
+        const rev = invList.reduce((sum, i) => sum + i.totalAmount, 0);
+        const costs = poList.reduce((sum, po) => sum + po.totalAmount, 0) + expList.reduce((sum, e) => sum + e.amount, 0);
+        const net = rev - costs;
+        const margin = rev > 0 ? Number(((net / rev) * 100).toFixed(1)) : 0;
+        return [unit.name, unit.headOfBusiness, pList.length, qList.length, rev, costs, net, margin, health];
+      })
+    };
+  };
+
+  const handleExportCSV = () => {
+    if (activeCategory === 'audit') return;
+    const { filenameBase, headers, rows } = buildActiveReportDataset();
+    downloadCsvFile(`${filenameBase}.csv`, headers, rows);
+  };
+
+  const handleExportXLSX = async () => {
+    if (activeCategory === 'audit') return;
+    const { filenameBase, sheetName, headers, rows } = buildActiveReportDataset();
+    await downloadXlsxFile(`${filenameBase}.xlsx`, sheetName, headers, rows);
   };
 
   /* =========================================================================
@@ -450,17 +722,21 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
      COPY EXECUTIVE SUMMARY
      ========================================================================= */
   const handleCopySummary = () => {
-    const summaryText = `Ligent Machines ERP — ${activeCategory.toUpperCase()} REPORT SUMMARY (${selectedScope})
+    const teamUsers = industrialStore.getUsers();
+    const currentUser = industrialStore.getCurrentUser();
+    const directorName = teamUsers.find(u => u.role === 'Director')?.name || 'Director';
+    const financeLeadName = teamUsers.find(u => u.role === 'Finance Lead')?.name || 'Finance Lead';
+    const financialSummaryLines = canViewFinancialMargins
+      ? `• Invoiced Revenue: ₹${(metrics.totalInvoiced / 100000).toFixed(2)} Lakh (Realization: ${metrics.collectionRate.toFixed(1)}%)\n• Commercial Pipeline: ₹${(metrics.totalPipelineValue / 100000).toFixed(2)} Lakh (${metrics.openQuotesCount} Active Quotes, ${metrics.winRate.toFixed(1)}% Win Rate)\n• Receivables Aging: ₹${(metrics.totalOutstanding / 100000).toFixed(2)} Lakh Due (Overdue: ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)} Lakh across ${metrics.overdueCount} bills)\n• Cost Savings Retained: ₹${(metrics.totalRetained / 100000).toFixed(2)} Lakh verified company savings\n`
+      : `• Pending Governance Approvals: ${metrics.pendingApprovalsCount} request(s) awaiting action\n`;
+
+    const summaryText = `Ligent Machines ERP — ${activeCategory.toUpperCase()} REPORT SUMMARY (${selectedScope} | ${timeframe.toUpperCase()})
 Generated on: ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
 ----------------------------------------------------------------------
-• Invoiced Revenue: ₹${(metrics.totalInvoiced / 100000).toFixed(2)} Lakh (Realization: ${metrics.collectionRate.toFixed(1)}%)
-• Commercial Pipeline: ₹${(metrics.totalPipelineValue / 100000).toFixed(2)} Lakh (${metrics.openQuotesCount} Active Quotes, ${metrics.winRate.toFixed(1)}% Win Rate)
-• Active Contracts: ${metrics.activeProjectsCount} Projects (Average Progress: ${metrics.avgProgress}%)
-• Receivables Aging: ₹${(metrics.totalOutstanding / 100000).toFixed(2)} Lakh Due (Overdue: ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)} Lakh across ${metrics.overdueCount} bills)
-• Peenya Yard Valuation: ₹${(metrics.totalStockValuation / 100000).toFixed(2)} Lakh (${metrics.lowStockCount} Low-Stock SKUs)
-• Cost Savings Retained: ₹${(metrics.totalRetained / 100000).toFixed(2)} Lakh verified company savings
+${financialSummaryLines}• Active Contracts: ${metrics.activeProjectsCount} Projects (Average Progress: ${metrics.avgProgress}%)
+• Warehouse SKUs: ${filteredInventory.length} tracked item(s) (${metrics.lowStockCount} Low-Stock Alerts)
 ----------------------------------------------------------------------
-Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
+Prepared by: ${currentUser?.name || currentRole} (${currentRole}) | Director: ${directorName} | Finance: ${financeLeadName}`;
 
     navigator.clipboard.writeText(summaryText);
     setCopiedToast(true);
@@ -469,14 +745,15 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
 
   const allCategories = [
     { id: 'overview', label: '360° Overview', icon: Layers },
-    { id: 'commercial', label: 'Commercial & Sales', icon: FileText, badge: quotations.length },
-    { id: 'projects', label: 'Projects Execution', icon: Boxes, badge: projects.length },
+    { id: 'commercial', label: 'Commercial & Sales', icon: FileText, badge: filteredQuotations.length },
+    { id: 'projects', label: 'Projects Execution', icon: Boxes, badge: filteredProjects.length },
     { id: 'financials', label: 'Financials & P&L', icon: DollarSign },
     { id: 'receivables', label: 'Receivables & Aging', icon: CreditCard, badge: metrics.overdueCount > 0 ? `${metrics.overdueCount} Overdue` : undefined, alert: metrics.overdueCount > 0 },
-    { id: 'procurement', label: 'Procurement & POs', icon: Briefcase, badge: purchaseOrders.length },
+    { id: 'procurement', label: 'Procurement & POs', icon: Briefcase, badge: filteredPOs.length },
     { id: 'inventory', label: 'Warehouse & Stock', icon: Package, badge: metrics.lowStockCount > 0 ? `${metrics.lowStockCount} Low` : undefined, alert: metrics.lowStockCount > 0 },
     { id: 'approvals', label: 'Approvals & Governance', icon: ShieldAlert, badge: metrics.pendingApprovalsCount > 0 ? metrics.pendingApprovalsCount : undefined },
-    { id: 'incentives', label: 'Cost Savings Ledger', icon: Award, badge: incentives.length }
+    { id: 'incentives', label: 'Cost Savings Ledger', icon: Award, badge: filteredIncentives.length },
+    { id: 'audit', label: 'System Audit Log', icon: ShieldCheck }
   ];
   const categories = allCategories.filter(cat => allowedCategories.includes(cat.id));
 
@@ -524,8 +801,8 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 aria-label="Filter reports by timeframe"
               >
                 <option value="all">All Time</option>
-                <option value="fy26">FY 2026-27 (Current Fiscal)</option>
-                <option value="q3">Current Quarter (Q3)</option>
+                <option value="fy26">{activeFyLabel} (Current Fiscal)</option>
+                <option value="q3">Current Quarter (Q{activeQuarterNumber})</option>
                 <option value="90d">Last 90 Days</option>
                 <option value="30d">Last 30 Days</option>
               </select>
@@ -578,16 +855,30 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
               <span>Print / PDF</span>
             </button>
 
-            <button
-              type="button"
-              className="btn-lime"
-              onClick={handleExportCSV}
-              title="Download active report table as CSV spreadsheet"
-              style={{ fontSize: '11.5px', padding: '6px 14px', borderRadius: '9999px' }}
-            >
-              <Download size={13} />
-              <span>Export CSV</span>
-            </button>
+            {activeCategory !== 'audit' && (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleExportCSV}
+                  title="Download active report table as CSV spreadsheet"
+                  style={{ fontSize: '11.5px', padding: '6px 12px', borderRadius: '9999px' }}
+                >
+                  <Download size={13} aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-lime"
+                  onClick={handleExportXLSX}
+                  title="Download active report table as Excel (.xlsx) workbook"
+                  style={{ fontSize: '11.5px', padding: '6px 14px', borderRadius: '9999px' }}
+                >
+                  <FileSpreadsheet size={13} aria-hidden="true" />
+                  <span>Export .XLSX</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -602,156 +893,180 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
           gap: '12px' 
         }}
       >
-        {/* Metric 1: Invoiced Revenue */}
-        <div 
-          style={{
-            background: '#ffffff',
-            border: 'var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 16px',
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Total Invoiced
-            </span>
-            <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#16a34a' }}>
-              <CreditCard size={13} />
+        {canViewFinancialMargins ? (
+          <>
+            {/* Metric 1: Invoiced Revenue */}
+            <div 
+              style={{
+                background: '#ffffff',
+                border: 'var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: '14px 16px',
+                boxShadow: 'var(--shadow-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Total Invoiced
+                </span>
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#16a34a' }}>
+                  <CreditCard size={13} />
+                </div>
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                ₹{(metrics.totalInvoiced / 100000).toFixed(2)} Lakh
+              </div>
+              <div style={{ fontSize: '11px', color: '#059669', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span>₹{(metrics.totalCollected / 100000).toFixed(2)}L Collected</span>
+                <span style={{ color: 'var(--text-light)' }}>•</span>
+                <span style={{ color: 'var(--text-secondary)' }}>{metrics.collectionRate.toFixed(0)}% Rate</span>
+              </div>
             </div>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            ₹{(metrics.totalInvoiced / 100000).toFixed(2)} Lakh
-          </div>
-          <div style={{ fontSize: '11px', color: '#059669', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>₹{(metrics.totalCollected / 100000).toFixed(2)}L Collected</span>
-            <span style={{ color: 'var(--text-light)' }}>•</span>
-            <span style={{ color: 'var(--text-secondary)' }}>{metrics.collectionRate.toFixed(0)}% Rate</span>
-          </div>
-        </div>
 
-        {/* Metric 2: Open Commercial Pipeline */}
-        <div 
-          style={{
-            background: '#ffffff',
-            border: 'var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 16px',
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Open Pipeline
-            </span>
-            <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#f0f9ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}>
-              <TrendingUp size={13} />
+            {/* Metric 2: Open Commercial Pipeline */}
+            <div 
+              style={{
+                background: '#ffffff',
+                border: 'var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: '14px 16px',
+                boxShadow: 'var(--shadow-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Open Pipeline
+                </span>
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#f0f9ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}>
+                  <TrendingUp size={13} />
+                </div>
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                ₹{(metrics.totalPipelineValue / 100000).toFixed(2)} Lakh
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                <span>{metrics.openQuotesCount} Current Quotes</span>
+                <span style={{ margin: '0 4px', color: 'var(--text-light)' }}>•</span>
+                <span style={{ color: '#0284c7' }}>{metrics.winRate.toFixed(0)}% Win Rate</span>
+              </div>
             </div>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            ₹{(metrics.totalPipelineValue / 100000).toFixed(2)} Lakh
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-            <span>{metrics.openQuotesCount} Current Quotes</span>
-            <span style={{ margin: '0 4px', color: 'var(--text-light)' }}>•</span>
-            <span style={{ color: '#0284c7' }}>{metrics.winRate.toFixed(0)}% Win Rate</span>
-          </div>
-        </div>
 
-        {/* Metric 3: Active Contracts Execution */}
-        <div 
-          style={{
-            background: '#ffffff',
-            border: 'var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 16px',
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Active Contracts
-            </span>
-            <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#d97706' }}>
-              <Boxes size={13} />
+            {/* Metric 3: Active Contracts Execution */}
+            <div 
+              style={{
+                background: '#ffffff',
+                border: 'var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: '14px 16px',
+                boxShadow: 'var(--shadow-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Active Contracts
+                </span>
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#d97706' }}>
+                  <Boxes size={13} />
+                </div>
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                {metrics.activeProjectsCount} Projects
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                <span>Avg {metrics.avgProgress}% Complete</span>
+                <span style={{ margin: '0 4px', color: 'var(--text-light)' }}>•</span>
+                <span style={{ color: '#d97706' }}>₹{(metrics.totalIncurredAndCommitted / 100000).toFixed(1)}L Spent</span>
+              </div>
             </div>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            {metrics.activeProjectsCount} Projects
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-            <span>Avg {metrics.avgProgress}% Complete</span>
-            <span style={{ margin: '0 4px', color: 'var(--text-light)' }}>•</span>
-            <span style={{ color: '#d97706' }}>₹{(metrics.totalIncurredAndCommitted / 100000).toFixed(1)}L Spent</span>
-          </div>
-        </div>
 
-        {/* Metric 4: Outstanding Receivables */}
-        <div 
-          style={{
-            background: '#ffffff',
-            border: metrics.overdueCount > 0 ? '1px solid rgba(239, 68, 68, 0.3)' : 'var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 16px',
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Receivables Balance
-            </span>
-            <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: metrics.overdueCount > 0 ? '#fee2e2' : '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', color: metrics.overdueCount > 0 ? '#dc2626' : '#64748b' }}>
-              <AlertTriangle size={13} />
+            {/* Metric 4: Outstanding Receivables */}
+            <div 
+              style={{
+                background: '#ffffff',
+                border: metrics.overdueCount > 0 ? '1px solid rgba(239, 68, 68, 0.3)' : 'var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: '14px 16px',
+                boxShadow: 'var(--shadow-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Receivables Balance
+                </span>
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: metrics.overdueCount > 0 ? '#fee2e2' : '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', color: metrics.overdueCount > 0 ? '#dc2626' : '#64748b' }}>
+                  <AlertTriangle size={13} />
+                </div>
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: metrics.overdueCount > 0 ? '#dc2626' : 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                ₹{(metrics.totalOutstanding / 100000).toFixed(2)} Lakh
+              </div>
+              <div style={{ fontSize: '11px', color: metrics.overdueCount > 0 ? '#b91c1c' : '#059669', fontWeight: 500 }}>
+                {metrics.overdueCount > 0 ? `⚠️ ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)}L Overdue (${metrics.overdueCount} bills)` : '✓ All accounts within terms'}
+              </div>
             </div>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: metrics.overdueCount > 0 ? '#dc2626' : 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            ₹{(metrics.totalOutstanding / 100000).toFixed(2)} Lakh
-          </div>
-          <div style={{ fontSize: '11px', color: metrics.overdueCount > 0 ? '#b91c1c' : '#059669', fontWeight: 500 }}>
-            {metrics.overdueCount > 0 ? `⚠️ ₹${(metrics.totalOverdueAmount / 100000).toFixed(2)}L Overdue (${metrics.overdueCount} bills)` : '✓ All accounts within terms'}
-          </div>
-        </div>
 
-        {/* Metric 5: Warehouse Yard Valuation */}
-        <div 
-          style={{
-            background: '#ffffff',
-            border: metrics.lowStockCount > 0 ? '1px solid rgba(245, 158, 11, 0.3)' : 'var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 16px',
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Peenya Yard Stock
-            </span>
-            <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#faf5ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9333ea' }}>
-              <Package size={13} />
+            {/* Metric 5: Warehouse Yard Valuation */}
+            <div 
+              style={{
+                background: '#ffffff',
+                border: metrics.lowStockCount > 0 ? '1px solid rgba(245, 158, 11, 0.3)' : 'var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: '14px 16px',
+                boxShadow: 'var(--shadow-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Yard Stock Value
+                </span>
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', background: '#faf5ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9333ea' }}>
+                  <Package size={13} />
+                </div>
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                ₹{(metrics.totalStockValuation / 100000).toFixed(2)} Lakh
+              </div>
+              <div style={{ fontSize: '11px', color: metrics.lowStockCount > 0 ? '#d97706' : '#059669', fontWeight: 500 }}>
+                {metrics.lowStockCount > 0 ? `⚠️ ${metrics.lowStockCount} SKUs below threshold` : `✓ ${filteredInventory.length} distinct items stocked`}
+              </div>
             </div>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            ₹{(metrics.totalStockValuation / 100000).toFixed(2)} Lakh
-          </div>
-          <div style={{ fontSize: '11px', color: metrics.lowStockCount > 0 ? '#d97706' : '#059669', fontWeight: 500 }}>
-            {metrics.lowStockCount > 0 ? `⚠️ ${metrics.lowStockCount} SKUs below threshold` : `✓ ${inventory.length} distinct items stocked`}
-          </div>
-        </div>
+          </>
+        ) : (
+          <>
+            <div style={{ background: '#ffffff', border: 'var(--border-hairline)', borderRadius: 'var(--radius-md)', padding: '14px 16px', boxShadow: 'var(--shadow-xs)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Business Verticals</span>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)' }}>{filteredBusinessUnits.length} Units</div>
+              <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{metrics.activeProjectsCount} Active Contracts ({metrics.avgProgress}% avg)</div>
+            </div>
+            <div style={{ background: '#ffffff', border: 'var(--border-hairline)', borderRadius: 'var(--radius-md)', padding: '14px 16px', boxShadow: 'var(--shadow-xs)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Pending Approvals</span>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: metrics.pendingApprovalsCount > 0 ? '#d97706' : 'var(--text-main)' }}>{metrics.pendingApprovalsCount} Requests</div>
+              <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Governance queue in current scope</div>
+            </div>
+            <div style={{ background: '#ffffff', border: 'var(--border-hairline)', borderRadius: 'var(--radius-md)', padding: '14px 16px', boxShadow: 'var(--shadow-xs)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Warehouse Stock Health</span>
+              <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)' }}>{filteredInventory.length} SKUs</div>
+              <div style={{ fontSize: '11px', color: metrics.lowStockCount > 0 ? '#d97706' : '#059669' }}>
+                {metrics.lowStockCount > 0 ? `${metrics.lowStockCount} below minimum buffer` : 'All stock buffers healthy'}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* =====================================================================
@@ -896,9 +1211,10 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
               {activeCategory === 'financials' && '💰 Financial Profit & Loss (P&L) & Cost Breakdown'}
               {activeCategory === 'receivables' && '💳 Accounts Receivable & Milestone Aging Ledger'}
               {activeCategory === 'procurement' && '📦 Procurement & Purchase Orders (POs) Ledger'}
-              {activeCategory === 'inventory' && '🏭 Peenya Yard Warehouse Inventory & Asset Valuation'}
+              {activeCategory === 'inventory' && '🏭 Warehouse Inventory & Asset Valuation'}
               {activeCategory === 'approvals' && '🛡️ Commercial Approvals & Governance Audit Trail'}
               {activeCategory === 'incentives' && '🏆 Cost Savings Gainsharing & Incentive Disbursement Ledger'}
+              {activeCategory === 'audit' && '🛡️ Security & System Audit Log (Server Events)'}
             </h3>
             <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
               Showing {selectedScope === 'ALL' ? 'all corporate business verticals' : selectedScope} • Click any row or ref to inspect full mathematical details or jump to module
@@ -906,7 +1222,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
           </div>
 
           <div style={{ fontSize: '11px', color: 'var(--text-secondary)', background: '#f8fafc', padding: '4px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(15,23,42,0.06)' }}>
-            Filter: <strong>{timeframe === 'all' ? 'All Time' : (timeframe === 'fy26' ? 'FY 2026-27' : timeframe)}</strong>
+            Filter: <strong>{timeframe === 'all' ? 'All Time' : (timeframe === 'fy26' ? activeFyLabel : (timeframe === 'q3' ? `Current Quarter (Q${activeQuarterNumber})` : timeframe))}</strong>
           </div>
         </div>
 
@@ -922,26 +1238,30 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                   <th>Head of Unit</th>
                   <th>Active Jobs</th>
                   <th>Open Quotes</th>
-                  <th style={{ textAlign: 'right' }}>Invoiced (₹)</th>
-                  <th style={{ textAlign: 'right' }}>Total Costs (₹)</th>
-                  <th style={{ textAlign: 'right' }}>Net Profit (₹)</th>
-                  <th style={{ textAlign: 'center' }}>Gross Margin</th>
+                  {canViewFinancialMargins && (
+                    <>
+                      <th style={{ textAlign: 'right' }}>Invoiced (₹)</th>
+                      <th style={{ textAlign: 'right' }}>Total Costs (₹)</th>
+                      <th style={{ textAlign: 'right' }}>Net Profit (₹)</th>
+                      <th style={{ textAlign: 'center' }}>Gross Margin</th>
+                    </>
+                  )}
                   <th style={{ textAlign: 'center' }}>Health</th>
                   <th style={{ textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {businessUnits.map(unit => {
-                  const pList = projects.filter(p => p.vertical === unit.name);
-                  const qList = quotations.filter(q => q.vertical === unit.name && q.isCurrent);
-                  const invList = invoices.filter(i => i.vertical === unit.name);
-                  const poList = purchaseOrders.filter(po => po.vertical === unit.name);
-                  const expList = siteExpenses.filter(e => e.vertical === unit.name);
+                {filteredBusinessUnits.map(unit => {
+                  const pList = filteredProjects.filter(p => p.vertical === unit.name);
+                  const qList = filteredQuotations.filter(q => q.vertical === unit.name && q.isCurrent);
+                  const invList = filteredInvoices.filter(i => i.vertical === unit.name);
+                  const poList = filteredPOs.filter(po => po.vertical === unit.name);
+                  const expList = filteredExpenses.filter(e => e.vertical === unit.name);
 
                   const rev = invList.reduce((sum, i) => sum + i.totalAmount, 0);
                   const costs = poList.reduce((sum, po) => sum + po.totalAmount, 0) + expList.reduce((sum, e) => sum + e.amount, 0);
-                  const net = Math.max(0, rev - costs);
-                  const margin = rev > 0 ? (net / rev) * 100 : 25;
+                  const net = rev - costs;
+                  const margin = rev > 0 ? (net / rev) * 100 : 0;
                   const hasBlocker = pList.some(p => Boolean(p.mainBlocker));
 
                   return (
@@ -978,20 +1298,24 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           {qList.length} Quotes
                         </span>
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600, fontSize: '13px' }}>
-                        ₹{(rev / 100000).toFixed(2)}L
-                      </td>
-                      <td style={{ textAlign: 'right', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-                        ₹{(costs / 100000).toFixed(2)}L
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600, color: '#059669', fontSize: '13px' }}>
-                        ₹{(net / 100000).toFixed(2)}L
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span style={{ fontWeight: 700, color: margin >= 25 ? '#059669' : '#d97706', fontSize: '12px' }}>
-                          {margin.toFixed(1)}%
-                        </span>
-                      </td>
+                      {canViewFinancialMargins && (
+                        <>
+                          <td style={{ textAlign: 'right', fontWeight: 600, fontSize: '13px' }}>
+                            ₹{(rev / 100000).toFixed(2)}L
+                          </td>
+                          <td style={{ textAlign: 'right', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                            ₹{(costs / 100000).toFixed(2)}L
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 600, color: net >= 0 ? '#059669' : '#dc2626', fontSize: '13px' }}>
+                            ₹{(net / 100000).toFixed(2)}L
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            <span style={{ fontWeight: 700, color: margin < 0 ? '#dc2626' : (margin >= 25 ? '#059669' : '#d97706'), fontSize: '12px' }}>
+                              {margin.toFixed(1)}%
+                            </span>
+                          </td>
+                        </>
+                      )}
                       <td style={{ textAlign: 'center' }}>
                         {hasBlocker ? (
                           <span className="status-pill warning" style={{ fontSize: '10.5px' }}>At Risk</span>
@@ -1006,7 +1330,11 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           onClick={() => {
                             setSelectedScope(unit.name);
                             industrialStore.setBusinessScope(unit.name);
-                            setActiveCategory('projects');
+                            if (allowedCategories.includes('projects')) {
+                              setActiveCategory('projects');
+                            } else {
+                              setActiveCategory('approvals');
+                            }
                           }}
                         >
                           <span>Inspect Unit</span>
@@ -1042,16 +1370,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {quotations
-                  .filter(q => {
-                    const matchSearch = !searchQuery || 
-                      q.quotationNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      q.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      q.vertical.toLowerCase().includes(searchQuery.toLowerCase());
-                    const matchDate = isDateInTimeframe(q.date);
-                    return matchSearch && matchDate;
-                  })
-                  .map(q => {
+                {filteredQuotations.map(q => {
                     const margin = q.grossMarginPercent;
                     const marginColor = margin >= 30 ? '#059669' : (margin >= 20 ? '#d97706' : '#dc2626');
 
@@ -1066,8 +1385,9 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                                 type: 'Commercial Quotation',
                                 title: q.quotationNumber,
                                 data: q,
-                                mathExplanation: `Quotation Value (₹${q.totalAmount.toLocaleString('en-IN')}) - Direct Cost (₹${q.totalCost.toLocaleString('en-IN')}) = Commercial Net Margin of ₹${(q.totalAmount - q.totalCost).toLocaleString('en-IN')} (${q.grossMarginPercent.toFixed(1)}%). Requires commercial sign-off if below 20%.`,
-                                targetTab: 'commercial'
+                                mathExplanation: `Quotation Value (₹${q.totalAmount.toLocaleString('en-IN')}) - Direct Cost (₹${q.totalCost.toLocaleString('en-IN')}) = Commercial Net Margin of ₹${(q.totalAmount - q.totalCost).toLocaleString('en-IN')} (${q.grossMarginPercent.toFixed(1)}%). Requires Director sign-off if below ${industrialStore.getSystemSettings().marginFloor}%.`,
+                                targetIntent: { tab: 'commercial', subTab: 'quotes', quotationId: q.id },
+                                targetTabLabel: 'COMMERCIAL'
                               });
                             }}
                           >
@@ -1107,7 +1427,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('commercial')}
+                            onClick={() => onNavigateToTab({ tab: 'commercial', subTab: 'quotes', quotationId: q.id })}
                             title="Open in Leads and Quotations Hub"
                           >
                             <span>Open</span>
@@ -1143,18 +1463,10 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {projects
-                  .filter(p => {
-                    const matchSearch = !searchQuery || 
-                      p.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      p.customerName.toLowerCase().includes(searchQuery.toLowerCase());
-                    const matchDate = isDateInTimeframe(p.startDate);
-                    return matchSearch && matchDate;
-                  })
-                  .map(p => {
+                {filteredProjects.map(p => {
                     const totalSpent = p.actualCost + p.committedCost;
                     const isOverBudget = totalSpent > p.budgetApproved;
+                    const utilPct = p.budgetApproved > 0 ? ((totalSpent / p.budgetApproved) * 100).toFixed(1) : '0.0';
 
                     return (
                       <tr key={p.id}>
@@ -1167,8 +1479,9 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                                 type: 'Project Contract',
                                 title: `${p.code} — ${p.name}`,
                                 data: p,
-                                mathExplanation: `Approved Baseline Budget: ₹${p.budgetApproved.toLocaleString('en-IN')}. Actual Site Costs Incurred: ₹${p.actualCost.toLocaleString('en-IN')}. Open PO Commitments: ₹${p.committedCost.toLocaleString('en-IN')}. Total Exposure: ₹${totalSpent.toLocaleString('en-IN')} (${((totalSpent / p.budgetApproved) * 100).toFixed(1)}% of budget). Headroom Remaining: ₹${Math.max(0, p.budgetApproved - totalSpent).toLocaleString('en-IN')}.`,
-                                targetTab: 'projects'
+                                mathExplanation: `Approved Baseline Budget: ₹${p.budgetApproved.toLocaleString('en-IN')}. Actual Site Costs Incurred: ₹${p.actualCost.toLocaleString('en-IN')}. Open PO Commitments: ₹${p.committedCost.toLocaleString('en-IN')}. Total Exposure: ₹${totalSpent.toLocaleString('en-IN')} (${utilPct}% of budget). Headroom Remaining: ₹${Math.max(0, p.budgetApproved - totalSpent).toLocaleString('en-IN')}.`,
+                                targetIntent: { tab: 'projects', projectCode: p.code },
+                                targetTabLabel: 'PROJECTS'
                               });
                             }}
                           >
@@ -1225,7 +1538,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('projects')}
+                            onClick={() => onNavigateToTab({ tab: 'projects', projectCode: p.code })}
                             title="Open in Projects Execution"
                           >
                             <span>Open</span>
@@ -1260,19 +1573,17 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {projects
-                  .filter(p => !searchQuery || p.code.toLowerCase().includes(searchQuery.toLowerCase()) || p.name.toLowerCase().includes(searchQuery.toLowerCase()))
-                  .map(p => {
-                    const pInvoices = invoices.filter(i => i.projectCode === p.code);
-                    const pPOs = purchaseOrders.filter(po => po.projectCode === p.code);
-                    const pExps = siteExpenses.filter(e => e.projectCode === p.code);
+                {filteredProjects.map(p => {
+                    const pInvoices = filteredInvoices.filter(i => i.projectCode === p.code);
+                    const pPOs = filteredPOs.filter(po => po.projectCode === p.code);
+                    const pExps = filteredExpenses.filter(e => e.projectCode === p.code);
 
                     const rev = pInvoices.reduce((sum, i) => sum + i.totalAmount, 0);
                     const poCosts = pPOs.reduce((sum, po) => sum + po.totalAmount, 0);
                     const expCosts = pExps.reduce((sum, e) => sum + e.amount, 0);
                     const totalCost = poCosts + expCosts;
                     const netProfit = rev - totalCost;
-                    const margin = rev > 0 ? (netProfit / rev) * 100 : (p.actualCost > 0 ? -10 : 25);
+                    const margin = rev > 0 ? (netProfit / rev) * 100 : 0;
 
                     return (
                       <tr key={p.id}>
@@ -1299,7 +1610,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           ₹{(netProfit / 100000).toFixed(2)}L
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span style={{ fontWeight: 700, color: margin >= 20 ? '#059669' : '#d97706', fontSize: '12px' }}>
+                          <span style={{ fontWeight: 700, color: margin < 0 ? '#dc2626' : (margin >= 20 ? '#059669' : '#d97706'), fontSize: '12px' }}>
                             {margin.toFixed(1)}%
                           </span>
                         </td>
@@ -1307,7 +1618,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('finance')}
+                            onClick={() => onNavigateToTab({ tab: 'finance', subTab: 'budget', projectCode: p.code })}
                             title="Open in Finance Module"
                           >
                             <span>Finance</span>
@@ -1344,20 +1655,13 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {invoices
-                  .filter(inv => {
-                    const matchSearch = !searchQuery || 
-                      inv.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      inv.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      inv.projectCode.toLowerCase().includes(searchQuery.toLowerCase());
-                    const matchDate = isDateInTimeframe(inv.issueDate);
-                    return matchSearch && matchDate;
-                  })
-                  .map(inv => {
+                {filteredInvoices.map(inv => {
                     const isOverdue = inv.status === 'Overdue';
                     const dueDate = new Date(inv.dueDate);
-                    const now = new Date('2026-10-26');
-                    const diffDays = Math.max(0, Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 3600 * 24)));
+                    const now = new Date();
+                    const diffDays = Number.isNaN(dueDate.getTime())
+                      ? 0
+                      : Math.max(0, Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 3600 * 24)));
 
                     let agingBucket = 'Current (0-30d)';
                     if (isOverdue) {
@@ -1377,8 +1681,9 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                                 type: 'Customer Invoice',
                                 title: inv.invoiceNumber,
                                 data: inv,
-                                mathExplanation: `Invoice total: ₹${inv.totalAmount.toLocaleString('en-IN')} (Base: ₹${inv.amount.toLocaleString('en-IN')} + 18% GST: ₹${inv.taxAmount.toLocaleString('en-IN')}). Amount received: ₹${inv.amountPaid.toLocaleString('en-IN')}. Outstanding balance due: ₹${inv.balanceDue.toLocaleString('en-IN')}. Issued: ${inv.issueDate}, Due: ${inv.dueDate} (${isOverdue ? `${diffDays} days past due date` : 'Within standard terms'}).`,
-                                targetTab: 'finance'
+                                mathExplanation: `Invoice total: ₹${inv.totalAmount.toLocaleString('en-IN')} (Base: ₹${inv.amount.toLocaleString('en-IN')} + GST: ₹${inv.taxAmount.toLocaleString('en-IN')}). Amount received: ₹${inv.amountPaid.toLocaleString('en-IN')}. Outstanding balance due: ₹${inv.balanceDue.toLocaleString('en-IN')}. Issued: ${inv.issueDate}, Due: ${inv.dueDate} (${isOverdue ? `${diffDays} days past due date` : 'Within standard terms'}).`,
+                                targetIntent: { tab: 'finance', subTab: 'invoices', invoiceId: inv.id },
+                                targetTabLabel: 'FINANCE'
                               });
                             }}
                           >
@@ -1431,7 +1736,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('finance')}
+                            onClick={() => onNavigateToTab({ tab: 'finance', subTab: 'invoices', invoiceId: inv.id })}
                             title="Open Invoice in Finance Module"
                           >
                             <span>Finance</span>
@@ -1467,16 +1772,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {purchaseOrders
-                  .filter(po => {
-                    const matchSearch = !searchQuery || 
-                      po.poNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      po.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      po.projectCode.toLowerCase().includes(searchQuery.toLowerCase());
-                    const matchDate = isDateInTimeframe(po.issueDate);
-                    return matchSearch && matchDate;
-                  })
-                  .map(po => {
+                {filteredPOs.map(po => {
                     const isOverrun = po.budgetCheck?.isOverBudget;
 
                     return (
@@ -1491,7 +1787,8 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                                 title: po.poNumber,
                                 data: po,
                                 mathExplanation: `Purchase Order issued to ${po.supplierName} under contract ${po.projectCode}. Approved baseline budget: ₹${po.budgetCheck?.approvedBudget?.toLocaleString('en-IN') || 'N/A'}. Resulting spent and committed: ₹${po.budgetCheck?.currentSpentAndCommitted?.toLocaleString('en-IN') || 'N/A'} (${po.budgetCheck?.resultingUtilization || 0}% utilization). Overrun flag: ${isOverrun ? 'LOCKED BY SYSTEM' : 'CLEAR'}.`,
-                                targetTab: 'procurement'
+                                targetIntent: { tab: 'procurement', subTab: 'pos', poNumber: po.poNumber },
+                                targetTabLabel: 'PROCUREMENT'
                               });
                             }}
                           >
@@ -1520,7 +1817,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('procurement')}
+                            onClick={() => onNavigateToTab({ tab: 'procurement', subTab: 'pos', poNumber: po.poNumber })}
                             title="Open in Procurement Module"
                           >
                             <span>Open</span>
@@ -1557,15 +1854,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {inventory
-                  .filter(item => {
-                    return !searchQuery || 
-                      item.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      item.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      item.warehouseLocation.toLowerCase().includes(searchQuery.toLowerCase());
-                  })
-                  .map(item => {
+                {filteredInventory.map(item => {
                     const isLowStock = item.available <= item.minThreshold;
                     const valuation = item.onHand * item.unitCost;
 
@@ -1580,8 +1869,9 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                                 type: 'Inventory Asset',
                                 title: `${item.code} — ${item.name}`,
                                 data: item,
-                                mathExplanation: `Total On-Hand: ${item.onHand} ${item.uom}. Reserved for Job Orders: ${item.reserved} ${item.uom}. Available for Consumption: ${item.available} ${item.uom}. Unit Cost: ₹${item.unitCost.toLocaleString('en-IN')}. Total Asset Value in Peenya Yard: ₹${valuation.toLocaleString('en-IN')}. Minimum Safety Threshold: ${item.minThreshold} ${item.uom} (${isLowStock ? 'BELOW SAFETY THRESHOLD' : 'HEALTHY BUFFER'}).`,
-                                targetTab: 'inventory'
+                                mathExplanation: `Total On-Hand: ${item.onHand} ${item.uom}. Reserved for Job Orders: ${item.reserved} ${item.uom}. Available for Consumption: ${item.available} ${item.uom}. Unit Cost: ₹${item.unitCost.toLocaleString('en-IN')}. Total Asset Value in Yard: ₹${valuation.toLocaleString('en-IN')}. Minimum Safety Threshold: ${item.minThreshold} ${item.uom} (${isLowStock ? 'BELOW SAFETY THRESHOLD' : 'HEALTHY BUFFER'}).`,
+                                targetIntent: 'inventory',
+                                targetTabLabel: 'INVENTORY'
                               });
                             }}
                           >
@@ -1655,15 +1945,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {approvals
-                  .filter(appr => {
-                    return !searchQuery || 
-                      appr.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      appr.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      appr.requester.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      (appr.projectCode && appr.projectCode.toLowerCase().includes(searchQuery.toLowerCase()));
-                  })
-                  .map(appr => {
+                {filteredApprovals.map(appr => {
                     return (
                       <tr key={appr.id}>
                         <td style={{ fontWeight: 600, color: '#0284c7' }}>{appr.id}</td>
@@ -1730,13 +2012,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 </tr>
               </thead>
               <tbody>
-                {incentives
-                  .filter(inc => {
-                    return !searchQuery || 
-                      inc.projectCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      inc.projectName.toLowerCase().includes(searchQuery.toLowerCase());
-                  })
-                  .map(inc => {
+                {filteredIncentives.map(inc => {
                     return (
                       <tr key={inc.id}>
                         <td style={{ fontWeight: 700, color: '#0284c7' }}>{inc.projectCode}</td>
@@ -1767,7 +2043,7 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                           <button 
                             className="btn-ghost"
                             style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}
-                            onClick={() => onNavigateToTab('finance')}
+                            onClick={() => onNavigateToTab({ tab: 'finance', subTab: 'incentives', projectCode: inc.projectCode })}
                             title="Open Gainsharing in Finance"
                           >
                             <span>Inspect</span>
@@ -1782,40 +2058,33 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
           </div>
         )}
 
+        {/* -------------------------------------------------------------------
+            SUB-VIEW: 10. SYSTEM AUDIT LOG (SERVER EVENTS)
+            ------------------------------------------------------------------- */}
+        {activeCategory === 'audit' && <AuditLogViewer />}
+
       </div>
 
       {/* =====================================================================
           6. LINE-ITEM INSPECTION DRAWER / MODAL
           ===================================================================== */}
-      {inspectItem && (
-        <div 
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.45)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '20px'
-          }}
-          onClick={() => setInspectItem(null)}
-        >
-          <div 
+      <NativeModalDialog
+        open={Boolean(inspectItem)}
+        onClose={() => setInspectItem(null)}
+        ariaLabelledBy="report-inspect-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '620px', width: '95vw', padding: 0 }}
+      >
+        {inspectItem && (
+          <div
             style={{
-              background: '#ffffff',
-              borderRadius: 'var(--radius-xl)',
-              maxWidth: '620px',
-              width: '100%',
               padding: '24px',
-              boxShadow: 'var(--shadow-modal)',
-              border: '1px solid rgba(15, 23, 42, 0.1)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '16px'
+              gap: '16px',
+              maxHeight: '88vh',
+              overflowY: 'auto'
             }}
-            onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -1823,15 +2092,17 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
                 <span style={{ fontSize: '11px', fontWeight: 600, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   {inspectItem.type} Audit Inspection
                 </span>
-                <h3 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', marginTop: '2px' }}>
+                <h1 id="report-inspect-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', margin: '2px 0 0' }}>
                   {inspectItem.title}
-                </h3>
+                </h1>
               </div>
               <button 
+                type="button"
+                aria-label="Close inspection dialog"
                 onClick={() => setInspectItem(null)}
-                style={{ background: '#f1f5f9', border: 'none', borderRadius: '9999px', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-secondary)' }}
+                className="modal-close-btn"
               >
-                <X size={15} />
+                ×
               </button>
             </div>
 
@@ -1889,24 +2160,25 @@ Executive Director: Andrew Forbat | Group Finance Lead: Meera Deshmukh`;
               >
                 Close
               </button>
-              {inspectItem.targetTab && (
+              {inspectItem.targetIntent && (
                 <button 
+                  type="button"
                   className="btn-lime"
                   onClick={() => {
-                    const tab = inspectItem.targetTab!;
+                    const target = inspectItem.targetIntent!;
                     setInspectItem(null);
-                    onNavigateToTab(tab);
+                    onNavigateToTab(target);
                   }}
                   style={{ fontSize: '12px', padding: '6px 16px', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
-                  <span>Open in {inspectItem.targetTab.toUpperCase()} Module</span>
+                  <span>Open in {inspectItem.targetTabLabel || 'Target'} Module</span>
                   <ArrowRight size={13} />
                 </button>
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
 
     </div>
   );

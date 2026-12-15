@@ -5,10 +5,15 @@ import { buildApiSecurityHeaders } from '../server/security.js';
 
 async function handleAuthRequest(request: Request): Promise<Response> {
   const startedAt = performance.now();
-  const incomingUrl = new URL(request.url);
+  const fallbackOrigin =
+    request.headers.get('origin') ||
+    (request.headers.get('host')
+      ? `${request.headers.get('x-forwarded-proto') || 'https'}://${request.headers.get('host')}`
+      : 'https://ligent-machines.vercel.app');
+  const incomingUrl = new URL(request.url, fallbackOrigin);
   const baPath = incomingUrl.searchParams.get('__ba_path');
 
-  let targetUrl = new URL(request.url);
+  const targetUrl = new URL(incomingUrl.toString());
   if (baPath !== null) {
     targetUrl.searchParams.delete('__ba_path');
     const cleanSubpath = baPath.replace(/^\/+/, '');

@@ -288,13 +288,11 @@ input, select, textarea {
   background: rgba(15, 23, 42, 0.22);
 }
 
-/* Reduced motion preference compliance */
+/* Reduced motion preference compliance: disable smooth-scrolling without a global wildcard animation-duration override */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  html,
+  .main-content {
+    scroll-behavior: auto;
   }
 }
 

@@ -60,6 +60,7 @@ export interface ParsedDocumentArtifacts {
   sheets: SheetDataChunk[];
   formatLabel: string;
   images: string[];
+  readError?: string;
 }
 
 export interface PoExtractionResult {
@@ -192,31 +193,101 @@ function normalizeDateCandidate(raw: string): string {
   return '';
 }
 
-function matchCustomerFromText(text: string, customers: CustomerRecord[], emailHint: string, gstinHint: string): CustomerRecord | undefined {
+const CUSTOMER_MATCH_STOPWORDS = new Set([
+  'ltd', 'limited', 'pvt', 'private', 'llp', 'inc', 'corp', 'corporation', 'co', 'company',
+  'india', 'indian', 'global', 'national', 'international', 'group', 'enterprise', 'enterprises',
+  'industries', 'industrial', 'engineering', 'engineers', 'systems', 'solutions', 'services',
+  'technologies', 'technology', 'tech', 'works', 'mfg', 'manufacturing', 'products',
+  'heavy', 'steel', 'steels', 'alloys', 'metals', 'metal', 'auto', 'automotive', 'power',
+  'energy', 'infra', 'infrastructure', 'division', 'unit', 'plant', 'traders', 'trading',
+  'distributors', 'associates', 'projects', 'machines', 'machinery', 'parts', 'components',
+  'equipment', 'equipments', 'fabricators', 'fabrication', 'precision', 'and', 'the', 'for',
+]);
+
+const GENERIC_EMAIL_DOMAINS = new Set([
+  'gmail.com', 'yahoo.com', 'yahoo.co.in', 'hotmail.com', 'outlook.com', 'live.com', 'icloud.com', 'rediffmail.com',
+]);
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function matchCustomerFromText(
+  text: string,
+  customers: CustomerRecord[],
+  emailHint: string,
+  gstinHint: string
+): CustomerRecord | undefined {
   const lower = text.toLowerCase();
-  if (gstinHint) {
-    const byGstin = customers.find(c => c.gstin && c.gstin.toLowerCase() === gstinHint.toLowerCase());
+  const normalizedHintGstin = (gstinHint || '').trim().toUpperCase();
+  const textGstinMatch = text.toUpperCase().match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/);
+  const resolvedGstin = normalizedHintGstin || (textGstinMatch ? textGstinMatch[0] : '');
+
+  if (resolvedGstin) {
+    const byGstin = customers.find(c => c.gstin && c.gstin.trim().toUpperCase() === resolvedGstin);
     if (byGstin) return byGstin;
   }
-  if (emailHint) {
-    const domain = emailHint.split('@')[1]?.toLowerCase();
-    const byEmail = customers.find(
-      c => c.email.toLowerCase() === emailHint.toLowerCase() || (domain && c.email.toLowerCase().endsWith(`@${domain}`))
-    );
-    if (byEmail) return byEmail;
-  }
-  for (const c of customers) {
-    const tokens = c.companyName
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter(t => t.length >= 3 && !['ltd', 'limited', 'pvt', 'private', 'india', 'division', 'heavy', 'engineering'].includes(t));
-    if (lower.includes(c.companyName.toLowerCase())) return c;
-    if (tokens.length > 0 && tokens.some(tok => lower.includes(tok))) {
-      return c;
+
+  const normalizedEmailHint = (emailHint || '').trim().toLowerCase();
+  if (normalizedEmailHint) {
+    const exactByEmail = customers.find(c => c.email && c.email.trim().toLowerCase() === normalizedEmailHint);
+    if (exactByEmail) return exactByEmail;
+    const domain = normalizedEmailHint.split('@')[1];
+    if (domain && !GENERIC_EMAIL_DOMAINS.has(domain)) {
+      const domainMatches = customers.filter(c => c.email && c.email.trim().toLowerCase().endsWith(`@${domain}`));
+      if (domainMatches.length === 1) return domainMatches[0];
     }
   }
-  return undefined;
+
+  const normalizedText = lower.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const tokenCustomerMap = new Map<string, number>();
+  const tokenized = customers.map(c => {
+    const cleanFullName = c.companyName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const distinctiveTokens = Array.from(
+      new Set(
+        cleanFullName
+          .split(/\s+/)
+          .filter(t => t.length >= 4 && !CUSTOMER_MATCH_STOPWORDS.has(t))
+      )
+    );
+    distinctiveTokens.forEach(tok => tokenCustomerMap.set(tok, (tokenCustomerMap.get(tok) || 0) + 1));
+    return { customer: c, cleanFullName, distinctiveTokens };
+  });
+
+  // Exact full company name match (with word boundaries)
+  for (const entry of tokenized) {
+    if (!entry.cleanFullName) continue;
+    const fullRe = new RegExp(`(?:^|\\s)${escapeRegExp(entry.cleanFullName)}(?:$|\\s)`);
+    if (fullRe.test(normalizedText) || lower.includes(entry.customer.companyName.toLowerCase())) {
+      return entry.customer;
+    }
+  }
+
+  // Scored distinctive token matching: require >=2 matching tokens, or 1 unambiguous token (>=5 chars) if company only has 1 distinctive token
+  let bestCustomer: CustomerRecord | undefined;
+  let bestScore = 0;
+  for (const entry of tokenized) {
+    if (entry.distinctiveTokens.length === 0) continue;
+    const matched = entry.distinctiveTokens.filter(tok => {
+      const re = new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i');
+      return re.test(text);
+    });
+    if (matched.length === 0) continue;
+
+    const minRequired = entry.distinctiveTokens.length === 1 ? 1 : 2;
+    const singleTokenQualified =
+      minRequired === 1 &&
+      matched[0].length >= 4 &&
+      (tokenCustomerMap.get(matched[0]) || 0) === 1;
+
+    if (matched.length >= 2 || singleTokenQualified) {
+      if (matched.length > bestScore) {
+        bestScore = matched.length;
+        bestCustomer = entry.customer;
+      }
+    }
+  }
+  return bestCustomer;
 }
 
 type RawExtractedLineItem = {
@@ -460,28 +531,80 @@ function parseLooseLines(text: string): {
   return { items };
 }
 
-function parseCsvRows(text: string): string[][] {
-  return text
-    .split(/\r?\n/)
-    .filter(l => l.trim().length > 0)
-    .map(line => {
-      const cells: string[] = [];
-      let cur = '';
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-          inQuotes = !inQuotes;
-        } else if ((ch === ',' || ch === '\t' || ch === ';' || ch === '|') && !inQuotes) {
-          cells.push(cur.trim());
-          cur = '';
+function detectCsvDelimiter(text: string): string {
+  const firstLine = (text.split(/\r?\n/).find(l => l.trim().length > 0) || '').slice(0, 2000);
+  const candidates = ['\t', ',', ';', '|'];
+  let bestDelim = ',';
+  let bestCount = 0;
+  for (const delim of candidates) {
+    let count = 0;
+    let inQuotes = false;
+    for (let i = 0; i < firstLine.length; i++) {
+      const ch = firstLine[i];
+      if (ch === '"') {
+        if (inQuotes && firstLine[i + 1] === '"') {
+          i++;
         } else {
-          cur += ch;
+          inQuotes = !inQuotes;
         }
+      } else if (ch === delim && !inQuotes) {
+        count++;
       }
-      cells.push(cur.trim());
-      return cells;
-    });
+    }
+    if (count > bestCount) {
+      bestCount = count;
+      bestDelim = delim;
+    }
+  }
+  return bestDelim;
+}
+
+export function parseCsvRows(text: string): string[][] {
+  const cleanText = (text || '').replace(/^\uFEFF/, '');
+  if (!cleanText.trim()) return [];
+
+  const delimiter = detectCsvDelimiter(cleanText);
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    if (ch === '"') {
+      if (inQuotes && cleanText[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+      continue;
+    }
+    if (!inQuotes && ch === delimiter) {
+      currentRow.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if (!inQuotes && (ch === '\n' || ch === '\r')) {
+      if (ch === '\r' && cleanText[i + 1] === '\n') {
+        i++;
+      }
+      currentRow.push(cur.trim());
+      if (currentRow.some(cell => cell.length > 0)) {
+        rows.push(currentRow);
+      }
+      currentRow = [];
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+
+  currentRow.push(cur.trim());
+  if (currentRow.some(cell => cell.length > 0)) {
+    rows.push(currentRow);
+  }
+  return rows;
 }
 
 const MAX_VERCEL_AI_IMAGES_CHARS = 3_100_000;
@@ -708,8 +831,15 @@ export async function prepareRfqDocumentForAi(file: File): Promise<ParsedDocumen
         formatLabel: ext.toUpperCase(),
         images: [],
       };
-    } catch {
-      return { text: '', rows: [], sheets: [], formatLabel: ext.toUpperCase() || 'EXCEL', images: [] };
+    } catch (err: any) {
+      return {
+        text: '',
+        rows: [],
+        sheets: [],
+        formatLabel: ext.toUpperCase() || 'EXCEL',
+        images: [],
+        readError: err?.message || 'Unable to parse spreadsheet workbook.',
+      };
     }
   }
 
@@ -735,8 +865,15 @@ export async function prepareRfqDocumentForAi(file: File): Promise<ParsedDocumen
         formatLabel: 'DOCX',
         images: [],
       };
-    } catch {
-      return { text: '', rows: [], sheets: [], formatLabel: 'DOCX', images: [] };
+    } catch (err: any) {
+      return {
+        text: '',
+        rows: [],
+        sheets: [],
+        formatLabel: 'DOCX',
+        images: [],
+        readError: err?.message || 'Unable to read Word (.docx) file.',
+      };
     }
   }
 
@@ -868,14 +1005,21 @@ export async function prepareRfqDocumentForAi(file: File): Promise<ParsedDocumen
         formatLabel: 'PDF',
         images: fitImagesWithinPayloadBudget(images),
       };
-    } catch {
+    } catch (err: any) {
       // Lightweight fallback text scan from binary PDF stream
-      const buf = await file.arrayBuffer();
-      const decoded = new TextDecoder('latin1').decode(buf);
-      const matches = Array.from(decoded.matchAll(/\(([^()]{3,120})\)\s*Tj/g)).map(m => m[1]);
+      const buf = await file.arrayBuffer().catch(() => null);
+      const decoded = buf ? new TextDecoder('latin1').decode(buf) : '';
+      const matches = decoded ? Array.from(decoded.matchAll(/\(([^()]{3,120})\)\s*Tj/g)).map(m => m[1]) : [];
       const text = matches.join('\n');
       const rows = parseCsvRows(text);
-      return { text, rows, sheets: [{ name: 'PDF', rows }], formatLabel: 'PDF', images: [] };
+      return {
+        text,
+        rows,
+        sheets: [{ name: 'PDF', rows }],
+        formatLabel: 'PDF',
+        images: [],
+        readError: text.trim() ? undefined : (err?.message || 'PDF text extractor failed — file may be scanned or encrypted.'),
+      };
     }
   }
 
@@ -1287,6 +1431,7 @@ async function extractRfqOrInquiryFromTextWithAi(
     prebuiltRows?: string[][];
     prebuiltSheets?: SheetDataChunk[];
     images?: string[];
+    readError?: string;
     onStatus?: (msg: string) => void;
   }
 ): Promise<RfqExtractionResult> {
@@ -1301,21 +1446,30 @@ async function extractRfqOrInquiryFromTextWithAi(
 
   const labelText = documentType === 'inquiry' ? 'Inquiry' : 'RFQ';
   options?.onStatus?.(`Routing ${formatLabel} ${labelText} to best free OpenRouter AI model...`);
-  const aiRes =
-    documentType === 'rfq'
-      ? await extractRfqWithOpenRouter({
-          fileName,
-          formatLabel,
-          rawText,
-          images: options?.images || [],
-        })
-      : await extractDocumentWithOpenRouter({
-          documentType: 'inquiry',
-          fileName,
-          formatLabel,
-          rawText,
-          images: options?.images || [],
-        });
+  let aiRes: Awaited<ReturnType<typeof extractDocumentWithOpenRouter>>;
+  try {
+    aiRes =
+      documentType === 'rfq'
+        ? await extractRfqWithOpenRouter({
+            fileName,
+            formatLabel,
+            rawText,
+            images: options?.images || [],
+          })
+        : await extractDocumentWithOpenRouter({
+            documentType: 'inquiry',
+            fileName,
+            formatLabel,
+            rawText,
+            images: options?.images || [],
+          });
+  } catch (err: any) {
+    aiRes = {
+      ok: false,
+      reason: 'network_error',
+      error: err?.message || 'OpenRouter network request failed.',
+    };
+  }
 
   if (aiRes.ok && aiRes.extracted) {
     options?.onStatus?.('Deep-merging AI understanding & matching Customer Master...');
@@ -1332,13 +1486,17 @@ async function extractRfqOrInquiryFromTextWithAi(
   }
 
   options?.onStatus?.('Using built-in pattern extraction...');
+  const noticeParts: string[] = [];
+  if (options?.readError) noticeParts.push(`Document reader warning: ${options.readError}`);
+  noticeParts.push(
+    aiRes.reason === 'missing_api_key'
+      ? 'OpenRouter API key not configured yet — used built-in parser. Add your free key in Settings → AI & OpenRouter.'
+      : aiRes.error || 'OpenRouter AI unavailable — used built-in parser.'
+  );
   return {
     ...localFallback,
     aiReason: aiRes.reason,
-    aiNotice:
-      aiRes.reason === 'missing_api_key'
-        ? 'OpenRouter API key not configured yet — used built-in parser. Add your free key in Settings → AI & OpenRouter.'
-        : aiRes.error || 'OpenRouter AI unavailable — used built-in parser.',
+    aiNotice: noticeParts.join(' '),
   };
 }
 
@@ -1351,6 +1509,7 @@ export async function extractRfqFromTextWithAi(
     prebuiltRows?: string[][];
     prebuiltSheets?: SheetDataChunk[];
     images?: string[];
+    readError?: string;
     onStatus?: (msg: string) => void;
   }
 ): Promise<RfqExtractionResult> {
@@ -1373,6 +1532,7 @@ export async function extractInquiryFromTextWithAi(
     prebuiltRows?: string[][];
     prebuiltSheets?: SheetDataChunk[];
     images?: string[];
+    readError?: string;
     onStatus?: (msg: string) => void;
   }
 ): Promise<RfqExtractionResult> {
@@ -1400,11 +1560,12 @@ export async function extractRfqFromFileWithAi(
   onStatus?: (msg: string) => void
 ): Promise<RfqExtractionResult> {
   onStatus?.(`Reading ${file.name}...`);
-  const { text, rows, sheets, formatLabel, images } = await prepareRfqDocumentForAi(file);
+  const { text, rows, sheets, formatLabel, images, readError } = await prepareRfqDocumentForAi(file);
   return extractRfqFromTextWithAi(text, file.name, formatLabel, customers, {
     prebuiltRows: rows,
     prebuiltSheets: sheets,
     images,
+    readError,
     onStatus,
   });
 }
@@ -1415,11 +1576,12 @@ export async function extractInquiryFromFileWithAi(
   onStatus?: (msg: string) => void
 ): Promise<RfqExtractionResult> {
   onStatus?.(`Reading ${file.name}...`);
-  const { text, rows, sheets, formatLabel, images } = await prepareRfqDocumentForAi(file);
+  const { text, rows, sheets, formatLabel, images, readError } = await prepareRfqDocumentForAi(file);
   return extractInquiryFromTextWithAi(text, file.name, formatLabel, customers, {
     prebuiltRows: rows,
     prebuiltSheets: sheets,
     images,
+    readError,
     onStatus,
   });
 }
@@ -1504,7 +1666,7 @@ export function comparePoItemsWithQuotation(
   return { items: enriched, differenceFlags: flags };
 }
 
-function buildPoFallbackResult(params: {
+export function buildPoFallbackResult(params: {
   text: string;
   rows: string[][];
   sheets: SheetDataChunk[];
@@ -1586,27 +1748,17 @@ function buildPoFallbackResult(params: {
             matchStatus: 'Matched',
           };
         })
-      : (quotation?.items || []).map((qi, idx) => {
-          const taxRate = qi.taxRate ?? 18;
-          const effRate = qi.unitPrice * (1 - (quotation?.discountPercent || 0) / 100);
-          const lineBasic = Number((qi.qty * effRate).toFixed(2));
-          return {
-            id: `cpo-li-${Date.now()}-${idx}`,
-            lineNumber: idx + 1,
-            description: qi.description,
-            specifications: qi.specifications,
-            hsnSac: qi.hsnSac,
-            uom: qi.uom,
-            qty: qi.qty,
-            unitPrice: effRate,
-            taxRate,
-            totalAmount: lineBasic,
-            matchedQuoteItemId: qi.id,
-            matchStatus: 'Matched',
-          };
-        });
+      : [];
 
-  const compared = comparePoItemsWithQuotation(initialPoItems, quotation?.items || []);
+  const compared =
+    initialPoItems.length > 0
+      ? comparePoItemsWithQuotation(initialPoItems, quotation?.items || [])
+      : {
+          items: [] as CustomerPOLineItem[],
+          differenceFlags: [
+            '0 PO line items were detected in this file/text. Existing quote table lines remain for reference only — verify quantities and unit prices manually against the Customer PO.',
+          ],
+        };
   const subtotal = compared.items.reduce((s, it) => s + it.qty * it.unitPrice, 0);
   const taxAmount = compared.items.reduce((s, it) => s + Math.round(it.qty * it.unitPrice * ((it.taxRate ?? 18) / 100)), 0);
   const orderValue = subtotal + taxAmount;
@@ -1616,7 +1768,7 @@ function buildPoFallbackResult(params: {
   if (poNumber) extractedFields.push('PO Number');
   else missingFields.push('Customer PO Number');
   if (rawItems.length > 0) extractedFields.push(`${rawItems.length} PO Line Item(s)`);
-  else missingFields.push('PO Line Items (defaulted from Quote for review)');
+  else missingFields.push('PO Line Items (0 items detected — please review or enter manually)');
   if (paymentTerms) extractedFields.push('Payment Terms');
   if (customerName) extractedFields.push('Customer Details');
 
@@ -1645,7 +1797,7 @@ function buildPoFallbackResult(params: {
     missingFields,
     extractedSummary: rawItems.length > 0
       ? `Extracted ${rawItems.length} contractual PO line item(s) from ${fileName} (${formatLabel}).`
-      : `Uploaded ${fileName} (${formatLabel}). Pre-populated line items for manual review — modify freely if PO differs from quote.`,
+      : `Uploaded ${fileName} (${formatLabel}). 0 PO line items detected automatically — review and verify items manually.`,
     extractionEngine: 'fallback',
   };
 }
@@ -1701,7 +1853,15 @@ function mapAiPoDtoToResult(
   });
 
   const chosenItems = aiItems.length > 0 ? aiItems : params.localFallback.items;
-  const compared = comparePoItemsWithQuotation(chosenItems, params.quotation?.items || []);
+  const compared =
+    chosenItems.length > 0
+      ? comparePoItemsWithQuotation(chosenItems, params.quotation?.items || [])
+      : {
+          items: [] as CustomerPOLineItem[],
+          differenceFlags: [
+            '0 PO line items were extracted from this document. Verify existing table lines manually against the Customer PO.',
+          ],
+        };
   const subtotal = compared.items.reduce((s, it) => s + it.qty * it.unitPrice, 0);
   const taxAmount = compared.items.reduce(
     (s, it) => s + Math.round(it.qty * it.unitPrice * ((it.taxRate ?? 18) / 100)),
@@ -1816,6 +1976,7 @@ export async function extractCustomerPoFromTextWithAi(
     prebuiltRows?: string[][];
     prebuiltSheets?: SheetDataChunk[];
     images?: string[];
+    readError?: string;
     onStatus?: (msg: string) => void;
   }
 ): Promise<PoExtractionResult> {
@@ -1830,14 +1991,23 @@ export async function extractCustomerPoFromTextWithAi(
   });
 
   options?.onStatus?.(`Routing ${formatLabel} PO to best free OpenRouter AI model...`);
-  const aiRes = await extractDocumentWithOpenRouter({
-    documentType: 'po',
-    fileName,
-    formatLabel,
-    rawText,
-    images: options?.images || [],
-    quotationContext: buildQuotationContextHint(quotation),
-  });
+  let aiRes: Awaited<ReturnType<typeof extractDocumentWithOpenRouter>>;
+  try {
+    aiRes = await extractDocumentWithOpenRouter({
+      documentType: 'po',
+      fileName,
+      formatLabel,
+      rawText,
+      images: options?.images || [],
+      quotationContext: buildQuotationContextHint(quotation),
+    });
+  } catch (err: any) {
+    aiRes = {
+      ok: false,
+      reason: 'network_error',
+      error: err?.message || 'OpenRouter network request failed.',
+    };
+  }
 
   if (aiRes.ok && aiRes.extracted) {
     options?.onStatus?.('Comparing PO contractual items against quotation...');
@@ -1855,13 +2025,17 @@ export async function extractCustomerPoFromTextWithAi(
   }
 
   options?.onStatus?.('Using built-in PO parser...');
+  const noticeParts: string[] = [];
+  if (options?.readError) noticeParts.push(`Document reader warning: ${options.readError}`);
+  noticeParts.push(
+    aiRes.reason === 'missing_api_key'
+      ? 'OpenRouter API key not configured yet — used built-in PO parser. Add your free key in Settings → AI & OpenRouter.'
+      : aiRes.error || 'OpenRouter AI unavailable — used built-in PO parser.'
+  );
   return {
     ...localFallback,
     aiReason: aiRes.reason,
-    aiNotice:
-      aiRes.reason === 'missing_api_key'
-        ? 'OpenRouter API key not configured yet — used built-in PO parser. Add your free key in Settings → AI & OpenRouter.'
-        : aiRes.error || 'OpenRouter AI unavailable — used built-in PO parser.',
+    aiNotice: noticeParts.join(' '),
   };
 }
 
@@ -1872,11 +2046,12 @@ export async function extractCustomerPoFromFileWithAi(
   onStatus?: (msg: string) => void
 ): Promise<PoExtractionResult> {
   onStatus?.(`Reading PO file ${file.name}...`);
-  const { text, rows, sheets, formatLabel, images } = await prepareRfqDocumentForAi(file);
+  const { text, rows, sheets, formatLabel, images, readError } = await prepareRfqDocumentForAi(file);
   return extractCustomerPoFromTextWithAi(text, file.name, formatLabel, quotation, customers, {
     prebuiltRows: rows,
     prebuiltSheets: sheets,
     images,
+    readError,
     onStatus,
   });
 }
@@ -1930,6 +2105,7 @@ export async function extractQuotationFromTextWithAi(
     prebuiltRows?: string[][];
     prebuiltSheets?: SheetDataChunk[];
     images?: string[];
+    readError?: string;
     onStatus?: (msg: string) => void;
   }
 ): Promise<QuotationExtractionResult> {
@@ -1944,23 +2120,36 @@ export async function extractQuotationFromTextWithAi(
   const localFallback = mapFallbackToQuotationResult(localRfq);
 
   options?.onStatus?.(`Routing ${formatLabel} document to best free OpenRouter AI model...`);
-  const aiRes = await extractDocumentWithOpenRouter({
-    documentType: 'quotation',
-    fileName,
-    formatLabel,
-    rawText,
-    images: options?.images || [],
-  });
+  let aiRes: Awaited<ReturnType<typeof extractDocumentWithOpenRouter>>;
+  try {
+    aiRes = await extractDocumentWithOpenRouter({
+      documentType: 'quotation',
+      fileName,
+      formatLabel,
+      rawText,
+      images: options?.images || [],
+    });
+  } catch (err: any) {
+    aiRes = {
+      ok: false,
+      reason: 'network_error',
+      error: err?.message || 'OpenRouter network request failed.',
+    };
+  }
 
   if (!aiRes.ok || !aiRes.extracted) {
     options?.onStatus?.('Using built-in quotation parser...');
+    const noticeParts: string[] = [];
+    if (options?.readError) noticeParts.push(`Document reader warning: ${options.readError}`);
+    noticeParts.push(
+      aiRes.reason === 'missing_api_key'
+        ? 'OpenRouter API key not configured yet — used built-in parser. Add your free key in Settings → AI & OpenRouter.'
+        : aiRes.error || 'OpenRouter AI unavailable — used built-in parser.'
+    );
     return {
       ...localFallback,
       aiReason: aiRes.reason,
-      aiNotice:
-        aiRes.reason === 'missing_api_key'
-          ? 'OpenRouter API key not configured yet — used built-in parser. Add your free key in Settings → AI & OpenRouter.'
-          : aiRes.error || 'OpenRouter AI unavailable — used built-in parser.',
+      aiNotice: noticeParts.join(' '),
     };
   }
 
@@ -2076,11 +2265,12 @@ export async function extractQuotationFromFileWithAi(
   onStatus?: (msg: string) => void
 ): Promise<QuotationExtractionResult> {
   onStatus?.(`Reading ${file.name}...`);
-  const { text, rows, sheets, formatLabel, images } = await prepareRfqDocumentForAi(file);
+  const { text, rows, sheets, formatLabel, images, readError } = await prepareRfqDocumentForAi(file);
   return extractQuotationFromTextWithAi(text, file.name, formatLabel, customers, {
     prebuiltRows: rows,
     prebuiltSheets: sheets,
     images,
+    readError,
     onStatus,
   });
 }

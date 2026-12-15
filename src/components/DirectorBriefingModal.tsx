@@ -5,6 +5,8 @@ import React, { useState } from 'react';
 import { X, ShieldAlert, CheckCircle, Clock, AlertTriangle, Trophy, Award, Check } from 'lucide-react';
 import { industrialStore } from '../services/store';
 import { NativeModalDialog } from './project-detail/NativeModalDialog';
+import { OptimizedPicture } from './ui/OptimizedPicture';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
 import { useToast } from './ui/ToastContext';
 
 interface DirectorBriefingModalProps {
@@ -25,7 +27,7 @@ export const DirectorBriefingModal: React.FC<DirectorBriefingModalProps> = ({
 
   const projects = industrialStore.getProjects();
   const approvals = industrialStore.getApprovals().filter(a => a.status === 'Pending');
-  const invoices = industrialStore.getInvoices();
+  const invoices = industrialStore.getInvoices().filter(isStatutoryTaxInvoice);
   const savingsSummary = industrialStore.getTotalCostSavingsSummary();
   const milestoneNotifs = industrialStore.getNotifications().filter(n => n.type === 'milestone');
   const currentUser = industrialStore.getCurrentUser();
@@ -67,7 +69,7 @@ export const DirectorBriefingModal: React.FC<DirectorBriefingModalProps> = ({
       <div className="modal-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: '#fff3eb', border: '1px solid rgba(253, 103, 2, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px' }}>
-            <img src="/website_images/ligent-mark.png" alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            <OptimizedPicture src="/website_images/ligent-mark.png" alt="" width={24} height={24} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           </div>
           <div>
             <h1 id="director-briefing-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>

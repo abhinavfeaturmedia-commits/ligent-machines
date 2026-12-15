@@ -1,0 +1,262 @@
+/* ==========================================================================
+   Ligent Machines Branded Loading Screen — "Igniting Flame L"
+   Shared across public, login, and ERP suspense fallbacks.
+   ========================================================================== */
+
+@keyframes rfq-progress-indeterminate {
+  from, to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+.lm-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  inline-size: 100%;
+  padding: clamp(20px, 4vw, 36px);
+  color: var(--text-main, #240d03);
+}
+
+.lm-loader-fullscreen {
+  min-block-size: 100dvh;
+  gap: 18px;
+  background:
+    radial-gradient(circle at 86% 14%, rgba(253, 103, 2, 0.10) 0%, transparent 42%),
+    radial-gradient(circle at 10% 88%, rgba(253, 162, 4, 0.08) 0%, transparent 40%),
+    var(--bg-canvas, #fdfaf8);
+}
+
+.lm-loader-panel {
+  min-block-size: 56dvh;
+  gap: 14px;
+  background: transparent;
+}
+
+.lm-loader-emblem {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 108px;
+  block-size: 108px;
+}
+
+.lm-loader-panel .lm-loader-emblem {
+  inline-size: 88px;
+  block-size: 88px;
+}
+
+.lm-loader-halo {
+  position: absolute;
+  inset: 4px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(253, 103, 2, 0.28) 0%, rgba(253, 162, 4, 0) 72%);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.lm-loader-badge {
+  position: relative;
+  inline-size: 84px;
+  block-size: 84px;
+  border-radius: 22px;
+  background: #ffffff;
+  border: 1px solid rgba(94, 32, 4, 0.10);
+  box-shadow:
+    0 14px 34px -8px rgba(94, 32, 4, 0.14),
+    0 2px 6px rgba(94, 32, 4, 0.04);
+  display: grid;
+  place-items: center;
+}
+
+.lm-loader-panel .lm-loader-badge {
+  inline-size: 68px;
+  block-size: 68px;
+  border-radius: 18px;
+}
+
+.lm-loader-svg {
+  inline-size: 54px;
+  block-size: 54px;
+  overflow: visible;
+  display: block;
+}
+
+.lm-loader-panel .lm-loader-svg {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+/* Reduced-motion default: finished full-color logo immediately visible */
+.lm-flame-outline {
+  opacity: 0;
+}
+
+.lm-flame-fill {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lm-loader-halo {
+    animation: lm-loader-halo-breathe 2.6s ease-in-out infinite;
+  }
+
+  .lm-flame-outline {
+    stroke-dasharray: 100;
+    animation: lm-flame-torch-draw 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .lm-flame-fill {
+    animation: lm-flame-ignite-fill 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+@keyframes lm-loader-halo-breathe {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.28;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 0.68;
+  }
+}
+
+@keyframes lm-flame-torch-draw {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.95;
+  }
+  45% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  68%, 86% {
+    stroke-dashoffset: 0;
+    opacity: 0.12;
+  }
+  100% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+}
+
+@keyframes lm-flame-ignite-fill {
+  0% {
+    opacity: 0;
+  }
+  44% {
+    opacity: 0.14;
+  }
+  65%, 86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.lm-loader-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-inline-size: 320px;
+}
+
+.lm-loader-title {
+  font-family: var(--font-family-display);
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-main, #240d03);
+  line-height: 1.2;
+}
+
+.lm-loader-title span {
+  color: var(--color-brand-terracotta, #c2410c);
+}
+
+/* Native indeterminate <progress> styled with Ligent flame gradient */
+progress.lm-loader-progress {
+  appearance: none;
+  display: block;
+  inline-size: 184px;
+  block-size: 4px;
+  border: 0 solid;
+  border-radius: 9999px;
+  overflow: clip;
+  container-type: inline-size;
+  --lm-progress-track: #f3e7df;
+  --lm-progress-fill: linear-gradient(90deg, #fda204, #fd6702, #ee1b04);
+  --progress-bar-indeterminate-size: 38%;
+  --progress-bar-indeterminate-animation-duration: 1.45s;
+  --lm-progress-animation: rfq-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+  background: var(--lm-progress-track);
+}
+
+progress.lm-loader-progress:dir(rtl) {
+  --lm-progress-animation: rfq-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.lm-loader-progress {
+    --progress-bar-indeterminate-animation-duration: 12s;
+  }
+}
+
+progress.lm-loader-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.lm-loader-progress::-webkit-progress-value {
+  background: var(--lm-progress-fill);
+  border-radius: 9999px;
+  animation: var(--lm-progress-animation);
+}
+
+progress.lm-loader-progress::-moz-progress-bar {
+  background: var(--lm-progress-fill);
+  border-radius: 9999px;
+  animation: var(--lm-progress-animation);
+}
+
+.lm-loader-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-secondary, #5c3a28);
+  margin: 0;
+  line-height: 1.4;
+}
+
+@media (forced-colors: active) {
+  .lm-loader-badge {
+    background: Canvas;
+    border: 2px solid CanvasText;
+  }
+
+  .lm-flame-outline,
+  .lm-flame-fill {
+    stroke: Highlight;
+  }
+
+  .lm-flame-fill {
+    fill: Highlight;
+  }
+
+  progress.lm-loader-progress {
+    forced-color-adjust: none;
+    --lm-progress-track: Canvas;
+    --lm-progress-fill: Highlight;
+    border: 1px solid CanvasText;
+  }
+}

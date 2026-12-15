@@ -705,7 +705,16 @@ export async function handleDocumentExtractionRequest(
       return originError;
     }
 
-    const sessionCheck = await requireStaffSession(request);
+    const sessionCheck = await requireStaffSession(request, {
+      allowedRoles: [
+        'Director',
+        'Admin',
+        'Sales Lead',
+        'Project Manager',
+        'Procurement Officer',
+        'Finance Lead',
+      ],
+    });
     if ('errorResponse' in sessionCheck) {
       outcome = 'unauthorized';
       return sessionCheck.errorResponse;
@@ -810,7 +819,9 @@ export async function handleDocumentExtractionRequest(
           ? 'You extract structured industrial Commercial Quotation and BOQ data and respond strictly with valid JSON matching the requested schema.'
           : 'You extract structured industrial RFQ / Customer Inquiry data and respond strictly with valid JSON matching the requested schema.';
 
-    const referer = new URL(request.url).origin;
+    const referer =
+      request.headers.get('origin') ||
+      new URL(request.url, 'https://ligent-machines.vercel.app').origin;
     const reasoningEffort =
       rawText.length > 3500 || ['XLSX', 'XLS', 'ODS', 'CSV'].includes(formatLabel.toUpperCase())
         ? 'low'

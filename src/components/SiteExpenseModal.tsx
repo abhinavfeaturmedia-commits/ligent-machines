@@ -7,6 +7,7 @@ import { ProjectExpense } from '../types';
 import { industrialStore } from '../services/store';
 import { FileAttachmentPicker, AttachedFileMeta } from './FileAttachmentPicker';
 import { useToast } from './ui/ToastContext';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
 
 interface SiteExpenseModalProps {
   isOpen: boolean;
@@ -25,31 +26,29 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
 }) => {
   const { showToast } = useToast();
   const projects = industrialStore.getProjects();
-  const [projectCode, setProjectCode] = useState(initialProjectCode || projects[0]?.code || 'LGT-CIV-2026-745');
+  const isDirector = industrialStore.getCurrentRole() === 'Director';
+  const [projectCode, setProjectCode] = useState(initialProjectCode || projects[0]?.code || '');
   const [stageId, setStageId] = useState(initialStageId || '');
   const [category, setCategory] = useState<ProjectExpense['category']>('Crane & Rigging Rental');
-  const [amount, setAmount] = useState(25000);
-  const [vendorName, setVendorName] = useState('Sri Balaji Mobile Crane Services');
-  const [billNumber, setBillNumber] = useState('INV-SBC-' + Math.floor(Math.random() * 899 + 100));
-  const [notes, setNotes] = useState('Boom crane rental for onsite equipment lifting and setup.');
-  const [receiptUrl, setReceiptUrl] = useState('Receipt_Scan_Oct26.pdf');
+  const [amount, setAmount] = useState(0);
+  const [vendorName, setVendorName] = useState('');
+  const [billNumber, setBillNumber] = useState('');
+  const [notes, setNotes] = useState('');
+  const [receiptUrl, setReceiptUrl] = useState('');
   const [attachedReceiptFile, setAttachedReceiptFile] = useState<AttachedFileMeta | null>(null);
 
+  // Reset form fields cleanly whenever the modal opens for a fresh expense claim
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
-
-  // Reactively synchronize incoming props when opened from a specific project or stage
-  useEffect(() => {
-    if (initialProjectCode) {
-      setProjectCode(initialProjectCode);
-    }
-    if (initialStageId !== undefined) {
-      setStageId(initialStageId);
-    }
+    setProjectCode(initialProjectCode || projects[0]?.code || '');
+    setStageId(initialStageId || '');
+    setCategory('Crane & Rigging Rental');
+    setAmount(0);
+    setVendorName('');
+    setBillNumber('');
+    setNotes('');
+    setReceiptUrl('');
+    setAttachedReceiptFile(null);
   }, [isOpen, initialProjectCode, initialStageId]);
 
   if (!isOpen) return null;
@@ -69,36 +68,50 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
   const projBudget = selectedProj?.budgetApproved || 0;
   const isProjOverBudget = projBudget > 0 && projTotal >= projBudget;
   const willProjBreach = projBudget > 0 && (projTotal + amount) > projBudget;
+  const isBudgetBlocked = (isProjOverBudget || willProjBreach) && !isDirector;
 
   const handleSubmitExpense = () => {
     if (!amount || amount <= 0) {
-      showToast('Please enter a valid expense amount.', 'warning');
+      showToast('Please enter a valid expense amount greater than ₹0.', 'warning');
+      return;
+    }
+    if (!vendorName.trim() || !billNumber.trim()) {
+      showToast('Please enter both Vendor / Payee name and Bill Number.', 'warning');
+      return;
+    }
+    if (!attachedReceiptFile) {
+      showToast('Please attach a real bill photo or receipt PDF before submitting.', 'warning');
       return;
     }
 
-    if (isProjOverBudget) {
+    if (isBudgetBlocked) {
       showToast(
-        `Project ${projectCode} has reached its approved budget cap (₹${(projBudget / 100000).toFixed(2)}L). Direct expenses require Director budget update.`,
+        `Expense pushes ${projectCode} beyond its approved budget cap (₹${(projBudget / 100000).toFixed(2)}L). Only Managing Director can authorize overrun expenses.`,
         'error',
         'Governance Lock'
       );
       return;
     }
 
-    industrialStore.addProjectExpense({
+    const res = industrialStore.addProjectExpense({
       projectCode,
       stageId: stageId || undefined,
       stageTitle: selectedStage?.title,
       category,
       amount,
-      vendorName,
-      billNumber,
-      notes,
-      receiptUrl: attachedReceiptFile ? attachedReceiptFile.name : receiptUrl,
-      receiptData: attachedReceiptFile?.dataUrl,
-      receiptSize: attachedReceiptFile?.size,
-      approvedBy: 'Site Engineer'
+      vendorName: vendorName.trim(),
+      billNumber: billNumber.trim(),
+      notes: notes.trim(),
+      receiptUrl: attachedReceiptFile.name || receiptUrl,
+      receiptData: attachedReceiptFile.dataUrl,
+      receiptSize: attachedReceiptFile.size,
+      approvedBy: industrialStore.getCurrentUser()?.name || 'Site Engineer'
     });
+
+    if (!res.success) {
+      showToast(res.error || 'Could not log site expense.', 'error');
+      return;
+    }
 
     showToast(`Site expense of ₹${amount.toLocaleString('en-IN')} logged to ${projectCode}.`, 'success');
     if (onSuccess) onSuccess();
@@ -106,34 +119,19 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={onClose}
+    <NativeModalDialog
+      open={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="site-expense-dialog-title"
+      className="modal-card"
       style={{
-        zIndex: 100020,
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(6px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '20px'
+        maxWidth: '580px',
+        width: '95vw',
+        padding: 0,
+        overflow: 'hidden'
       }}
     >
-      <div
-        className="modal-card"
-        style={{
-          maxWidth: '580px',
-          width: '100%',
-          borderRadius: '18px',
-          background: '#ffffff',
-          boxShadow: '0 25px 60px rgba(0,0,0,0.3)',
-          border: '1px solid #e2e8f0',
-          overflow: 'hidden'
-        }}
-        onClick={e => e.stopPropagation()}
-      >
+      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
         {/* Header */}
         <div className="modal-header" style={{ padding: '16px 22px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -141,9 +139,9 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
               <Receipt size={18} />
             </div>
             <div>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+              <h1 id="site-expense-dialog-title" style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
                 Log Stage Expense & Petty Cash
-              </h2>
+              </h1>
               <span style={{ fontSize: '11.5px', color: '#64748b', marginTop: '1px', display: 'block' }}>
                 Directly debits milestone actual costs in real-time
               </span>
@@ -151,9 +149,9 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
           </div>
           <button
             type="button"
+            aria-label="Close site expense dialog"
             className="modal-close-btn"
             onClick={onClose}
-            style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748b' }}
           >
             ×
           </button>
@@ -393,9 +391,9 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
           </button>
           <button
             type="button"
-            className={isProjOverBudget ? 'btn-secondary' : 'btn-lime'}
+            className={isBudgetBlocked ? 'btn-secondary' : 'btn-lime'}
             onClick={handleSubmitExpense}
-            disabled={isProjOverBudget}
+            disabled={isBudgetBlocked}
             style={{
               fontSize: '12px',
               padding: '7px 20px',
@@ -403,18 +401,18 @@ export const SiteExpenseModal: React.FC<SiteExpenseModalProps> = ({
               display: 'flex',
               alignItems: 'center',
               gap: '6px',
-              opacity: isProjOverBudget ? 0.6 : 1,
-              cursor: isProjOverBudget ? 'not-allowed' : 'pointer',
-              background: isProjOverBudget ? '#f1f5f9' : undefined,
-              color: isProjOverBudget ? '#94a3b8' : undefined,
-              borderColor: isProjOverBudget ? '#cbd5e1' : undefined
+              opacity: isBudgetBlocked ? 0.6 : 1,
+              cursor: isBudgetBlocked ? 'not-allowed' : 'pointer',
+              background: isBudgetBlocked ? '#f1f5f9' : undefined,
+              color: isBudgetBlocked ? '#94a3b8' : undefined,
+              borderColor: isBudgetBlocked ? '#cbd5e1' : undefined
             }}
           >
-            {isProjOverBudget ? <AlertTriangle size={14} color="#dc2626" /> : <CheckCircle size={14} />}
-            <span>{isProjOverBudget ? 'Over Budget Limit' : 'Save Site Expense'}</span>
+            {isBudgetBlocked ? <AlertTriangle size={14} color="#dc2626" /> : <CheckCircle size={14} />}
+            <span>{isBudgetBlocked ? 'Over Budget Limit' : 'Save Site Expense'}</span>
           </button>
         </div>
       </div>
-    </div>
+    </NativeModalDialog>
   );
 };

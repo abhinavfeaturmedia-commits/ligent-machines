@@ -22,11 +22,18 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  Plus,
+  Trash2,
+  Lock
 } from 'lucide-react';
 import { KickoffGateGroup } from '../types';
 import { industrialStore } from '../services/store';
+import { canAccessTab } from '../services/rbac';
+import { parseAndValidateBackupJson, sanitizeWorkspaceBackupSnapshot } from '../utils/backupUtils';
 import { useToast } from '../components/ui/ToastContext';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
+import { AuditLogViewer } from '../components/AuditLogViewer';
 import {
   AiModelOptionDto,
   AiRoutingModeDto,
@@ -44,13 +51,19 @@ interface SettingsModuleProps {
 
 export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab }) => {
   const { confirmAction } = useToast();
+  const [currentRole, setCurrentRole] = useState(industrialStore.getCurrentRole());
+  const isDirector = currentRole === 'Director';
+  const canOpenEinvoice = canAccessTab(currentRole, 'einvoice');
+
   const initialSettings = industrialStore.getSystemSettings();
   const [marginFloor, setMarginFloor] = useState(initialSettings.marginFloor);
+  const [maxDiscountWithoutApproval, setMaxDiscountWithoutApproval] = useState(initialSettings.maxDiscountWithoutApproval ?? 10);
   const [budgetWarningThreshold, setBudgetWarningThreshold] = useState(initialSettings.budgetWarningThreshold ?? 80);
   const [budgetLockThreshold, setBudgetLockThreshold] = useState(initialSettings.budgetLockThreshold);
   const [pmIprApprovalLimit, setPmIprApprovalLimit] = useState(initialSettings.pmIprApprovalLimit ?? 100000);
   const [defaultIncentivePct, setDefaultIncentivePct] = useState(industrialStore.getDefaultIncentivePercentage());
   const [kickoffGateGroups, setKickoffGateGroups] = useState<KickoffGateGroup[]>(industrialStore.getKickoffGateGroups());
+  const [newGateLabels, setNewGateLabels] = useState<Record<string, string>>({});
   const [qtnPrefix, setQtnPrefix] = useState(initialSettings.qtnPrefix);
   const [poPrefix, setPoPrefix] = useState(initialSettings.poPrefix);
   const [projPrefix, setProjPrefix] = useState(initialSettings.projPrefix);
@@ -74,12 +87,15 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const [bankAccountNumber, setBankAccountNumber] = useState(initialSettings.bankAccountNumber || '99999999036999');
   const [bankAccountType, setBankAccountType] = useState(initialSettings.bankAccountType || 'CURRENT');
   const [bankIfsc, setBankIfsc] = useState(initialSettings.bankIfsc || 'HDFC0007692');
+  const [defaultQuotationIntro, setDefaultQuotationIntro] = useState(initialSettings.defaultQuotationIntro || '');
+  const [defaultInvoiceDeclaration, setDefaultInvoiceDeclaration] = useState(initialSettings.defaultInvoiceDeclaration || '');
+  const [settingsSaving, setSettingsSaving] = useState(false);
 
   const [notificationMsg, setNotificationMsg] = useState<{ text: string; type: 'success' | 'alert' } | null>(null);
   const [restoreJsonInput, setRestoreJsonInput] = useState('');
   const [restoreFileName, setRestoreFileName] = useState('');
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<'limits' | 'company' | 'backup' | 'ai'>('limits');
+  const [activeSection, setActiveSection] = useState<'limits' | 'company' | 'backup' | 'ai' | 'audit'>('limits');
 
   // OpenRouter Free AI Settings state
   const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
@@ -95,6 +111,50 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const [freeModelsOnly, setFreeModelsOnly] = useState(true);
   const [autoExtractEnabled, setAutoExtractEnabled] = useState(true);
   const [aiTestResult, setAiTestResult] = useState<OpenRouterKeyTestResultDto | null>(null);
+
+  const syncFromStore = () => {
+    const s = industrialStore.getSystemSettings();
+    setCurrentRole(industrialStore.getCurrentRole());
+    setMarginFloor(s.marginFloor);
+    setMaxDiscountWithoutApproval(s.maxDiscountWithoutApproval ?? 10);
+    setBudgetWarningThreshold(s.budgetWarningThreshold ?? 80);
+    setBudgetLockThreshold(s.budgetLockThreshold);
+    setPmIprApprovalLimit(s.pmIprApprovalLimit ?? 100000);
+    setDefaultIncentivePct(industrialStore.getDefaultIncentivePercentage());
+    setKickoffGateGroups(industrialStore.getKickoffGateGroups());
+    setQtnPrefix(s.qtnPrefix);
+    setPoPrefix(s.poPrefix);
+    setProjPrefix(s.projPrefix);
+    setPiPrefix(s.piPrefix || 'LGT-PI-2026-');
+    setInvPrefix(s.invPrefix || 'LGT-INV-2026-');
+    setInvFySuffix(s.invFySuffix || '');
+    setIprPrefix(s.iprPrefix || 'LGT-IPR-2026-');
+    setCompanyGstin(s.companyGstin);
+    setCompanyPan(s.companyPan || 'AACCL8889K');
+    setCompanyName(s.companyName);
+    setCompanyAddress(s.companyAddress);
+    setCompanyEmail(s.companyEmail || 'ligent.machines@gmail.com');
+    setCompanyPhone(s.companyPhone || '9763818003');
+    setGstWefDate(s.gstWefDate || '01/07/2017');
+    setStateCode(s.stateCode || '27');
+    setStateName(s.stateName || 'Maharashtra');
+    setJurisdiction(s.jurisdiction || 'Subject to Pune Jurisdiction');
+    setBankName(s.bankName || 'HDFC Bank');
+    setBankAccountName(s.bankAccountName || 'LIGENT MACHINES Pvt. Ltd.');
+    setBankBranch(s.bankBranch || 'Dehu-Alandi Road, Chikhali.');
+    setBankAccountNumber(s.bankAccountNumber || '99999999036999');
+    setBankAccountType(s.bankAccountType || 'CURRENT');
+    setBankIfsc(s.bankIfsc || 'HDFC0007692');
+    setDefaultQuotationIntro(s.defaultQuotationIntro || '');
+    setDefaultInvoiceDeclaration(s.defaultInvoiceDeclaration || '');
+  };
+
+  useEffect(() => {
+    const unsub = industrialStore.subscribe(() => {
+      syncFromStore();
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -200,37 +260,45 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
     setTimeout(() => setNotificationMsg(null), 4000);
   };
 
-  // 1-Click JSON Backup Export (FR-036)
+  // 1-Click JSON Backup Export (FR-036, omitting API secrets)
   const handleExportBackup = () => {
+    const sanitizedState = sanitizeWorkspaceBackupSnapshot(industrialStore.getWorkspaceSnapshot());
+
     const backupData = {
       exportTimestamp: new Date().toISOString(),
       version: '2.0',
       company: companyName,
-      state: industrialStore.getWorkspaceSnapshot()
+      state: sanitizedState
     };
 
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupData, null, 2));
+    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('href', url);
     downloadAnchor.setAttribute('download', `Ligent_CRM_ERP_Backup_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    showNotification('Full system database backup successfully downloaded as JSON file.');
+    showNotification('System backup downloaded as JSON (GSP secrets & credentials omitted for security).');
   };
 
-  // 1-Click JSON Restore into Neon Postgres (FR-036)
+  // 1-Click JSON Restore into Neon Postgres (FR-036, Director-only + strict schema validation)
   const handleRestoreBackup = async () => {
+    if (!isDirector) {
+      showNotification('Only the Managing Director can restore full workspace backups.', 'alert');
+      return;
+    }
     if (!restoreJsonInput.trim()) {
-      showNotification('Please paste a valid JSON backup string.', 'alert');
+      showNotification('Please upload or paste a valid JSON backup.', 'alert');
       return;
     }
 
     try {
-      const parsed = JSON.parse(restoreJsonInput);
-      if (!parsed.state || typeof parsed.state !== 'object') {
-        throw new Error('Invalid backup schema: Missing state container');
+      const validation = parseAndValidateBackupJson(restoreJsonInput);
+      if (!validation.valid || !validation.state) {
+        throw new Error(validation.error || 'Invalid backup schema.');
       }
 
       const ok = await confirmAction({
@@ -241,49 +309,70 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
       });
       if (!ok) return;
 
-      await industrialStore.restoreWorkspaceSnapshot(parsed.state);
+      await industrialStore.restoreWorkspaceSnapshot(validation.state);
+      syncFromStore();
 
       setIsRestoreModalOpen(false);
       setRestoreJsonInput('');
       setRestoreFileName('');
-      showNotification('Workspace restored and saved to Neon Postgres database!');
+      showNotification('Workspace restored, synced across forms, and saved to Neon Postgres database!');
     } catch (err: any) {
       showNotification(`Failed to restore backup: ${err.message}`, 'alert');
     }
   };
 
-  const handleSaveSettings = () => {
-    industrialStore.setDefaultIncentivePercentage(defaultIncentivePct);
-    industrialStore.updateSystemSettings({
-      marginFloor,
-      budgetWarningThreshold,
-      budgetLockThreshold,
-      pmIprApprovalLimit,
-      qtnPrefix,
-      poPrefix,
-      projPrefix,
-      piPrefix,
-      invPrefix,
-      invFySuffix,
-      iprPrefix,
-      companyName,
-      companyGstin,
-      companyPan,
-      companyAddress,
-      companyEmail,
-      companyPhone,
-      gstWefDate,
-      stateCode,
-      stateName,
-      jurisdiction,
-      bankName,
-      bankAccountName,
-      bankBranch,
-      bankAccountNumber,
-      bankAccountType,
-      bankIfsc
-    });
-    showNotification('System governance thresholds, company profile, and numbering formats saved and active across all modules.');
+  const handleSaveSettings = async () => {
+    setSettingsSaving(true);
+    try {
+      if (isDirector) {
+        industrialStore.setDefaultIncentivePercentage(defaultIncentivePct);
+      }
+      industrialStore.updateSystemSettings({
+        ...(isDirector
+          ? {
+              marginFloor,
+              maxDiscountWithoutApproval,
+              budgetWarningThreshold,
+              budgetLockThreshold,
+              pmIprApprovalLimit,
+            }
+          : {}),
+        qtnPrefix,
+        poPrefix,
+        projPrefix,
+        piPrefix,
+        invPrefix,
+        invFySuffix,
+        iprPrefix,
+        companyName,
+        companyGstin,
+        companyPan,
+        companyAddress,
+        companyEmail,
+        companyPhone,
+        gstWefDate,
+        stateCode,
+        stateName,
+        jurisdiction,
+        bankName,
+        bankAccountName,
+        bankBranch,
+        bankAccountNumber,
+        bankAccountType,
+        bankIfsc,
+        defaultQuotationIntro,
+        defaultInvoiceDeclaration
+      });
+      industrialStore.saveKickoffGateGroups(kickoffGateGroups);
+      const saveRes = await industrialStore.saveWorkspaceStateNow();
+      if (!saveRes.ok) {
+        showNotification(`Saved locally, but server sync failed: ${saveRes.error || 'Unknown error'}`, 'alert');
+        return;
+      }
+      showNotification('Settings, checklists, and numbering formats saved and persisted cleanly.');
+    } finally {
+      setSettingsSaving(false);
+    }
   };
 
   return (
@@ -340,6 +429,16 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               <Sparkles size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
               <span>AI &amp; OpenRouter</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === 'audit'}
+              className={`apple-segmented-btn ${activeSection === 'audit' ? 'active' : ''}`}
+              onClick={() => setActiveSection('audit')}
+            >
+              <ShieldCheck size={13} style={{ marginRight: '5px', verticalAlign: '-1px' }} />
+              <span>Audit Trail</span>
+            </button>
           </div>
         </div>
         {onNavigateToTab && (
@@ -353,6 +452,24 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               <UserPlus size={14} aria-hidden="true" />
               <span>Add Staff &amp; Allocate Logins</span>
             </button>
+          </div>
+        )}
+
+        {/* Card 6: System Audit Trail */}
+        {activeSection === 'audit' && (
+          <div className="bento-card col-12" style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div className="card-header-row">
+              <div>
+                <h2 className="card-title">System Audit Trail (Security &amp; Governance Log)</h2>
+                <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                  Chronological record of sign-ins, settings updates, backup restores, and approval decisions
+                </div>
+              </div>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <ShieldCheck size={18} />
+              </div>
+            </div>
+            <AuditLogViewer compact />
           </div>
         )}
       </div>
@@ -374,6 +491,13 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </div>
           </div>
 
+          {!isDirector && (
+            <div style={{ padding: '10px 14px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Lock size={14} aria-hidden="true" />
+              <span>View-only for {currentRole}: Only the Managing Director can change profit floors, discount limits, budget caps, or gainsharing percentages.</span>
+            </div>
+          )}
+
           <div className="form-group">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', alignItems: 'center' }}>
               <label className="form-label" style={{ margin: 0 }}>Minimum Gross Margin Floor</label>
@@ -387,10 +511,32 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               min={10}
               max={35}
               value={marginFloor}
+              disabled={!isDirector}
               onChange={e => setMarginFloor(Number(e.target.value))}
             />
             <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '6px', lineHeight: 1.4 }}>
               Quotations with gross margin below {marginFloor}% automatically trigger Commercial Approval requirement before submission.
+            </div>
+          </div>
+
+          <div className="form-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', alignItems: 'center' }}>
+              <label className="form-label" style={{ margin: 0 }}>Max Discount Without Director Approval</label>
+              <span className="status-pill info" style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
+                {maxDiscountWithoutApproval}%
+              </span>
+            </div>
+            <input
+              type="range"
+              className="apple-slider"
+              min={0}
+              max={30}
+              value={maxDiscountWithoutApproval}
+              disabled={!isDirector}
+              onChange={e => setMaxDiscountWithoutApproval(Number(e.target.value))}
+            />
+            <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '6px', lineHeight: 1.4 }}>
+              Commercial quotes offering more than {maxDiscountWithoutApproval}% discount require Director sign-off before sending to customer.
             </div>
           </div>
 
@@ -407,6 +553,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               min={60}
               max={95}
               value={budgetWarningThreshold}
+              disabled={!isDirector}
               onChange={e => setBudgetWarningThreshold(Number(e.target.value))}
             />
           </div>
@@ -418,6 +565,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               className="form-input"
               style={{ fontVariantNumeric: 'tabular-nums' }}
               value={pmIprApprovalLimit}
+              disabled={!isDirector}
               onChange={e => setPmIprApprovalLimit(Number(e.target.value))}
             />
             <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '4px' }}>
@@ -438,6 +586,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               min={90}
               max={110}
               value={budgetLockThreshold}
+              disabled={!isDirector}
               onChange={e => setBudgetLockThreshold(Number(e.target.value))}
             />
             <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '6px', lineHeight: 1.4 }}>
@@ -459,6 +608,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
               max={40}
               step={1}
               value={defaultIncentivePct}
+              disabled={!isDirector}
               onChange={e => setDefaultIncentivePct(Number(e.target.value))}
             />
             <div style={{ fontSize: '11.5px', color: 'var(--text-tertiary)', marginTop: '6px', lineHeight: 1.4 }}>
@@ -466,9 +616,9 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </div>
           </div>
 
-          <button className="btn-primary" onClick={handleSaveSettings} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
+          <button className="btn-primary" onClick={handleSaveSettings} disabled={!isDirector || settingsSaving} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
             <ShieldCheck size={15} />
-            <span>Save Safety Rules</span>
+            <span>{settingsSaving ? 'Saving...' : 'Save Safety Rules'}</span>
           </button>
         </div>
         )}
@@ -629,8 +779,33 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </div>
           </div>
 
-          <button className="btn-secondary" onClick={handleSaveSettings} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
-            <span>Save Company &amp; Bank Info</span>
+          <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" htmlFor="default-quote-intro">Default Quotation Intro Paragraph</label>
+              <textarea
+                id="default-quote-intro"
+                className="form-textarea"
+                rows={2}
+                value={defaultQuotationIntro}
+                onChange={e => setDefaultQuotationIntro(e.target.value)}
+                placeholder="Opening paragraph printed on official quotations..."
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" htmlFor="default-invoice-decl">Default Tax Invoice GST Declaration</label>
+              <textarea
+                id="default-invoice-decl"
+                className="form-textarea"
+                rows={3}
+                value={defaultInvoiceDeclaration}
+                onChange={e => setDefaultInvoiceDeclaration(e.target.value)}
+                placeholder="Statutory GST declaration text printed on Customer Tax Invoices..."
+              />
+            </div>
+          </div>
+
+          <button className="btn-secondary" onClick={handleSaveSettings} disabled={settingsSaving} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
+            <span>{settingsSaving ? 'Saving...' : 'Save Company, Bank & Declarations'}</span>
           </button>
         </div>
         )}
@@ -727,8 +902,8 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
           <div style={{ background: 'var(--bg-secondary)', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--border-subtle)', fontSize: '12px', color: 'var(--text-secondary)' }}>
             Sample IDs: <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{qtnPrefix}042</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{poPrefix}108</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{invPrefix}0100{invFySuffix}</code>, <code style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{projPrefix}019</code>
           </div>
-          <button className="btn-primary" onClick={handleSaveSettings} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
-            <span>Save Number Formats</span>
+          <button className="btn-primary" onClick={handleSaveSettings} disabled={settingsSaving} style={{ marginTop: 'auto', alignSelf: 'flex-start' }}>
+            <span>{settingsSaving ? 'Saving...' : 'Save Number Formats'}</span>
           </button>
         </div>
         )}
@@ -755,9 +930,15 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
                 <span>Download Backup</span>
               </button>
 
-              <button className="btn-secondary" onClick={() => setIsRestoreModalOpen(true)} style={{ flex: 1 }}>
+              <button
+                className="btn-secondary"
+                onClick={() => setIsRestoreModalOpen(true)}
+                disabled={!isDirector}
+                title={isDirector ? 'Restore full system database from JSON backup' : 'Director role required to restore workspace backups'}
+                style={{ flex: 1 }}
+              >
                 <Upload size={15} />
-                <span>Restore Backup</span>
+                <span>{isDirector ? 'Restore Backup' : 'Restore (Director Only)'}</span>
               </button>
             </div>
           </div>
@@ -796,16 +977,22 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
             </div>
           </div>
 
-          <button
-            className="btn-primary"
-            onClick={() => {
-              if (onNavigateToTab) onNavigateToTab('einvoice');
-            }}
-            style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-          >
-            <Zap size={15} />
-            <span>Open E-Invoice &amp; E-Way Bill</span>
-          </button>
+          {canOpenEinvoice ? (
+            <button
+              className="btn-primary"
+              onClick={() => {
+                if (onNavigateToTab) onNavigateToTab('einvoice');
+              }}
+              style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+            >
+              <Zap size={15} />
+              <span>Open E-Invoice &amp; E-Way Bill</span>
+            </button>
+          ) : (
+            <div style={{ marginTop: 'auto', fontSize: '11.5px', color: 'var(--text-tertiary)', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-secondary)', textAlign: 'center' }}>
+              E-Invoice &amp; E-Way Bill portal is accessible to Director &amp; Finance Lead roles.
+            </div>
+          )}
         </div>
         )}
 
@@ -869,21 +1056,114 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    {grp.gates.map((g) => (
-                      <div key={g.id} style={{ fontSize: '11px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
-                        <span style={{ color: g.isRequired ? '#dc2626' : '#64748b', fontWeight: 700 }}>•</span>
-                        <span style={{ flex: 1, lineHeight: 1.3 }}>{g.label}</span>
-                        {g.isRequired && (
-                          <span style={{ fontSize: '9px', background: '#fee2e2', color: '#991b1b', padding: '1px 4px', borderRadius: '3px', fontWeight: 600 }}>
-                            Required
-                          </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {grp.gates.map((g, gIdx) => (
+                      <div key={g.id} style={{ fontSize: '11px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={g.label}
+                          aria-label={`Checklist item in ${grp.name}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setKickoffGateGroups(prev =>
+                              prev.map(group =>
+                                group.id === grp.id
+                                  ? { ...group, gates: group.gates.map((item, idx) => idx === gIdx ? { ...item, label: val } : item) }
+                                  : group
+                              )
+                            );
+                          }}
+                          style={{ flex: 1, fontSize: '11.5px', padding: '4px 8px', minHeight: '28px' }}
+                        />
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(g.isRequired)}
+                            onChange={(e) => {
+                              const req = e.target.checked;
+                              setKickoffGateGroups(prev =>
+                                prev.map(group =>
+                                  group.id === grp.id
+                                    ? { ...group, gates: group.gates.map((item, idx) => idx === gIdx ? { ...item, isRequired: req } : item) }
+                                    : group
+                                )
+                              );
+                            }}
+                          />
+                          Req
+                        </label>
+                        {grp.gates.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            aria-label={`Delete ${g.label}`}
+                            onClick={() => {
+                              setKickoffGateGroups(prev =>
+                                prev.map(group =>
+                                  group.id === grp.id
+                                    ? { ...group, gates: group.gates.filter((_, idx) => idx !== gIdx) }
+                                    : group
+                                )
+                              );
+                            }}
+                            style={{ padding: '4px', color: '#dc2626' }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
                         )}
                       </div>
                     ))}
+                    <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="Add new checklist item..."
+                        value={newGateLabels[grp.id] || ''}
+                        onChange={(e) => setNewGateLabels(prev => ({ ...prev, [grp.id]: e.target.value }))}
+                        style={{ flex: 1, fontSize: '11.5px', padding: '4px 8px', minHeight: '28px' }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ fontSize: '11px', padding: '4px 8px' }}
+                        onClick={() => {
+                          const label = (newGateLabels[grp.id] || '').trim();
+                          if (!label) return;
+                          setKickoffGateGroups(prev =>
+                            prev.map(group =>
+                              group.id === grp.id
+                                ? {
+                                    ...group,
+                                    gates: [
+                                      ...group.gates,
+                                      {
+                                        id: `gate-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                        label,
+                                        isRequired: true,
+                                        checked: false,
+                                      },
+                                    ],
+                                  }
+                                : group
+                            )
+                          );
+                          setNewGateLabels(prev => ({ ...prev, [grp.id]: '' }));
+                        }}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn-primary" onClick={handleSaveSettings} disabled={settingsSaving} style={{ fontSize: '12px' }}>
+                <ShieldCheck size={14} />
+                <span>{settingsSaving ? 'Saving...' : 'Save Checklist Templates'}</span>
+              </button>
             </div>
           </div>
         </details>
@@ -1186,22 +1466,45 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
           </form>
         </div>
         )}
+
+        {/* Card 6: System Audit Trail */}
+        {activeSection === 'audit' && (
+          <div className="bento-card col-12" style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div className="card-header-row">
+              <div>
+                <h2 className="card-title">System Audit Trail (Security &amp; Governance Log)</h2>
+                <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                  Chronological record of sign-ins, settings updates, backup restores, and approval decisions
+                </div>
+              </div>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <ShieldCheck size={18} />
+              </div>
+            </div>
+            <AuditLogViewer compact />
+          </div>
+        )}
       </div>
 
       {/* Restore Modal */}
-      {isRestoreModalOpen && (
-        <div className="modal-backdrop" onClick={() => setIsRestoreModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '540px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={isRestoreModalOpen}
+        onClose={() => setIsRestoreModalOpen(false)}
+        ariaLabelledBy="restore-backup-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '540px', padding: 0 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
             <div className="modal-header">
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+                <h1 id="restore-backup-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
                   Restore Data from Backup File
-                </h2>
+                </h1>
                 <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
                   Select a saved .json backup file from your computer
                 </div>
               </div>
-              <button type="button" className="modal-close-btn" onClick={() => setIsRestoreModalOpen(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close restore modal" onClick={() => setIsRestoreModalOpen(false)}>×</button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="form-group" style={{ margin: 0 }}>
@@ -1256,9 +1559,8 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
                 <span>Restore &amp; Reload</span>
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </NativeModalDialog>
     </div>
   );
 };

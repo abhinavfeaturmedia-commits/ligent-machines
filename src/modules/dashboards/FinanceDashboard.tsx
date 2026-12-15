@@ -13,6 +13,7 @@ import {
 import { CashflowChart } from '../../components/CashflowChart';
 import { industrialStore } from '../../services/store';
 import { NavigationIntent } from '../../types';
+import { isStatutoryTaxInvoice } from '../../utils/documentFormatting';
 import { PriorityStrip, KpiSummaryGrid } from '../../components/dashboards/DashboardPrimitives';
 import { StackedHealthCard } from '../../components/dashboards/RoleCharts';
 
@@ -22,7 +23,7 @@ interface FinanceDashboardProps {
 
 export const FinanceDashboard: React.FC<FinanceDashboardProps> = ({ onNavigateToTab }) => {
   const currentUser = industrialStore.getCurrentUser();
-  const invoices = industrialStore.getInvoices();
+  const invoices = industrialStore.getInvoices().filter(isStatutoryTaxInvoice);
   const projects = industrialStore.getProjects();
   const threeWayMatches = industrialStore.getThreeWayMatches();
   const incentives = industrialStore.getCostSavingIncentiveRecords();

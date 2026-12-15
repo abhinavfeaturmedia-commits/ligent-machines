@@ -236,7 +236,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
                 Director Gainsharing Controls
               </strong>
               <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Andrew Forbat (Managing Director)
+                Managing Director Authorization
               </span>
             </div>
 
@@ -521,7 +521,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
             </p>
           </div>
 
-          {!isEditingDistribution ? (
+          {isDirector && (!isEditingDistribution ? (
             <button type="button" className="btn-secondary pdm-btn-compact" onClick={onStartEditDistribution}>
               <Sliders size={12} aria-hidden="true" />
               <span>Customize Share %</span>
@@ -531,7 +531,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
               <X size={12} aria-hidden="true" />
               <span>Cancel</span>
             </button>
-          )}
+          ))}
         </div>
 
         {!isEditingDistribution ? (
@@ -753,7 +753,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
             </p>
           </div>
 
-          {!isEditingStageCosts ? (
+          {isDirector && (!isEditingStageCosts ? (
             <button type="button" className="btn-secondary pdm-btn-compact" onClick={onStartEditStageCosts}>
               <Edit3 size={12} aria-hidden="true" />
               <span>Adjust Stage Costs</span>
@@ -763,7 +763,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
               <X size={12} aria-hidden="true" />
               <span>Cancel</span>
             </button>
-          )}
+          ))}
         </div>
 
         <div className="pdm-summary-grid">
@@ -891,7 +891,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
             <div className="pdm-mini-stat">
               <span className="eyebrow-pill">1. Baseline</span>
               <strong className="num-val">{formatLakhs(savingsCalc.expenseLimit, 2)} limit</strong>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Set by Andrew Forbat</span>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Set by Managing Director</span>
             </div>
             <div className="pdm-mini-stat">
               <span className="eyebrow-pill">2. Execution</span>

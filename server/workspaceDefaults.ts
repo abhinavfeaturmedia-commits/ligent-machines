@@ -226,6 +226,8 @@ export interface WorkspaceSnapshot {
   systemSettings: SystemSettings;
   threeWayMatches: any[];
   iprs: any[];
+  supplierQuotes?: any[];
+  verticalStageTemplates?: Record<string, any>;
 }
 
 export function createCleanWorkspaceSnapshot(): WorkspaceSnapshot {
@@ -261,5 +263,6 @@ export function createCleanWorkspaceSnapshot(): WorkspaceSnapshot {
     systemSettings: PRODUCTION_SYSTEM_SETTINGS,
     threeWayMatches: [],
     iprs: [],
+    supplierQuotes: [],
   };
 }

@@ -20,6 +20,7 @@ import {
 import { InventoryItem, StockMovement, NavigationIntent } from '../types';
 import { industrialStore } from '../services/store';
 import { useToast } from '../components/ui/ToastContext';
+import { NativeModalDialog } from '../components/project-detail/NativeModalDialog';
 
 interface InventoryModuleProps {
   onNavigateToTab?: (tab: any) => void;
@@ -520,18 +521,25 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
       )}
 
       {/* Reserve / Issue Modal */}
-      {checkModalOpen && selectedItemForAction && (
-        <div className="modal-backdrop" onClick={() => setCheckModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: '520px', borderRadius: '20px' }} onClick={e => e.stopPropagation()}>
+      <NativeModalDialog
+        open={Boolean(checkModalOpen && selectedItemForAction)}
+        onClose={() => setCheckModalOpen(false)}
+        ariaLabelledBy="inventory-alloc-dialog-title"
+        className="modal-card"
+        style={{ maxWidth: '520px', width: '94vw', padding: 0 }}
+      >
+        {selectedItemForAction && (
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '88vh' }}>
             <div className="modal-header">
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                <h1 id="inventory-alloc-dialog-title" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em', margin: 0 }}>
                   Allocate Material: {selectedItemForAction.name}
-                </h2>
+                </h1>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                   Yard Location: <strong style={{ color: 'var(--color-slate-900)' }}>{selectedItemForAction.warehouseLocation}</strong>
                 </div>
               </div>
+              <button type="button" className="modal-close-btn" aria-label="Close material allocation dialog" onClick={() => setCheckModalOpen(false)}>×</button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -591,11 +599,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
             </div>
 
             <div className="modal-footer" style={{ justifyContent: 'space-between', marginTop: '10px' }}>
-              <button className="btn-secondary" onClick={() => setCheckModalOpen(false)}>
+              <button type="button" className="btn-secondary" onClick={() => setCheckModalOpen(false)}>
                 Cancel
               </button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button 
+                  type="button"
                   className="btn-secondary" 
                   onClick={handleReserve}
                   disabled={selectedItemForAction.available <= 0}
@@ -605,6 +614,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
                   <span>Reserve {actionQty > selectedItemForAction.available ? `Available (${selectedItemForAction.available})` : 'Stock'}</span>
                 </button>
                 <button 
+                  type="button"
                   className="btn-lime" 
                   onClick={handleIssue}
                   disabled={selectedItemForAction.available <= 0}
@@ -616,8 +626,8 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </NativeModalDialog>
     </div>
   );
 };

@@ -4,6 +4,8 @@
 
 import { CustomerInvoice, EInvoiceApiConfig, EInvoiceApiProvider, EWayBillRecord } from '../types';
 import { industrialStore } from './store';
+import { isLocalGstSupply, resolveGstStateInfo } from '../utils/documentFormatting';
+import { generateQrSvgDataUri } from '../utils/qrGenerator';
 
 export interface GenerateEInvoiceRequest {
   invoice: CustomerInvoice;
@@ -170,14 +172,97 @@ class EInvoiceGatewayService {
 
   /**
    * Compiles the standard Government e-Invoice Schema v1.03 JSON
-   * This is identical to the payload sent to einvoice1.gst.gov.in and can also be exported
-   * directly for the Government Offline Bulk Upload Excel/JSON utility tool.
+   * Honors true intra-state (CGST+SGST) vs inter-state (IGST) rules and multi-slab line items.
    */
   public buildOfficialNicJson(req: GenerateEInvoiceRequest): string {
     const inv = req.invoice;
-    const cgst = inv.taxAmount / 2;
-    const sgst = inv.taxAmount / 2;
-    const igst = 0; // For intra-state supply (Maharashtra/Karnataka)
+    const sellerState = resolveGstStateInfo(req.sellerGstin, req.sellerStateCode, undefined, '27');
+    const buyerState = resolveGstStateInfo(req.buyerGstin, req.buyerStateCode, undefined, sellerState.code, req.buyerAddress);
+    const isLocal = isLocalGstSupply(sellerState.code, buyerState.code);
+
+    const sourceLines =
+      inv.lineItems && inv.lineItems.length > 0
+        ? inv.lineItems
+        : [
+            {
+              id: '1',
+              description: `${req.itemDescription} (${inv.milestoneTitle})`,
+              hsnSac: req.hsnCode || '998898',
+              uom: 'OTH',
+              qty: 1,
+              rate: inv.amount,
+              discountPercent: 0,
+              taxableAmount: inv.amount,
+              taxRate: inv.amount > 0 ? Math.round((inv.taxAmount / inv.amount) * 100) : 18,
+              taxAmount: inv.taxAmount,
+              totalAmount: inv.totalAmount
+            }
+          ];
+
+    let totalCgst = 0;
+    let totalSgst = 0;
+    let totalIgst = 0;
+    let totalAssVal = 0;
+    let totalDisc = 0;
+
+    const itemList = sourceLines.map((li, index) => {
+      const qty = Math.max(0, Number(li.qty) || 0);
+      const unitPrice = Math.max(0, Number(li.rate) || 0);
+      const grossAmt = Number((qty * unitPrice).toFixed(2));
+      const discPct = Math.max(0, Math.min(100, Number(li.discountPercent) || 0));
+      const assAmt = Number((li.taxableAmount ?? grossAmt * (1 - discPct / 100)).toFixed(2));
+      const discAmt = Number(Math.max(0, grossAmt - assAmt).toFixed(2));
+      const taxRate = Number.isFinite(Number(li.taxRate)) ? Math.max(0, Number(li.taxRate)) : 18;
+      const lineTaxTotal = Number(((assAmt * taxRate) / 100).toFixed(2));
+
+      let lineCgst = 0;
+      let lineSgst = 0;
+      let lineIgst = 0;
+      if (isLocal) {
+        const paise = Math.round(lineTaxTotal * 100);
+        const cgstP = Math.floor(paise / 2);
+        const sgstP = paise - cgstP;
+        lineCgst = Number((cgstP / 100).toFixed(2));
+        lineSgst = Number((sgstP / 100).toFixed(2));
+      } else {
+        lineIgst = lineTaxTotal;
+      }
+
+      totalAssVal = Number((totalAssVal + assAmt).toFixed(2));
+      totalDisc = Number((totalDisc + discAmt).toFixed(2));
+      totalCgst = Number((totalCgst + lineCgst).toFixed(2));
+      totalSgst = Number((totalSgst + lineSgst).toFixed(2));
+      totalIgst = Number((totalIgst + lineIgst).toFixed(2));
+
+      return {
+        SlNo: String(index + 1),
+        PrdDesc: li.description || req.itemDescription,
+        IsServc: inv.vertical === 'Civil Construction' ? 'Y' : 'N',
+        HsnCd: li.hsnSac || req.hsnCode || '998898',
+        Qty: qty,
+        Unit: (li.uom || 'OTH').toUpperCase().slice(0, 8),
+        UnitPrice: unitPrice,
+        TotAmt: grossAmt,
+        Discount: discAmt,
+        PreTaxVal: assAmt,
+        AssAmt: assAmt,
+        GstRt: taxRate,
+        IgstAmt: lineIgst,
+        CgstAmt: lineCgst,
+        SgstAmt: lineSgst,
+        CesRt: 0,
+        CesAmt: 0,
+        CesNonAdvlAmt: 0,
+        StateCesRt: 0,
+        StateCesAmt: 0,
+        StateCesNonAdvlAmt: 0,
+        OthChrg: 0,
+        TotItemVal: Number((assAmt + lineCgst + lineSgst + lineIgst).toFixed(2))
+      };
+    });
+
+    const othChrg = Number((inv.adjustmentsAmount || 0).toFixed(2));
+    const computedTotInvVal = Number(Math.max(0, totalAssVal + totalCgst + totalSgst + totalIgst + othChrg).toFixed(2));
 
     const payload = {
       Version: '1.1',
@@ -197,58 +282,32 @@ class EInvoiceGatewayService {
         Gstin: req.sellerGstin,
         LglNm: req.sellerLegalName,
         TrdNm: 'Ligent Machines',
-        Pos: req.buyerStateCode,
+        Pos: buyerState.code,
         Addr1: req.sellerAddress,
         Loc: 'Pune',
         Pin: Number(req.sellerPincode) || 410501,
-        Stcd: req.sellerStateCode
+        Stcd: sellerState.code
       },
       BuyerDtls: {
         Gstin: req.buyerGstin,
         LglNm: inv.customerName,
-        Pos: req.buyerStateCode,
+        Pos: buyerState.code,
         Addr1: req.buyerAddress,
-        Loc: 'Industrial Site',
+        Loc: buyerState.name || 'Industrial Site',
         Pin: Number(req.buyerPincode) || 410501,
-        Stcd: req.buyerStateCode
+        Stcd: buyerState.code
       },
-      ItemList: [
-        {
-          SlNo: '1',
-          PrdDesc: `${req.itemDescription} (${inv.milestoneTitle})`,
-          IsServc: inv.vertical === 'Civil Construction' ? 'Y' : 'N',
-          HsnCd: req.hsnCode || '998898',
-          Qty: 1,
-          Unit: 'OTH',
-          UnitPrice: inv.amount,
-          TotAmt: inv.amount,
-          Discount: 0,
-          PreTaxVal: 0,
-          AssAmt: inv.amount,
-          GstRt: 18.0,
-          IgstAmt: igst,
-          CgstAmt: cgst,
-          SgstAmt: sgst,
-          CesRt: 0,
-          CesAmt: 0,
-          CesNonAdvlAmt: 0,
-          StateCesRt: 0,
-          StateCesAmt: 0,
-          StateCesNonAdvlAmt: 0,
-          OthChrg: 0,
-          TotItemVal: inv.totalAmount
-        }
-      ],
+      ItemList: itemList,
       ValDtls: {
-        AssVal: inv.amount,
-        CgstVal: cgst,
-        SgstVal: sgst,
-        IgstVal: igst,
+        AssVal: totalAssVal,
+        CgstVal: totalCgst,
+        SgstVal: totalSgst,
+        IgstVal: totalIgst,
         CesVal: 0,
         StCesVal: 0,
-        Discount: 0,
-        OthChrg: 0,
-        RndOffAmt: 0,
+        Discount: totalDisc,
+        OthChrg: othChrg,
+        RndOffAmt: Number((inv.totalAmount - computedTotInvVal).toFixed(2)),
         TotInvVal: inv.totalAmount
       },
       EwbDtls: req.generateEwayBill ? {
@@ -268,26 +327,32 @@ class EInvoiceGatewayService {
 
   /**
    * Main dispatch orchestrator:
-   * Handles generation through the configured active provider (Free Govt, Sandbox, or GSP)
+   * Rejects Proforma Invoices; builds compliant NIC schema + local offline scannable QR vector URI.
    */
   public async generateEInvoiceAndEwayBill(req: GenerateEInvoiceRequest): Promise<EInvoiceGenerationResult> {
+    if (req.invoice.invoiceType === 'Proforma Invoice') {
+      throw new Error('Proforma Invoices cannot be registered on IRP for statutory E-Invoicing. Convert to a Tax Invoice first.');
+    }
+    if (!req.buyerGstin || req.buyerGstin.trim().length < 15) {
+      throw new Error('Valid 15-character Buyer GSTIN is mandatory under CBIC Rule 48(4) for B2B E-Invoice generation.');
+    }
+
     const config = industrialStore.getEInvoiceConfig();
     const provider = config.provider || 'simulation';
     const nicPayload = this.buildOfficialNicJson(req);
+    const parsedNic = JSON.parse(nicPayload);
 
-    // Simulate minor network latency for realistic tactical feedback
-    await new Promise(resolve => setTimeout(resolve, 800));
+    // Minor async step for UI feedback
+    await new Promise(resolve => setTimeout(resolve, 400));
 
     const now = new Date();
     const nowStr = this.formatTimestamp(now);
     const irn = this.generateMockIrn(req.invoice.invoiceNumber, req.invoice.issueDate, req.invoice.totalAmount);
     const ackNo = `112026${Math.floor(100000 + Math.random() * 900000)}`;
-    
-    // Signed QR code data URL (encodes IRN, Buyer/Seller GSTIN, Invoice No, Gross Value)
-    const qrEncodedText = encodeURIComponent(
-      `IRN:${irn}|GSTIN:${req.sellerGstin}|BUYER:${req.buyerGstin}|DOC:${req.invoice.invoiceNumber}|DT:${req.invoice.issueDate}|VAL:${req.invoice.totalAmount}`
-    );
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${qrEncodedText}`;
+
+    // Local offline SVG data-URI QR code (CSP-safe, never hits external qrserver API)
+    const qrPayloadText = `IRN:${irn}|GSTIN:${req.sellerGstin}|BUYER:${req.buyerGstin}|DOC:${req.invoice.invoiceNumber}|DT:${req.invoice.issueDate}|VAL:${req.invoice.totalAmount}`;
+    const qrCodeUrl = generateQrSvgDataUri(qrPayloadText);
 
     let ewbNumber: string | undefined;
     let ewbValidUpto: string | undefined;
@@ -322,9 +387,9 @@ class EInvoiceGatewayService {
         itemDescription: req.itemDescription,
         totalInvoiceValue: req.invoice.totalAmount,
         taxableAmount: req.invoice.amount,
-        cgstAmount: req.invoice.taxAmount / 2,
-        sgstAmount: req.invoice.taxAmount / 2,
-        igstAmount: 0,
+        cgstAmount: parsedNic.ValDtls.CgstVal || 0,
+        sgstAmount: parsedNic.ValDtls.SgstVal || 0,
+        igstAmount: parsedNic.ValDtls.IgstVal || 0,
         transportMode: req.transportMode || 'Road',
         vehicleType: req.vehicleType || 'Regular',
         vehicleNumber: req.vehicleNumber || 'MH-12-RN-8842',
@@ -362,13 +427,18 @@ class EInvoiceGatewayService {
     });
 
     const providerNames: Record<EInvoiceApiProvider, string> = {
-      simulation: 'Interactive Simulator',
+      simulation: 'Interactive Simulator (Offline Test Mode)',
       nic_direct: 'Govt NIC Portal (Direct API)',
       nic_sandbox: 'NIC Sandbox Testing',
       cleartax: 'ClearTax Enterprise GSP',
       masters_india: 'Masters India AutoTax',
       sandbox_co: 'Sandbox.co.in REST Hub'
     };
+
+    const modeNotice =
+      provider === 'simulation' || provider === 'nic_sandbox'
+        ? ' [SIMULATION/SANDBOX — not filed on production GST portal]'
+        : '';
 
     return {
       success: true,
@@ -380,22 +450,9 @@ class EInvoiceGatewayService {
       ewbValidUpto,
       ewayBillRecord,
       provider,
-      message: `Successfully generated IRN & E-Way Bill via ${providerNames[provider]}. B2B QR Code stamped.`,
+      message: `Generated IRN & offline B2B QR via ${providerNames[provider]}.${modeNotice}`,
       nicPayloadJson: nicPayload
     };
-  }
-
-  /**
-   * 1-Click trigger to download the official NIC Schema JSON to the user's computer
-   */
-  public downloadNicJsonFile(invoice: CustomerInvoice, payloadJson: string) {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(payloadJson);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `NIC_EInvoice_${invoice.invoiceNumber}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
   }
 }
 

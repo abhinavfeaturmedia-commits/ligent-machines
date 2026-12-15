@@ -85,7 +85,7 @@
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
 .lm-login-back-btn:hover {
@@ -186,7 +186,7 @@
   font-size: 0.8125rem;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .lm-login-tab:hover {
@@ -388,7 +388,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
 }
 
 .lm-login-role-btn:hover {

@@ -38,7 +38,8 @@ async function handleGet(request: Request): Promise<Response> {
     if ('errorResponse' in sessionCheck) return sessionCheck.errorResponse;
 
     const settings = await loadAiSettings();
-    const includeModels = new URL(request.url).searchParams.get('includeModels') === '1';
+    const includeModels =
+      new URL(request.url, 'http://localhost').searchParams.get('includeModels') === '1';
     const models = includeModels ? await fetchOpenRouterFreeCatalog() : CURATED_FREE_MODELS;
 
     return jsonResponse({

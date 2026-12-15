@@ -1,9 +1,7 @@
-// Ligent Machines — Porcelain White & Cerulean Blue Industrial Landing Page
-// Inspired by clean logistics/engineering editorial UI/UX while preserving
-// all 7 core engineering disciplines, certified rebuilt machinery catalog,
-// Renishaw spindle telemetry lab, and live ERP RFQ lead ingestion.
+// Ligent Machines — Porcelain White & Flame Orange Industrial Landing Page
+// Lightweight public shell: zero ERP store, zero Better Auth, lazy-loaded modals, and AVIF/WebP imagery.
 
-import React, { useState, useEffect, useRef, useCallback, useId } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useId, lazy, Suspense } from 'react';
 import {
   Phone,
   Mail,
@@ -15,29 +13,31 @@ import {
   X,
   Play,
   Pause,
-  ChevronLeft,
   ChevronRight,
-  Layers,
-  Cog,
-  Truck,
-  Flame,
-  Target,
-  Wrench,
-  Activity,
   Menu,
   Gauge,
   ShieldCheck
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { industrialStore } from '../services/store';
-import { submitPublicRfq } from '../services/authClient';
+import '../styles/landing.css';
+import { getPublicMachineCatalog } from '../data/machineCatalog';
 import { MachineInventoryItem } from '../types';
+import { OptimizedPicture } from '../components/ui/OptimizedPicture';
+import { useModalDialog } from '../hooks/useModalDialog';
+import { SolutionsSection, type EngineeringServiceItem } from '../components/landing/SolutionsSection';
+import { MachineryCatalogSection } from '../components/landing/MachineryCatalogSection';
+import type { LandingLightboxItem } from '../components/landing/LandingModals';
+
+const loadLandingModals = () => import('../components/landing/LandingModals');
+const LandingModals = lazy(() =>
+  loadLandingModals().then(m => ({ default: m.LandingModals }))
+);
 
 interface LandingPageProps {
   onNavigateToLogin: () => void;
+  onPrefetchLogin?: () => void;
 }
 
-export const ALL_SERVICES = [
+export const ALL_SERVICES: EngineeringServiceItem[] = [
   {
     id: 'civil-foundations',
     category: 'civil',
@@ -46,7 +46,6 @@ export const ALL_SERVICES = [
     desc: 'High-strength M35/M40 concrete pit construction with anti-vibration cork/Bilz elastomer barriers, trench cable raceways, and epoxy non-shrink grouting.',
     img: '/website_images/Duplex-machine-foundation-1-600x500.jpg',
     specs: ['Deep Excavation up to 4.5m', 'Bilz Vibration Cork & Air Springs', 'Zero Acoustic Resonance', 'Non-Shrink Epoxy Grouting'],
-    icon: Layers
   },
   {
     id: 'cnc-modernization',
@@ -56,7 +55,6 @@ export const ALL_SERVICES = [
     desc: 'Complete electrical and mechanical retrofitting. Fanuc 0i-MF Plus / Siemens 828D controller integration, linear scale feedback, and Renishaw ballbar laser calibration.',
     img: '/website_images/HBM-3.1-960x647-1-600x500.jpeg',
     specs: ['Fanuc / Siemens CNC Integration', 'Ballscrew Re-lapping & Alignment', 'Renishaw Ballbar Laser Test', '< 0.015mm Precision Assured'],
-    icon: Cog
   },
   {
     id: 'machinery-shifting',
@@ -66,7 +64,6 @@ export const ALL_SERVICES = [
     desc: 'Heavy hydraulic jacking, air-skate bay drifting, low-bed multi-axle trailers, transit insurance, and laser realignment at new site bays.',
     img: '/website_images/plant-machinery-shifting-services1-444x370.png',
     specs: ['65-Ton Single Piece Lift', 'Multi-Axle Air-Ride Trailers', 'Hydraulic Jacking & Skates', 'Turnkey Bay-to-Bay Transit'],
-    icon: Truck
   },
   {
     id: 'ss316-fabrication',
@@ -76,7 +73,6 @@ export const ALL_SERVICES = [
     desc: 'Boiler-quality shell rolling, sanitary SS316 reaction vessels, jacketed chemical tanks, passivated pickling, and 100% radiographic weld testing for food/pharma OEMs.',
     img: '/website_images/sdghfd.jpg',
     specs: ['Boiler Quality Shell Rolling', 'ASME Sec VIII Div 1 Standard', '100% NDT Radiography Clearance', 'Mirror Polish Ra < 0.38µm'],
-    icon: Flame
   },
   {
     id: '5axis-machining',
@@ -86,7 +82,6 @@ export const ALL_SERVICES = [
     desc: 'Simultaneous 5-axis milling for complex impellers, turbine blades, titanium alloys, and critical precision components with micron repeatability.',
     img: '/website_images/IMGP1268-scaled-600x500.jpg',
     specs: ['5-Axis Simultaneous Milling', 'Titanium, Inconel & Monel', 'Coordinate Measuring (CMM) Sign-off', 'High-Speed Spindle 18,000 RPM'],
-    icon: Target
   },
   {
     id: 'spm-automation',
@@ -96,7 +91,6 @@ export const ALL_SERVICES = [
     desc: 'Turnkey special-purpose machine development: automated rotary index tables, PLC hydraulic clamping fixtures, and automated production leak-testing stations.',
     img: '/website_images/Machine-foundation-work-600x500.jpg',
     specs: ['Rotary Index Multi-Station', 'PLC / HMI Centralized Control', 'Integrated Hydraulic Clamping', 'Automated Production Cycles'],
-    icon: Wrench
   },
   {
     id: 'transmission-repair',
@@ -106,7 +100,6 @@ export const ALL_SERVICES = [
     desc: 'Specialized rebuilding of planetary transmissions, final drive wheel hubs, and hydrostatic pumps for BEML, Komatsu, SANY, and Caterpillar heavy earthmovers.',
     img: '/website_images/HBM-3.1-960x647-1-600x500.jpeg',
     specs: ['Epicyclic Sun Gear Hobbing', 'Vacuum Carburizing Heat-Treat', 'Full Load Dyno Bench Testing', '6 Months Unlimited Hour Warranty'],
-    icon: Activity
   }
 ];
 
@@ -200,280 +193,108 @@ const FOOTPRINT_DOTS: [number, number][] = [
   [428, 168], [446, 178], [488, 186], [512, 202], [534, 212], [518, 224]
 ];
 
-/**
- * Synchronizes a React boolean open state with a native modal <dialog> element,
- * including pointer-rect light-dismiss fallback when `closedby="any"` is unsupported.
- */
-function useModalDialog(
-  dialogRef: React.RefObject<HTMLDialogElement | null>,
-  isOpen: boolean,
-  onClose: () => void
-) {
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen && !dialog.open) {
-      dialog.showModal();
-    } else if (!isOpen && dialog.open) {
-      dialog.close();
-    }
-  }, [dialogRef, isOpen]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    const handleClose = () => {
-      onClose();
-    };
-    dialog.addEventListener('close', handleClose);
-
-    // Fallback light dismiss for browsers without HTMLDialogElement closedBy
-    let cleanupFallback: (() => void) | undefined;
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
-      let pressedOutside = false;
-      const isOutside = (e: PointerEvent) => {
-        const rect = dialog.getBoundingClientRect();
-        return (
-          e.clientX < rect.left ||
-          e.clientX > rect.right ||
-          e.clientY < rect.top ||
-          e.clientY > rect.bottom
-        );
-      };
-      const onPointerDown = (e: PointerEvent) => {
-        pressedOutside = isOutside(e);
-      };
-      const onPointerUp = (e: PointerEvent) => {
-        if (pressedOutside && isOutside(e)) {
-          dialog.close();
-        }
-        pressedOutside = false;
-      };
-      dialog.addEventListener('pointerdown', onPointerDown);
-      dialog.addEventListener('pointerup', onPointerUp);
-      cleanupFallback = () => {
-        dialog.removeEventListener('pointerdown', onPointerDown);
-        dialog.removeEventListener('pointerup', onPointerUp);
-      };
-    }
-
-    return () => {
-      dialog.removeEventListener('close', handleClose);
-      cleanupFallback?.();
-    };
-  }, [dialogRef, onClose]);
-}
-
 export const LandingPage: React.FC<LandingPageProps> = ({
-  onNavigateToLogin
+  onNavigateToLogin,
+  onPrefetchLogin
 }) => {
-  // Unique accessible IDs for labels & dialog titles
   const heroScopeInputId = useId();
-  const rfqCompanyId = useId();
-  const rfqEmailId = useId();
-  const rfqPhoneId = useId();
-  const rfqNotesId = useId();
-  const rfqTitleId = useId();
-  const trialsTitleId = useId();
-  const lightboxTitleId = useId();
   const drawerId = useId();
   const drawerTitleId = useId();
-  const rpmSliderId = useId();
-
-  // Native <dialog> refs
   const drawerDialogRef = useRef<HTMLDialogElement>(null);
-  const rfqDialogRef = useRef<HTMLDialogElement>(null);
-  const trialsDialogRef = useRef<HTMLDialogElement>(null);
-  const lightboxDialogRef = useRef<HTMLDialogElement>(null);
+  const ribbonsBandRef = useRef<HTMLDivElement>(null);
+  const marqueeShellRef = useRef<HTMLDivElement>(null);
 
-  // Mobile Drawer State
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-
-  // Hero Quick-Intake State
   const [heroScopeQuery, setHeroScopeQuery] = useState('');
-
-  // Solutions Index State (01 - 07)
-  const [activeServiceCategory, setActiveServiceCategory] = useState<'all' | 'civil' | 'cnc' | 'fab' | 'rigging'>('all');
-  const [selectedServiceId, setSelectedServiceId] = useState<string>(ALL_SERVICES[0].id);
-
-  // Machinery Catalog State & Scroll-Snap Carousel Refs
-  const [activeCatalogCategory, setActiveCatalogCategory] = useState<'all' | 'boring' | 'vmc' | 'hobber' | 'lathe'>('all');
-  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
-  const [statusAnnouncement, setStatusAnnouncement] = useState('');
-  const catalogTrackRef = useRef<HTMLDivElement>(null);
-  const lastSettledIndexRef = useRef(0);
-  const userInitiatedScrollRef = useRef(false);
-
-  // Client Marquee Pause State (WCAG 2.2.2)
   const [isMarqueePaused, setIsMarqueePaused] = useState(false);
+  const [isRibbonsOffscreen, setIsRibbonsOffscreen] = useState(false);
+  const [isMarqueeOffscreen, setIsMarqueeOffscreen] = useState(false);
 
-  // Telemetry & RFQ & Lightbox Modal States
-  const [telemetryRpm, setTelemetryRpm] = useState(2400);
-  const [selectedMachineForTrial, setSelectedMachineForTrial] = useState<MachineInventoryItem | null>(null);
+  // Pause continuous CSS marquee animations when off-screen via contentvisibilityautostatechange (with IntersectionObserver fallback)
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    const bindOffscreenPause = (
+      el: HTMLElement | null,
+      setOffscreen: React.Dispatch<React.SetStateAction<boolean>>
+    ) => {
+      if (!el) return;
+      const supportsCv =
+        typeof document !== 'undefined' && 'contentVisibility' in document.documentElement.style;
+      if (supportsCv) {
+        const onCvChange = (event: Event) => {
+          const cvEvent = event as Event & { skipped?: boolean };
+          setOffscreen(Boolean(cvEvent.skipped));
+        };
+        el.addEventListener('contentvisibilityautostatechange', onCvChange);
+        cleanups.push(() => el.removeEventListener('contentvisibilityautostatechange', onCvChange));
+      } else if (typeof IntersectionObserver !== 'undefined') {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              setOffscreen(!entry.isIntersecting);
+            }
+          },
+          { rootMargin: '200px' }
+        );
+        observer.observe(el);
+        cleanups.push(() => observer.disconnect());
+      }
+    };
+
+    bindOffscreenPause(ribbonsBandRef.current, setIsRibbonsOffscreen);
+    bindOffscreenPause(marqueeShellRef.current, setIsMarqueeOffscreen);
+    return () => {
+      cleanups.forEach(fn => fn());
+    };
+  }, []);
+
+  // Modal triggers (actual modal code & confetti load lazily on first interaction)
+  const [hasLoadedModals, setHasLoadedModals] = useState(false);
   const [isRfqOpen, setIsRfqOpen] = useState(false);
-  const [rfqCompany, setRfqCompany] = useState('');
-  const [rfqEmail, setRfqEmail] = useState('');
-  const [rfqPhone, setRfqPhone] = useState('');
-  const [rfqNotes, setRfqNotes] = useState('');
-  const [rfqWebsite, setRfqWebsite] = useState('');
-  const [rfqError, setRfqError] = useState('');
-  const [selectedServices, setSelectedServices] = useState<string[]>([
-    'Civil Foundations',
-    'CNC Retrofits'
-  ]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [rfqPrefillNote, setRfqPrefillNote] = useState('');
+  const [rfqOpenNonce, setRfqOpenNonce] = useState(0);
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
-  const [lightbox, setLightbox] = useState<{
-    src: string;
-    title: string;
-    desc: string;
-  } | null>(null);
+  const [selectedMachineForTrial, setSelectedMachineForTrial] = useState<MachineInventoryItem | null>(null);
+  const [lightbox, setLightbox] = useState<LandingLightboxItem | null>(null);
 
-  // Bind native <dialog> lifecycle
   const closeDrawer = useCallback(() => setIsMobileDrawerOpen(false), []);
+  useModalDialog(drawerDialogRef, isMobileDrawerOpen, closeDrawer);
+
+  const prefetchModals = useCallback(() => {
+    void loadLandingModals();
+  }, []);
+
+  const openRfqModal = useCallback((prefillNote?: string) => {
+    setHasLoadedModals(true);
+    setRfqPrefillNote(prefillNote?.trim() || '');
+    setRfqOpenNonce(n => n + 1);
+    setIsRfqOpen(true);
+  }, []);
+
+  const openTelemetryModal = useCallback((machine?: MachineInventoryItem) => {
+    setHasLoadedModals(true);
+    if (machine) {
+      setSelectedMachineForTrial(machine);
+    }
+    setIsVideoModalOpen(true);
+  }, []);
+
+  const openLightboxModal = useCallback((item: LandingLightboxItem) => {
+    setHasLoadedModals(true);
+    setLightbox(item);
+  }, []);
+
   const closeRfq = useCallback(() => setIsRfqOpen(false), []);
   const closeTrials = useCallback(() => setIsVideoModalOpen(false), []);
   const closeLightbox = useCallback(() => setLightbox(null), []);
 
-  useModalDialog(drawerDialogRef, isMobileDrawerOpen, closeDrawer);
-  useModalDialog(rfqDialogRef, isRfqOpen, closeRfq);
-  useModalDialog(trialsDialogRef, isVideoModalOpen, closeTrials);
-  useModalDialog(lightboxDialogRef, Boolean(lightbox), closeLightbox);
-
-  // Filtered Services
-  const filteredServices = activeServiceCategory === 'all'
-    ? ALL_SERVICES
-    : ALL_SERVICES.filter(s => s.category === activeServiceCategory);
-
-  const highlightedService =
-    filteredServices.find(s => s.id === selectedServiceId) ||
-    filteredServices[0] ||
-    ALL_SERVICES[0];
-
-  // Filtered Machinery Catalog
-  const machineCatalog = industrialStore.getMachineCatalog();
-  const filteredCatalog = activeCatalogCategory === 'all'
-    ? machineCatalog
-    : machineCatalog.filter(m => {
-        const cat = m.category.toLowerCase();
-        if (activeCatalogCategory === 'boring') return cat.includes('boring');
-        if (activeCatalogCategory === 'vmc') return cat.includes('vmc') || cat.includes('axis');
-        if (activeCatalogCategory === 'hobber') return cat.includes('hob') || cat.includes('gear');
-        if (activeCatalogCategory === 'lathe') return cat.includes('lathe');
-        return true;
-      });
-
-  // Compute nearest slide index from track scrollLeft
-  const getNearestSlideIndex = useCallback(() => {
-    const track = catalogTrackRef.current;
-    if (!track || track.children.length === 0) return 0;
-    const slides = Array.from(track.children) as HTMLElement[];
-    const currentLeft = track.scrollLeft;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    slides.forEach((slide, idx) => {
-      const dist = Math.abs(slide.offsetLeft - track.offsetLeft - currentLeft);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = idx;
-      }
-    });
-    return bestIdx;
-  }, []);
-
-  const scrollToCatalogSlide = useCallback((targetIndex: number) => {
-    const track = catalogTrackRef.current;
-    if (!track || track.children.length === 0) return;
-    const count = track.children.length;
-    const clamped = ((targetIndex % count) + count) % count;
-    const slide = track.children[clamped] as HTMLElement;
-    userInitiatedScrollRef.current = true;
-    setActiveSlideIndex(clamped);
-    track.scrollTo({ left: slide.offsetLeft - track.offsetLeft });
-  }, []);
-
-  // Live marker sync (rAF-throttled) & settled announcement (scrollend with debounced fallback)
-  useEffect(() => {
-    const track = catalogTrackRef.current;
-    if (!track) return;
-
-    let rafId = 0;
-    let settleTimer: number | undefined;
-    const supportsScrollEnd = 'onscrollend' in window;
-
-    const handleSettled = () => {
-      const idx = getNearestSlideIndex();
-      setActiveSlideIndex(idx);
-      if (userInitiatedScrollRef.current && idx !== lastSettledIndexRef.current) {
-        lastSettledIndexRef.current = idx;
-        setStatusAnnouncement(`Machine ${idx + 1} of ${filteredCatalog.length}`);
-      }
-      userInitiatedScrollRef.current = false;
-    };
-
-    const handleScroll = () => {
-      if (!rafId) {
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          const nearest = getNearestSlideIndex();
-          setActiveSlideIndex(prev => (prev === nearest ? prev : nearest));
-        });
-      }
-      if (!supportsScrollEnd) {
-        window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(handleSettled, 140);
-      }
-    };
-
-    const onPointerOrKeyInteract = () => {
-      userInitiatedScrollRef.current = true;
-    };
-
-    track.addEventListener('scroll', handleScroll, { passive: true });
-    track.addEventListener('pointerdown', onPointerOrKeyInteract, { passive: true });
-    track.addEventListener('keydown', onPointerOrKeyInteract);
-    if (supportsScrollEnd) {
-      track.addEventListener('scrollend', handleSettled);
-    }
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      window.clearTimeout(settleTimer);
-      track.removeEventListener('scroll', handleScroll);
-      track.removeEventListener('pointerdown', onPointerOrKeyInteract);
-      track.removeEventListener('keydown', onPointerOrKeyInteract);
-      if (supportsScrollEnd) {
-        track.removeEventListener('scrollend', handleSettled);
-      }
-    };
-  }, [filteredCatalog.length, getNearestSlideIndex]);
-
-  const handleCatalogCategoryChange = (cat: 'all' | 'boring' | 'vmc' | 'hobber' | 'lathe') => {
-    setActiveCatalogCategory(cat);
-    setActiveSlideIndex(0);
-    lastSettledIndexRef.current = 0;
-    if (catalogTrackRef.current) {
-      catalogTrackRef.current.scrollTo({ left: 0, behavior: 'auto' });
-    }
-  };
+  const machineCatalog = getPublicMachineCatalog();
 
   const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     e.preventDefault();
     setIsMobileDrawerOpen(false);
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  const openRfqModal = (prefillNote?: string) => {
-    setIsSubmitted(false);
-    setRfqError('');
-    if (prefillNote && prefillNote.trim()) {
-      setRfqNotes(prefillNote.trim());
-    }
-    setIsRfqOpen(true);
   };
 
   const handleHeroQuickIntake = (e: React.FormEvent) => {
@@ -483,50 +304,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         ? `Fast-Track Scope Inquiry: ${heroScopeQuery.trim()}`
         : ''
     );
-  };
-
-  const toggleService = (srv: string) => {
-    setSelectedServices(prev =>
-      prev.includes(srv) ? prev.filter(s => s !== srv) : [...prev, srv]
-    );
-  };
-
-  const handleRfqSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-    setRfqError('');
-
-    if (!rfqCompany.trim() || !rfqEmail.trim()) {
-      setRfqError('Please enter your company name and work email address.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      await submitPublicRfq({
-        companyName: rfqCompany.trim(),
-        email: rfqEmail.trim(),
-        phone: rfqPhone.trim(),
-        selectedServices,
-        notes: rfqNotes.trim(),
-        companyWebsite: rfqWebsite
-      });
-
-      confetti({
-        particleCount: 90,
-        spread: 68,
-        origin: { y: 0.6 },
-        colors: ['#fd6702', '#ee1b04', '#fda204', '#5e2004', '#ffffff']
-      });
-
-      setIsSubmitting(false);
-      setIsSubmitted(true);
-    } catch (err: any) {
-      setRfqError(
-        err?.message || 'Unable to submit your proposal request right now. Please try again or call +91 97638 18003.'
-      );
-      setIsSubmitting(false);
-    }
   };
 
   return (
@@ -546,16 +323,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-label="Ligent Machines Pvt. Ltd. — Home"
             onClick={(e) => scrollToSection(e, 'home')}
           >
-            <picture>
-              <source srcSet="/website_images/ligent-logo-full.webp" type="image/webp" />
-              <img
-                src="/website_images/ligent-logo-full.png"
-                alt="Ligent Machines Pvt. Ltd."
-                className="lm-brand-logo"
-                width="210"
-                height="98"
-              />
-            </picture>
+            <OptimizedPicture
+              src="/website_images/ligent-logo-full.png"
+              alt="Ligent Machines Pvt. Ltd."
+              className="lm-brand-logo"
+              width={210}
+              height={98}
+            />
           </a>
 
           <nav className="lm-nav" aria-label="Primary">
@@ -613,6 +387,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               className="lm-btn-portal"
+              onMouseEnter={onPrefetchLogin}
+              onFocus={onPrefetchLogin}
               onClick={onNavigateToLogin}
             >
               <Lock size={14} aria-hidden="true" />
@@ -622,6 +398,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               className="lm-btn-blue lm-header-quote-desktop"
+              onMouseEnter={prefetchModals}
+              onFocus={prefetchModals}
               onClick={() => openRfqModal()}
             >
               Get A Quote <ArrowUpRight size={15} aria-hidden="true" />
@@ -648,22 +426,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section className="lm-hero-band" id="home">
           <div className="lm-container">
             <div className="lm-hero-card">
-              <img
+              <OptimizedPicture
                 src="/website_images/banner-1-1-1536x700.png"
                 alt="Ligent Machines heavy CNC machining and industrial foundation workshop"
                 className="lm-hero-bg-img"
-                {...({ fetchpriority: 'high' } as any)}
+                width={1536}
+                height={700}
+                loading="eager"
+                decoding="sync"
+                fetchPriority="high"
               />
               <div className="lm-hero-scrim" aria-hidden="true" />
 
               <div className="lm-hero-content">
                 <div className="lm-hero-badge-row">
                   <span className="lm-hero-crest-pill">
-                    <img
+                    <OptimizedPicture
                       src="/website_images/ligent-mark.png"
                       alt=""
-                      width="20"
-                      height="20"
+                      width={20}
+                      height={20}
                       style={{ width: 20, height: 20, objectFit: 'contain' }}
                     />
                     Ligent Machines Pvt. Ltd.
@@ -682,7 +464,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Crafting Industrial Uptime. Vibration-isolated M35 foundations, 5-axis Fanuc &amp; Siemens CNC retrofits, ASME SS316 pressure vessels, and 65-ton turnkey plant shifting.
                 </p>
 
-                {/* White Floating Quick-RFQ Intake Card */}
                 <div className="lm-hero-intake-card">
                   <div className="lm-hero-intake-head">
                     <span className="lm-hero-intake-title">
@@ -692,7 +473,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       className="lm-hero-trials-link"
-                      onClick={() => setIsVideoModalOpen(true)}
+                      onMouseEnter={prefetchModals}
+                      onFocus={prefetchModals}
+                      onClick={() => openTelemetryModal()}
                     >
                       <Play size={13} aria-hidden="true" /> Watch Machine Trials
                     </button>
@@ -710,7 +493,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={heroScopeQuery}
                       onChange={e => setHeroScopeQuery(e.target.value)}
                     />
-                    <button type="submit" className="lm-btn-blue">
+                    <button
+                      type="submit"
+                      className="lm-btn-blue"
+                      onMouseEnter={prefetchModals}
+                      onFocus={prefetchModals}
+                    >
                       Request Quote Now <ArrowRight size={15} aria-hidden="true" />
                     </button>
                   </form>
@@ -734,129 +522,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* =========================================================================
            3. NUMBERED ENGINEERING SOLUTIONS INDEX (01 - 07) + SUMMARY
            ========================================================================= */}
-        <section className="lm-solutions-section" id="services">
-          <div className="lm-container lm-solutions-grid">
-            {/* Left: Category Filter + Numbered Rows */}
-            <div>
-              <div className="lm-filter-bar" role="group" aria-label="Filter engineering disciplines">
-                {[
-                  { id: 'all', label: 'All Disciplines (7)' },
-                  { id: 'civil', label: 'Civil Foundations' },
-                  { id: 'cnc', label: 'CNC & Machining' },
-                  { id: 'fab', label: 'SS316 Fabrication' },
-                  { id: 'rigging', label: 'Rigging & Gearboxes' }
-                ].map(cat => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    className={`lm-filter-pill ${activeServiceCategory === cat.id ? 'active' : ''}`}
-                    onClick={() => {
-                      const nextCat = cat.id as typeof activeServiceCategory;
-                      setActiveServiceCategory(nextCat);
-                      const firstMatch = nextCat === 'all'
-                        ? ALL_SERVICES[0]
-                        : ALL_SERVICES.find(s => s.category === nextCat);
-                      if (firstMatch) setSelectedServiceId(firstMatch.id);
-                    }}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-
-              <ul className="lm-numbered-list">
-                {filteredServices.map((srv, idx) => {
-                  const isSelected = highlightedService.id === srv.id;
-                  return (
-                    <li key={srv.id}>
-                      <button
-                        type="button"
-                        className={`lm-numbered-row-btn ${isSelected ? 'is-selected' : ''}`}
-                        onMouseEnter={() => setSelectedServiceId(srv.id)}
-                        onFocus={() => setSelectedServiceId(srv.id)}
-                        onClick={() => {
-                          setSelectedServiceId(srv.id);
-                          setLightbox({
-                            src: srv.img,
-                            title: srv.title,
-                            desc: `${srv.desc} Specifications: ${srv.specs.join(' • ')}.`
-                          });
-                        }}
-                      >
-                        <span className="lm-row-num">{String(idx + 1).padStart(2, '0')}</span>
-                        <span className="lm-row-main">
-                          <span className="lm-row-title" style={{ display: 'block' }}>{srv.title}</span>
-                          <span className="lm-row-sub" style={{ display: 'block' }}>{srv.subtitle}</span>
-                        </span>
-                        <span className="lm-row-arrow" aria-hidden="true">
-                          <ArrowUpRight size={17} />
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            {/* Right: Editorial Summary + Active Discipline Preview */}
-            <div className="lm-solutions-right">
-              <span className="lm-eyebrow">7 Core Engineering Disciplines</span>
-              <h2 className="lm-section-heading">
-                Turnkey Solutions For Industry to Solve Any Plant Problem
-              </h2>
-              <p className="lm-section-body">
-                From deep vibration-isolated machine pits to 5-axis Fanuc/Siemens CNC retrofits and ASME Sec VIII SS316 pressure vessels, our in-house civil, mechanical, and metrology teams execute end-to-end without multi-vendor friction.
-              </p>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="lm-btn-blue"
-                  onClick={() => openRfqModal(`Inquiry for ${highlightedService.title}`)}
-                >
-                  Request Proposal <ArrowUpRight size={16} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="lm-btn-white"
-                  onClick={onNavigateToLogin}
-                >
-                  Staff Portal Sign In
-                </button>
-              </div>
-
-              {/* Active Discipline Detail Card */}
-              <div className="lm-active-service-card">
-                <div className="lm-active-service-top">
-                  <img
-                    src={highlightedService.img}
-                    alt={highlightedService.title}
-                    className="lm-active-service-thumb"
-                    loading="lazy"
-                  />
-                  <div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--lm-blue-deep)', textTransform: 'uppercase' }}>
-                      Selected Capability
-                    </div>
-                    <h3 style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.05rem', fontWeight: 800, margin: '0.15rem 0' }}>
-                      {highlightedService.title}
-                    </h3>
-                  </div>
-                </div>
-                <p className="lm-section-body" style={{ fontSize: '0.84rem' }}>
-                  {highlightedService.desc}
-                </p>
-                <div className="lm-spec-chips">
-                  {highlightedService.specs.map(spec => (
-                    <span key={spec} className="lm-spec-chip">
-                      {spec}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+        <SolutionsSection
+          services={ALL_SERVICES}
+          onOpenRfq={openRfqModal}
+          onNavigateToLogin={onNavigateToLogin}
+          onOpenLightbox={openLightboxModal}
+          onPrefetchModals={prefetchModals}
+          onPrefetchLogin={onPrefetchLogin}
+        />
 
         {/* =========================================================================
            4. "LET'S SEE OUR PROGRESS" + DOTTED FOOTPRINT MAP
@@ -872,6 +545,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 className="lm-btn-blue"
+                onMouseEnter={prefetchModals}
                 onClick={() => openRfqModal('Track record & site feasibility review')}
               >
                 Schedule Site Audit <ArrowUpRight size={16} aria-hidden="true" />
@@ -879,7 +553,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="lm-map-stage">
-              {/* Stylized Dot-Matrix World/Industrial Map SVG */}
               <svg
                 className="lm-dot-map-svg"
                 viewBox="0 0 600 280"
@@ -921,9 +594,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* =========================================================================
-           5. CROSSED CERULEAN MARQUEE RIBBONS (DECORATIVE)
+           5. CROSSED MARQUEE RIBBONS (DECORATIVE)
            ========================================================================= */}
-        <div className="lm-ribbons-band" aria-hidden="true">
+        <div
+          ref={ribbonsBandRef}
+          className={`lm-ribbons-band ${isRibbonsOffscreen ? 'is-offscreen' : ''}`}
+          aria-hidden="true"
+        >
           <div className="lm-ribbon lm-ribbon--one">
             <div className="lm-ribbon-track">
               {Array.from({ length: 8 }).map((_, i) => (
@@ -968,9 +645,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </svg>
                 </div>
                 <div className="lm-wf-machine-frame">
-                  <img
+                  <OptimizedPicture
                     src="/website_images/plant-machinery-shifting-services1-444x370.png"
                     alt="Ligent Machines synchronized 65-ton crane rigging and machine placement"
+                    width={444}
+                    height={370}
                     loading="lazy"
                   />
                   <div className="lm-wf-machine-caption">
@@ -995,7 +674,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* =========================================================================
-           7. CERULEAN TELEMETRY & PORTAL SHOWCASE BANNER
+           7. TELEMETRY & PORTAL SHOWCASE BANNER
            ========================================================================= */}
         <section className="lm-showcase-section">
           <div className="lm-container">
@@ -1012,13 +691,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     className="lm-btn-dark"
-                    onClick={() => setIsVideoModalOpen(true)}
+                    onMouseEnter={prefetchModals}
+                    onClick={() => openTelemetryModal()}
                   >
                     <Gauge size={16} aria-hidden="true" /> Launch Machine Trials Lab
                   </button>
                   <button
                     type="button"
                     className="lm-btn-white"
+                    onMouseEnter={onPrefetchLogin}
+                    onFocus={onPrefetchLogin}
                     onClick={onNavigateToLogin}
                   >
                     <Lock size={15} aria-hidden="true" /> Open Staff ERP Portal
@@ -1030,17 +712,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   className="lm-telemetry-device"
-                  onClick={() => setIsVideoModalOpen(true)}
+                  onMouseEnter={prefetchModals}
+                  onClick={() => openTelemetryModal()}
                   aria-label="Open Ligent Machine Inspection Lab Telemetry Simulator"
                 >
                   <div className="lm-device-top">
                     <span>BAY #2 • LIVE TELEMETRY</span>
                     <span>ISO 230-4 PASS</span>
                   </div>
-                  <img
+                  <OptimizedPicture
                     src="/website_images/HBM-3.1-960x647-1-600x500.jpeg"
                     alt="HBM-3.1 CNC Horizontal Boring Machine ready for trial"
                     className="lm-device-thumb"
+                    width={600}
+                    height={500}
                     loading="lazy"
                   />
                   <div style={{ textAlign: 'left' }}>
@@ -1070,175 +755,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* =========================================================================
            8. CERTIFIED PRE-OWNED & REBUILT MACHINERY SCROLL-SNAP CAROUSEL
            ========================================================================= */}
-        <section
-          className="lm-catalog-section"
-          id="machinery-catalog"
-          aria-roledescription="carousel"
-          aria-label="Certified Rebuilt Machinery Inventory"
-        >
-          <div className="lm-container">
-            <div className="lm-catalog-head">
-              <div>
-                <span className="lm-eyebrow" style={{ marginBottom: '0.6rem' }}>
-                  Machine Repair &amp; Selling Vertical
-                </span>
-                <h2 className="lm-section-heading">
-                  Certified Pre-Owned &amp; Rebuilt Machinery
-                </h2>
-                <p className="lm-section-body" style={{ marginTop: '0.45rem', maxWidth: '640px' }}>
-                  Fully rebuilt by Ligent master machinists with new ballscrews, Turcite-B slideways, modern Fanuc/Siemens CNCs, and verified Renishaw laser reports.
-                </p>
-
-                <div className="lm-filter-bar" style={{ marginTop: '1rem', marginBottom: 0 }}>
-                  {[
-                    { id: 'all', label: `All Machinery (${machineCatalog.length})` },
-                    { id: 'boring', label: 'Boring Machines' },
-                    { id: 'vmc', label: 'VMC & 5-Axis' },
-                    { id: 'hobber', label: 'Gear Hobbers' },
-                    { id: 'lathe', label: 'Heavy Duty Lathes' }
-                  ].map(cat => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      className={`lm-filter-pill ${activeCatalogCategory === cat.id ? 'active' : ''}`}
-                      onClick={() => handleCatalogCategoryChange(cat.id as typeof activeCatalogCategory)}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="lm-btn-blue"
-                onClick={() => setIsVideoModalOpen(true)}
-              >
-                <Gauge size={16} aria-hidden="true" /> Spindle Telemetry Lab
-              </button>
-            </div>
-
-            <div className="lm-carousel-controls">
-              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--lm-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                Showing <strong style={{ color: 'var(--lm-blue-deep)' }}>{String(activeSlideIndex + 1).padStart(2, '0')}</strong> / {String(filteredCatalog.length).padStart(2, '0')} certified machines
-              </div>
-
-              <div className="lm-carousel-arrows">
-                <button
-                  type="button"
-                  className="lm-circle-arrow"
-                  aria-label="Previous machine slide"
-                  onClick={() => scrollToCatalogSlide(activeSlideIndex - 1)}
-                >
-                  <ChevronLeft size={19} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="lm-circle-arrow"
-                  aria-label="Next machine slide"
-                  onClick={() => scrollToCatalogSlide(activeSlideIndex + 1)}
-                >
-                  <ChevronRight size={19} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <div
-              ref={catalogTrackRef}
-              className="lm-snap-track"
-              tabIndex={0}
-              role="group"
-              aria-label="Certified machinery slides"
-            >
-              {filteredCatalog.map((machine, idx) => (
-                <div
-                  key={machine.id}
-                  className="lm-snap-slide"
-                  role="group"
-                  aria-roledescription="slide"
-                  aria-label={`${idx + 1} of ${filteredCatalog.length}`}
-                >
-                  <article className="lm-machine-card">
-                    <div className="lm-machine-media">
-                      <img
-                        src={machine.image || '/website_images/HBM-3.1-960x647-1-600x500.jpeg'}
-                        alt={machine.name}
-                        loading="lazy"
-                      />
-                      <span className="lm-machine-accuracy">
-                        <CheckCircle2 size={12} aria-hidden="true" />
-                        {machine.laserAccuracy}
-                      </span>
-                    </div>
-
-                    <div className="lm-machine-body">
-                      <div>
-                        <h3 className="lm-machine-title">{machine.name}</h3>
-                        <div className="lm-machine-meta">
-                          {machine.origin} • Mfg {machine.year} • {machine.condition}
-                        </div>
-                      </div>
-
-                      <div className="lm-machine-specs">
-                        <div>
-                          <span className="lm-spec-k">Spindle</span>
-                          <span className="lm-spec-v">{machine.spindleDia || 'ISO 50 Taper'}</span>
-                        </div>
-                        <div>
-                          <span className="lm-spec-k">Travel / Table</span>
-                          <span className="lm-spec-v">{machine.travels || machine.tableSize || 'Standard'}</span>
-                        </div>
-                        <div>
-                          <span className="lm-spec-k">Controller</span>
-                          <span className="lm-spec-v">{machine.controller}</span>
-                        </div>
-                        <div>
-                          <span className="lm-spec-k">Inspection</span>
-                          <span className="lm-spec-v">Laser Calibrated</span>
-                        </div>
-                      </div>
-
-                      <div className="lm-machine-foot">
-                        <div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--lm-subtle)' }}>Asking Price</div>
-                          <div className="lm-machine-price">₹{machine.priceLakhs} Lakh</div>
-                        </div>
-                        <button
-                          type="button"
-                          className="lm-btn-blue"
-                          style={{ minBlockSize: '38px', padding: '0.45rem 1rem', fontSize: '0.8rem' }}
-                          onClick={() => {
-                            setSelectedMachineForTrial(machine);
-                            setIsVideoModalOpen(true);
-                          }}
-                        >
-                          Inspect &amp; Book Trial <ArrowRight size={14} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                </div>
-              ))}
-            </div>
-
-            <p className="lm-visually-hidden" role="status" aria-live="polite">
-              {statusAnnouncement}
-            </p>
-
-            <nav className="lm-markers-nav" aria-label="Choose a machine slide">
-              {filteredCatalog.map((machine, idx) => (
-                <button
-                  key={machine.id}
-                  type="button"
-                  className="lm-marker-dot"
-                  aria-label={`Go to machine ${idx + 1}: ${machine.name}`}
-                  aria-current={activeSlideIndex === idx ? 'true' : undefined}
-                  onClick={() => scrollToCatalogSlide(idx)}
-                />
-              ))}
-            </nav>
-          </div>
-        </section>
+        <MachineryCatalogSection
+          machineCatalog={machineCatalog}
+          onOpenTelemetry={openTelemetryModal}
+          onPrefetchModals={prefetchModals}
+        />
 
         {/* =========================================================================
            9. LATEST ENGINEERING FIELD NOTES (3-COLUMN CARDS)
@@ -1259,9 +780,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   key={item.title}
                   type="button"
                   className="lm-insight-card"
-                  onClick={() => setLightbox({ src: item.img, title: item.title, desc: item.desc })}
+                  onMouseEnter={prefetchModals}
+                  onClick={() => openLightboxModal({ src: item.img, title: item.title, desc: item.desc })}
                 >
-                  <img src={item.img} alt={item.title} loading="lazy" />
+                  <OptimizedPicture src={item.img} alt={item.title} loading="lazy" />
                   <div className="lm-insight-body">
                     <h3 className="lm-insight-title">{item.title}</h3>
                     <p className="lm-insight-desc">{item.desc}</p>
@@ -1273,7 +795,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* =========================================================================
-           10. CLIENT TRUST SPOTLIGHT ON BLUE BAND + LOGO MARQUEE
+           10. CLIENT TRUST SPOTLIGHT ON BAND + LOGO MARQUEE
            ========================================================================= */}
         <section className="lm-trust-section">
           <div className="lm-container">
@@ -1290,7 +812,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="lm-trust-cards-grid">
                 {CLIENT_SPOTLIGHTS.map(spot => (
                   <article key={spot.name} className="lm-trust-card">
-                    <img src={spot.img} alt={spot.name} loading="lazy" />
+                    <OptimizedPicture src={spot.img} alt={spot.name} width={600} height={500} loading="lazy" />
                     <div className="lm-trust-overlay">
                       <div>
                         <div className="lm-trust-name">{spot.name}</div>
@@ -1300,7 +822,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         type="button"
                         className="lm-trust-action-icon"
                         aria-label={`Inspect ${spot.name}`}
-                        onClick={() => setLightbox({ src: spot.img, title: spot.name, desc: spot.detail })}
+                        onMouseEnter={prefetchModals}
+                        onClick={() => openLightboxModal({ src: spot.img, title: spot.name, desc: spot.detail })}
                       >
                         <ArrowUpRight size={17} aria-hidden="true" />
                       </button>
@@ -1313,6 +836,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   className="lm-btn-white"
+                  onMouseEnter={prefetchModals}
                   onClick={() => openRfqModal('Request client references & plant feasibility proposal')}
                 >
                   Request Plant Reference &amp; Quote <ArrowUpRight size={16} aria-hidden="true" />
@@ -1321,8 +845,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          {/* Client Logo Marquee with Accessible Pause Control */}
-          <div className="lm-marquee-shell">
+          <div
+            ref={marqueeShellRef}
+            className={`lm-marquee-shell ${isMarqueeOffscreen ? 'is-offscreen' : ''}`}
+          >
             <div className="lm-container lm-marquee-header">
               <span style={{ fontSize: '0.75rem', fontWeight: 800, letterSpacing: '0.08em', color: 'var(--lm-muted)', textTransform: 'uppercase' }}>
                 Engineering Partners &amp; Client Sign-Offs
@@ -1347,7 +873,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className={`lm-marquee-track ${isMarqueePaused ? 'is-paused' : ''}`}>
               {CLIENT_LOGOS.concat(CLIENT_LOGOS).map((client, idx) => (
                 <div key={idx} className="lm-logo-pill" title={client.name}>
-                  <img src={client.src} alt={idx < CLIENT_LOGOS.length ? client.name : ''} loading="lazy" />
+                  <OptimizedPicture
+                    src={client.src}
+                    alt={idx < CLIENT_LOGOS.length ? client.name : ''}
+                    loading="lazy"
+                    sizesOverride="120px"
+                  />
                 </div>
               ))}
             </div>
@@ -1359,30 +890,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
          11. LIGHT-TO-PHOTO ATMOSPHERIC FOOTER
          ========================================================================= */}
       <footer className="lm-footer" id="contact">
-        <img
+        <OptimizedPicture
           src="/website_images/banner-1-1-1536x700.png"
           alt=""
           className="lm-footer-photo-bg"
+          width={1536}
+          height={700}
           loading="lazy"
         />
         <div className="lm-footer-fade" aria-hidden="true" />
 
         <div className="lm-container lm-footer-inner">
           <div className="lm-footer-grid">
-            {/* Column 1: Brand & Connect */}
             <div>
               <div className="lm-brand" style={{ marginBottom: '0.9rem' }}>
-                <picture>
-                  <source srcSet="/website_images/ligent-logo-full.webp" type="image/webp" />
-                  <img
-                    src="/website_images/ligent-logo-full.png"
-                    alt="Ligent Machines Pvt. Ltd."
-                    className="lm-brand-logo--footer"
-                    loading="lazy"
-                    width="230"
-                    height="107"
-                  />
-                </picture>
+                <OptimizedPicture
+                  src="/website_images/ligent-logo-full.png"
+                  alt="Ligent Machines Pvt. Ltd."
+                  className="lm-brand-logo--footer"
+                  loading="lazy"
+                  width={230}
+                  height={107}
+                />
               </div>
               <div className="lm-footer-heading" style={{ fontSize: '0.98rem' }}>
                 Connect With Us
@@ -1398,7 +927,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </a>
             </div>
 
-            {/* Column 2: Menu */}
             <div>
               <h2 className="lm-footer-heading">Menu</h2>
               <ul className="lm-footer-links">
@@ -1406,17 +934,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <li><a href="#services" onClick={(e) => scrollToSection(e, 'services')}>7 Engineering Services</a></li>
                 <li><a href="#how-we-work" onClick={(e) => scrollToSection(e, 'how-we-work')}>How We Work</a></li>
                 <li><a href="#machinery-catalog" onClick={(e) => scrollToSection(e, 'machinery-catalog')}>Certified Machinery</a></li>
-                <li><button type="button" onClick={onNavigateToLogin}>Staff ERP Portal</button></li>
+                <li>
+                  <button
+                    type="button"
+                    onMouseEnter={onPrefetchLogin}
+                    onClick={onNavigateToLogin}
+                  >
+                    Staff ERP Portal
+                  </button>
+                </li>
               </ul>
             </div>
 
-            {/* Column 3: Office & Works */}
             <div>
               <h2 className="lm-footer-heading">Pune Factory Works</h2>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', fontSize: '0.875rem', color: 'var(--lm-ink-soft)', fontWeight: 500 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
                   <MapPin size={16} color="#c2410c" style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
-                  <span>Gat No. 158, Near HP Gas Godown, Moi, Khed, Pune - 410501, Maharashtra</span>
+                  <span>Gat No. 463, Nighoje Road, Moi, Near Bhosale ESSAR Petrol Pump, Pune - 410501, Maharashtra</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <Phone size={16} color="#c2410c" style={{ flexShrink: 0 }} aria-hidden="true" />
@@ -1426,6 +961,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     className="lm-btn-blue"
+                    onMouseEnter={prefetchModals}
                     onClick={() => openRfqModal()}
                   >
                     Request Fast-Track RFQ <ArrowUpRight size={15} aria-hidden="true" />
@@ -1455,7 +991,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '1rem', borderBottom: '1px solid var(--lm-border)' }}>
             <h1 id={drawerTitleId} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', fontFamily: 'Outfit, sans-serif', fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--lm-mahogany)' }}>
-              <img src="/website_images/ligent-mark.png" alt="" className="lm-brand-mark" width="28" height="28" />
+              <OptimizedPicture src="/website_images/ligent-mark.png" alt="" className="lm-brand-mark" width={28} height={28} />
               <span>LIGENT <span style={{ color: 'var(--lm-blue-deep)' }}>MACHINES</span></span>
             </h1>
             <button
@@ -1527,392 +1063,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </dialog>
 
-      {/* =========================================================================
-         13. NATIVE <dialog> FAST-TRACK RFQ MODAL
-         ========================================================================= */}
-      <dialog
-        ref={rfqDialogRef}
-        className="lm-modal-dialog"
-        aria-labelledby={rfqTitleId}
-        {...({ closedby: 'any' } as any)}
-      >
-        <div className="lm-modal-body">
-          <button
-            type="button"
-            className="lm-modal-close"
-            aria-label="Close quote form"
-            onClick={() => setIsRfqOpen(false)}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-
-          {isSubmitted ? (
-            <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem' }}>
-              <div style={{ width: 60, height: 60, borderRadius: '50%', background: 'var(--lm-surface-sky)', color: 'var(--lm-blue-deep)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
-                <CheckCircle2 size={34} aria-hidden="true" />
-              </div>
-              <h1 id={rfqTitleId} style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.6rem' }}>
-                Proposal Request Submitted!
-              </h1>
-              <p className="lm-section-body" style={{ marginBottom: '1.5rem' }}>
-                Thank you, <strong>{rfqCompany}</strong>. Your scope has been ingested into our commercial ERP queue. Our lead engineer will respond within 4 business hours.
-              </p>
-              <button type="button" className="lm-btn-blue" onClick={() => setIsRfqOpen(false)}>
-                Back To Home
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleRfqSubmit}>
-              <div
-                aria-hidden="true"
-                style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden', opacity: 0, pointerEvents: 'none' }}
-              >
-                <label htmlFor="rfq-company-website">Website</label>
-                <input
-                  id="rfq-company-website"
-                  name="companyWebsite"
-                  type="text"
-                  tabIndex={-1}
-                  autoComplete="off"
-                  value={rfqWebsite}
-                  onChange={e => setRfqWebsite(e.target.value)}
-                />
-              </div>
-              {rfqError && (
-                <div
-                  role="alert"
-                  aria-live="polite"
-                  style={{
-                    background: '#fef2f2',
-                    border: '1px solid rgba(220, 38, 38, 0.28)',
-                    color: '#991b1b',
-                    borderRadius: '10px',
-                    padding: '0.65rem 0.85rem',
-                    fontSize: '0.82rem',
-                    fontWeight: 600,
-                    marginBottom: '0.9rem'
-                  }}
-                >
-                  {rfqError}
-                </div>
-              )}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.65rem' }}>
-                <img src="/website_images/ligent-mark.png" alt="" width="24" height="24" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-                <span className="lm-eyebrow">Fast-Track Industrial Intake</span>
-              </div>
-              <h1 id={rfqTitleId} style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.55rem', fontWeight: 800, margin: '0 0 0.45rem' }}>
-                Request A Fast-Track Proposal
-              </h1>
-              <p className="lm-section-body" style={{ fontSize: '0.85rem', marginBottom: '1.15rem' }}>
-                Select your required disciplines and contact details. We prepare preliminary feasibility within 24 hours.
-              </p>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <div className="lm-field-label">Select Capabilities:</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-                  {['Civil Foundations', 'CNC Retrofits', 'SS316 Fabrication', 'Plant Shifting'].map(srv => {
-                    const isSelected = selectedServices.includes(srv);
-                    return (
-                      <button
-                        type="button"
-                        key={srv}
-                        aria-pressed={isSelected}
-                        className={`lm-filter-pill ${isSelected ? 'active' : ''}`}
-                        onClick={() => toggleService(srv)}
-                      >
-                        {isSelected ? '✓ ' : ''}{srv}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="lm-form-grid" style={{ marginBottom: '0.85rem' }}>
-                <div>
-                  <label htmlFor={rfqCompanyId} className="lm-field-label">Company Name *</label>
-                  <input
-                    id={rfqCompanyId}
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="organization"
-                    placeholder="e.g. Bharat Forge / GE"
-                    value={rfqCompany}
-                    onChange={e => setRfqCompany(e.target.value)}
-                    className="lm-field-input"
-                  />
-                </div>
-                <div>
-                  <label htmlFor={rfqEmailId} className="lm-field-label">Work Email *</label>
-                  <input
-                    id={rfqEmailId}
-                    type="email"
-                    required
-                    autoComplete="email"
-                    placeholder="procurement@company.com"
-                    value={rfqEmail}
-                    onChange={e => setRfqEmail(e.target.value)}
-                    className="lm-field-input"
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '0.85rem' }}>
-                <label htmlFor={rfqPhoneId} className="lm-field-label">Phone Number</label>
-                <input
-                  id={rfqPhoneId}
-                  type="tel"
-                  autoComplete="tel"
-                  placeholder="+91 98000 00000"
-                  value={rfqPhone}
-                  onChange={e => setRfqPhone(e.target.value)}
-                  className="lm-field-input"
-                />
-              </div>
-
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label htmlFor={rfqNotesId} className="lm-field-label">Project Notes &amp; Equipment Specifications</label>
-                <textarea
-                  id={rfqNotesId}
-                  rows={3}
-                  placeholder="Machine model, tonnage, pit depth, or target completion date..."
-                  value={rfqNotes}
-                  onChange={e => setRfqNotes(e.target.value)}
-                  className="lm-field-input"
-                  style={{ resize: 'vertical' }}
-                />
-              </div>
-
-              <button type="submit" disabled={isSubmitting} className="lm-btn-blue" style={{ width: '100%' }}>
-                {isSubmitting ? 'Transmitting Request...' : 'Submit Request For Quotation'}
-              </button>
-            </form>
-          )}
-        </div>
-      </dialog>
-
-      {/* =========================================================================
-         14. NATIVE <dialog> MACHINE TRIALS & SPINDLE TELEMETRY LAB
-         ========================================================================= */}
-      <dialog
-        ref={trialsDialogRef}
-        className="lm-modal-dialog lm-modal-wide"
-        aria-labelledby={trialsTitleId}
-        {...({ closedby: 'any' } as any)}
-      >
-        <div className="lm-modal-body">
-          <button
-            type="button"
-            className="lm-modal-close"
-            aria-label="Close telemetry lab"
-            onClick={() => setIsVideoModalOpen(false)}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.55rem' }}>
-            <img src="/website_images/ligent-mark.png" alt="" width="24" height="24" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-            <span className="lm-eyebrow">Metrology &amp; Trial Lab</span>
-          </div>
-          <h1 id={trialsTitleId} style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.35rem', fontWeight: 800, margin: '0 0 0.35rem', paddingRight: '2.5rem' }}>
-            Ligent Machine Inspection Lab: Spindle &amp; Geometry Telemetry
-          </h1>
-          <p className="lm-section-body" style={{ fontSize: '0.85rem', marginBottom: '1rem' }}>
-            Simulated dynamic laser runout, bearing thermal feedback, and Renishaw ballbar polar test for certified rebuilt machinery.
-          </p>
-
-          <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1rem' }}>
-            {machineCatalog.map(m => {
-              const isSelected = (selectedMachineForTrial?.id || machineCatalog[0]?.id) === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`lm-filter-pill ${isSelected ? 'active' : ''}`}
-                  style={{ whiteSpace: 'nowrap' }}
-                  onClick={() => setSelectedMachineForTrial(m)}
-                >
-                  {m.name}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="lm-form-grid" style={{ marginBottom: '1rem', alignItems: 'stretch' }}>
-            <div style={{ position: 'relative', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--lm-border)', minHeight: 220 }}>
-              <img
-                src={selectedMachineForTrial?.image || '/website_images/HBM-3.1-960x647-1-600x500.jpeg'}
-                alt={selectedMachineForTrial?.name || 'Certified CNC Machine'}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-              <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(36,13,3,0.18) 0%, rgba(36,13,3,0.90) 100%)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '0.9rem', color: '#ffffff' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem', fontWeight: 700 }}>
-                  <span style={{ background: 'rgba(194, 65, 12, 0.94)', padding: '0.25rem 0.65rem', borderRadius: 9999 }}>
-                    SPINDLE ACTIVE: {telemetryRpm} RPM
-                  </span>
-                  <span>Bay #2 • Pune</span>
-                </div>
-                <div>
-                  <div style={{ fontFamily: 'Outfit, sans-serif', fontWeight: 800, fontSize: '0.95rem' }}>
-                    {selectedMachineForTrial?.name || 'HBM-3.1 4-Axis CNC Horizontal Boring Machine'}
-                  </div>
-                  <div style={{ fontSize: '0.74rem', color: '#fed7aa', fontWeight: 600 }}>
-                    {selectedMachineForTrial?.controller || 'Fanuc 0i-MF Plus'} • Optical Scales
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ background: 'var(--lm-surface)', borderRadius: 16, border: '1px solid var(--lm-border)', padding: '1rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--lm-ink-soft)', textTransform: 'uppercase' }}>
-                  Renishaw Ballbar Plot
-                </span>
-                <span style={{ fontSize: '0.68rem', background: 'var(--lm-surface-sky)', color: 'var(--lm-blue-deep)', padding: '0.2rem 0.55rem', borderRadius: 9999, fontWeight: 800 }}>
-                  ISO 230-4 PASSED
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'center', margin: '0.4rem 0' }}>
-                <svg width="140" height="140" viewBox="0 0 150 150" role="img" aria-label="Renishaw ballbar circularity polar plot">
-                  <circle cx="75" cy="75" r="65" fill="none" stroke="rgba(94,32,4,0.12)" strokeDasharray="3 3" />
-                  <circle cx="75" cy="75" r="45" fill="none" stroke="rgba(94,32,4,0.2)" />
-                  <circle cx="75" cy="75" r="25" fill="none" stroke="rgba(94,32,4,0.12)" strokeDasharray="3 3" />
-                  <line x1="75" y1="5" x2="75" y2="145" stroke="rgba(94,32,4,0.12)" />
-                  <line x1="5" y1="75" x2="145" y2="75" stroke="rgba(94,32,4,0.12)" />
-                  <circle
-                    cx="75"
-                    cy="75"
-                    r={45 + Math.sin(telemetryRpm / 200) * 1.5}
-                    fill="rgba(253, 103, 2, 0.14)"
-                    stroke="#fd6702"
-                    strokeWidth="2.5"
-                  />
-                  <text x="75" y="79" textAnchor="middle" fill="#5e2004" fontSize="11" fontWeight="800">
-                    {(0.005 + (telemetryRpm / 6000) * 0.003).toFixed(4)} mm
-                  </text>
-                </svg>
-              </div>
-
-              <div style={{ fontSize: '0.75rem', color: 'var(--lm-muted)', textAlign: 'center' }}>
-                Circularity Error: <strong style={{ color: 'var(--lm-blue-deep)' }}>{(0.005 + (telemetryRpm / 6000) * 0.003).toFixed(4)} mm</strong> (&lt; 0.015 mm)
-              </div>
-            </div>
-          </div>
-
-          <div style={{ background: 'var(--lm-surface)', padding: '0.9rem 1.1rem', borderRadius: 14, border: '1px solid var(--lm-border)', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-              <label htmlFor={rpmSliderId} style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lm-ink-soft)' }}>
-                Test Spindle Speed Controller:
-              </label>
-              <span style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.1rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: 'var(--lm-blue-deep)' }}>
-                {telemetryRpm.toLocaleString()} RPM
-              </span>
-            </div>
-            <input
-              id={rpmSliderId}
-              type="range"
-              min="300"
-              max="6000"
-              step="100"
-              value={telemetryRpm}
-              onChange={e => setTelemetryRpm(Number(e.target.value))}
-              style={{ width: '100%', accentColor: '#c2410c', cursor: 'pointer' }}
-            />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div className="lm-kpi-float" style={{ padding: '0.75rem 0.9rem' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--lm-muted)' }}>Spindle Runout (TIR)</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: 'var(--lm-blue-deep)' }}>
-                {(0.0022 + (telemetryRpm / 6000) * 0.0035).toFixed(4)} mm
-              </div>
-            </div>
-            <div className="lm-kpi-float" style={{ padding: '0.75rem 0.9rem' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--lm-muted)' }}>Front Bearing Temp</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                {(24.5 + (telemetryRpm / 6000) * 16.2).toFixed(1)} °C
-              </div>
-            </div>
-            <div className="lm-kpi-float" style={{ padding: '0.75rem 0.9rem' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--lm-muted)' }}>Vibration RMS</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                {(0.38 + (telemetryRpm / 6000) * 0.72).toFixed(2)} mm/s
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <button type="button" className="lm-btn-white" onClick={() => setIsVideoModalOpen(false)}>
-              Close Simulator
-            </button>
-            <button
-              type="button"
-              className="lm-btn-blue"
-              onClick={() => {
-                const mTitle = selectedMachineForTrial?.name || 'HBM-3.1 4-Axis CNC Horizontal Boring Machine';
-                setIsVideoModalOpen(false);
-                openRfqModal(
-                  `[Machinery Trial Inspection Request] Schedule in-person spindle trial at Pune Bay #2 for ${mTitle} at ${telemetryRpm} RPM.`
-                );
-              }}
-            >
-              Schedule Physical Bay Inspection <ArrowRight size={15} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </dialog>
-
-      {/* =========================================================================
-         15. NATIVE <dialog> ENGINEERING ASSET LIGHTBOX
-         ========================================================================= */}
-      <dialog
-        ref={lightboxDialogRef}
-        className="lm-modal-dialog lm-modal-wide"
-        aria-labelledby={lightboxTitleId}
-        {...({ closedby: 'any' } as any)}
-      >
-        {lightbox && (
-          <div>
-            <button
-              type="button"
-              className="lm-modal-close"
-              aria-label="Close inspection preview"
-              autoFocus
-              onClick={() => setLightbox(null)}
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
-            <img
-              src={lightbox.src}
-              alt={lightbox.title}
-              style={{ width: '100%', maxHeight: '52dvh', objectFit: 'cover', display: 'block' }}
-            />
-            <div className="lm-modal-body">
-              <span className="lm-eyebrow" style={{ marginBottom: '0.55rem' }}>
-                Engineering Asset Inspection
-              </span>
-              <h1 id={lightboxTitleId} style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.4rem', fontWeight: 800, margin: '0 0 0.5rem' }}>
-                {lightbox.title}
-              </h1>
-              <p className="lm-section-body" style={{ marginBottom: '1.25rem' }}>
-                {lightbox.desc}
-              </p>
-              <button
-                type="button"
-                className="lm-btn-blue"
-                onClick={() => {
-                  const title = lightbox.title;
-                  setLightbox(null);
-                  openRfqModal(`Inquiry regarding: ${title}`);
-                }}
-              >
-                Inquire For This Scope <ArrowRight size={15} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-      </dialog>
+      {/* Lazy-Loaded Modals (RFQ, Telemetry Lab, Lightbox) */}
+      {hasLoadedModals && (
+        <Suspense fallback={null}>
+          <LandingModals
+            machineCatalog={machineCatalog}
+            isRfqOpen={isRfqOpen}
+            rfqPrefillNote={rfqPrefillNote}
+            rfqOpenNonce={rfqOpenNonce}
+            onCloseRfq={closeRfq}
+            isVideoModalOpen={isVideoModalOpen}
+            selectedMachineForTrial={selectedMachineForTrial}
+            onSelectMachineForTrial={setSelectedMachineForTrial}
+            onCloseVideoModal={closeTrials}
+            onBookTrialRfq={(note) => openRfqModal(note)}
+            lightbox={lightbox}
+            onCloseLightbox={closeLightbox}
+            onInquireLightbox={(title) => openRfqModal(`Inquiry regarding: ${title}`)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

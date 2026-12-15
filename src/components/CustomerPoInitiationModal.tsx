@@ -22,6 +22,8 @@ import {
 import {
   BusinessVertical,
   CustomerPOLineItem,
+  KickoffGateGroup,
+  NavigationIntent,
   NavigationTab,
   Quotation,
 } from '../types';
@@ -39,7 +41,12 @@ interface CustomerPoInitiationModalProps {
   open: boolean;
   quotation: Quotation | null;
   onClose: () => void;
-  onInitiated: (projectCode: string, navigateTo?: NavigationTab, subTab?: string) => void;
+  onInitiated: (
+    projectCode: string,
+    navigateTo?: NavigationTab,
+    subTab?: string,
+    modalTab?: NavigationIntent['modalTab']
+  ) => void;
 }
 
 const buildSamplePoText = (quotation: Quotation): string => {
@@ -76,6 +83,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
   const [rawPasteText, setRawPasteText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractStatusMsg, setExtractStatusMsg] = useState('');
+  const [extractError, setExtractError] = useState<string | null>(null);
   const [clearedNotice, setClearedNotice] = useState('');
   const [extractionMeta, setExtractionMeta] = useState<PoExtractionResult | null>(null);
   const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
@@ -89,6 +97,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
   const [owner, setOwner] = useState('Naresh G. (Project Manager)');
   const [poItems, setPoItems] = useState<CustomerPOLineItem[]>([]);
   const [targetBudget, setTargetBudget] = useState(0);
+  const [kickoffGateGroups, setKickoffGateGroups] = useState<KickoffGateGroup[]>([]);
   const [differenceFlags, setDifferenceFlags] = useState<string[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -111,6 +120,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
       setRawPasteText('');
       setExtracting(false);
       setExtractStatusMsg('');
+      setExtractError(null);
       setExtractionMeta(null);
       setInitiatedProjectCode(null);
       setErrors([]);
@@ -155,6 +165,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
           ? Math.round(quotation.totalCost)
           : Math.round(quotation.subtotal * 0.8);
       setTargetBudget(defaultBudget);
+      setKickoffGateGroups(industrialStore.getKickoffGateGroups());
       setDifferenceFlags([]);
       setClearedNotice(announceClear ? 'PO upload & extracted edits reset back to Quotation baseline.' : '');
     },
@@ -181,6 +192,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
 
   const applyPoExtraction = (extracted: PoExtractionResult) => {
     setClearedNotice('');
+    setExtractError(null);
     setExtractionMeta(extracted);
     if (extracted.poNumber) setPoNumber(extracted.poNumber);
     if (extracted.poDate) setPoDate(extracted.poDate);
@@ -196,6 +208,9 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
       if (poNet > 0) setTargetBudget(Math.round(poNet * 0.8));
     } else {
       setDifferenceFlags(extracted.differenceFlags);
+      setExtractError(
+        '0 PO line items were detected automatically from this file/text. The table below retains Quotation items for reference only — verify and update quantities and prices against the Customer PO.'
+      );
     }
     setErrors([]);
   };
@@ -204,6 +219,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
     setPoFile(meta);
     if (!meta.rawFile) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg(`Reading PO file ${meta.name}...`);
     try {
       const extracted = await extractCustomerPoFromFileWithAi(
@@ -213,6 +229,8 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
         (msg) => setExtractStatusMsg(msg)
       );
       applyPoExtraction(extracted);
+    } catch (err: any) {
+      setExtractError(err?.message || `Failed to read PO file "${meta.name}". Please verify fields and items manually.`);
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -222,6 +240,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
   const handleParsePoText = async (textToParse: string, label = 'Email_or_WhatsApp_PO.txt') => {
     if (!textToParse.trim()) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg('Analyzing pasted PO confirmation with OpenRouter AI...');
     try {
       const extracted = await extractCustomerPoFromTextWithAi(
@@ -242,6 +261,8 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
         });
       }
       applyPoExtraction(extracted);
+    } catch (err: any) {
+      setExtractError(err?.message || 'Failed to analyze PO confirmation text. Please enter details manually.');
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -324,6 +345,12 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
       errs.push('At least one contractual PO line item is required.');
     }
     if (targetBudget <= 0) errs.push('Initial Internal Budget baseline must be greater than ₹0.');
+    const uncheckedRequired = kickoffGateGroups
+      .flatMap((grp) => grp.gates)
+      .filter((g) => g.isRequired && !g.checked);
+    if (uncheckedRequired.length > 0) {
+      errs.push(`${uncheckedRequired.length} mandatory Kickoff Readiness Gate(s) must be verified before starting execution.`);
+    }
 
     if (errs.length > 0) {
       setErrors(errs);
@@ -339,6 +366,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
         quotation.deliveryWeeks ||
         6
     );
+    industrialStore.saveKickoffGateGroups(kickoffGateGroups);
 
     const createdProject = industrialStore.convertPOToProject({
       poNumber: poNumber.trim(),
@@ -357,6 +385,8 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
       poValue: poGrandTotal,
       startDate: poDate,
       targetDate: deliveryDeadline,
+      kickoffGates: kickoffGateGroups,
+      kickoffCompletedBy: industrialStore.getCurrentUser()?.name || owner,
       poItems: poItems.filter((it) => it.description.trim()),
       poFileRef: poFile?.name,
       poFileData: poFile?.dataUrl,
@@ -431,7 +461,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
                 onClick={() => {
                   const code = initiatedProjectCode;
                   onClose();
-                  onInitiated(code, 'projects', 'cockpit');
+                  onInitiated(code, 'projects', 'cockpit', 'work');
                 }}
                 style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
               >
@@ -579,6 +609,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
                   extracting={extracting}
                   extractStatusMsg={extractStatusMsg}
                   progressAriaLabel="Analyzing Customer Purchase Order"
+                  errorMessage={extractError}
                   clearedNotice={clearedNotice}
                   diagnostics={
                     extractionMeta
@@ -1120,6 +1151,54 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
                   </div>
                 </div>
               </section>
+
+              {kickoffGateGroups.length > 0 && (
+                <section className="po-section-card" aria-labelledby="po-sec-gates">
+                  <div className="po-section-header">
+                    <div className="po-section-title-group">
+                      <span className="po-section-num" aria-hidden="true">4</span>
+                      <h4 id="po-sec-gates" className="po-section-title">
+                        Pre-Project Kickoff Clearance Gates
+                      </h4>
+                    </div>
+                    <span className="po-section-hint">Mandatory checkpoints locked before releasing job to production</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' }}>
+                    {kickoffGateGroups.map((grp) => (
+                      <div key={grp.id} style={{ background: '#fdfaf8', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#2b1408', marginBottom: '6px' }}>
+                          {grp.name}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {grp.gates.map((gate) => (
+                            <label key={gate.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', fontSize: '11.5px', color: '#334155', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={gate.checked}
+                                onChange={() =>
+                                  setKickoffGateGroups((prev) =>
+                                    prev.map((g) =>
+                                      g.id !== grp.id
+                                        ? g
+                                        : { ...g, gates: g.gates.map((x) => (x.id === gate.id ? { ...x, checked: !x.checked } : x)) }
+                                    )
+                                  )
+                                }
+                                style={{ marginTop: '2px' }}
+                              />
+                              <span>
+                                {gate.label}
+                                {gate.isRequired && <span className="po-required-star" aria-label="mandatory"> *</span>}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
 
             <div className="po-footer-bar">

@@ -15,6 +15,7 @@ import {
   numberToIndianCurrencyWords,
   resolveGstStateInfo
 } from '../utils/documentFormatting';
+import { generateQrSvgDataUri } from '../utils/qrGenerator';
 import {
   LigentBankDetailsBlock,
   LigentDocumentShell,
@@ -73,7 +74,8 @@ export const PrintInvoiceModal: React.FC<PrintInvoiceModalProps> = ({
     buyerGstin,
     invoice.customerStateCode || matchedCustomer?.stateCode,
     invoice.customerStateName || matchedCustomer?.stateName,
-    sellerState.code
+    sellerState.code,
+    buyerAddress
   );
 
   const consigneeName = invoice.consigneeName || invoice.customerName;
@@ -227,11 +229,14 @@ export const PrintInvoiceModal: React.FC<PrintInvoiceModalProps> = ({
             <div style={{ textAlign: 'center', flexShrink: 0 }}>
               <img
                 src={
-                  invoice.signedQrCode ||
-                  `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=IRN:${invoice.irn}`
+                  invoice.signedQrCode && !invoice.signedQrCode.includes('api.qrserver.com')
+                    ? invoice.signedQrCode
+                    : generateQrSvgDataUri(
+                        `IRN:${invoice.irn}|GSTIN:${settings.companyGstin}|BUYER:${buyerGstin || 'URP'}|DOC:${invoice.invoiceNumber}|DT:${invoice.issueDate}|VAL:${displayGrandTotal}`
+                      )
                 }
                 alt="IRP B2B QR Code"
-                style={{ width: '56px', height: '56px', border: '1px solid #cbd5e1', display: 'block' }}
+                style={{ width: '64px', height: '64px', border: '1px solid #cbd5e1', display: 'block', background: '#ffffff' }}
               />
               <div style={{ fontSize: '8px', fontWeight: 800, color: '#166534', marginTop: '2px' }}>
                 IRP QR CODE

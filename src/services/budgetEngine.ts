@@ -129,16 +129,39 @@ export function computeMultiLevelBudgetSummary(
     );
   });
 
-  // 3. Milestones (combine explicit plan milestones + legacy stages if no plan milestones)
+  // 3. Milestones (combine explicit plan milestones + task rollups + stage budgets/actuals)
+  const taskActualByMilestone = new Map<string, number>();
+  const taskCommitByMilestone = new Map<string, number>();
+  for (const tk of project.planTasks || []) {
+    if (!tk.milestoneId) continue;
+    taskActualByMilestone.set(tk.milestoneId, (taskActualByMilestone.get(tk.milestoneId) || 0) + (tk.actualCost || 0));
+    taskCommitByMilestone.set(tk.milestoneId, (taskCommitByMilestone.get(tk.milestoneId) || 0) + (tk.committedCost || 0));
+  }
+
   const milestonesSource =
     project.milestones && project.milestones.length > 0
-      ? project.milestones.map(m => ({
-          id: m.id,
-          title: m.title,
-          allocated: m.targetBudget || 0,
-          actual: iprActualByMilestone.get(m.id) || 0,
-          committed: iprCommitByMilestone.get(m.id) || 0,
-        }))
+      ? project.milestones.map(m => {
+          const matchedStage = (project.stages || []).find(
+            st => st.id === m.id || st.title.trim().toLowerCase() === m.title.trim().toLowerCase()
+          );
+          const actual = Math.max(
+            iprActualByMilestone.get(m.id) || 0,
+            taskActualByMilestone.get(m.id) || 0,
+            matchedStage?.actualCost || 0
+          );
+          const committed = Math.max(
+            iprCommitByMilestone.get(m.id) || 0,
+            taskCommitByMilestone.get(m.id) || 0,
+            matchedStage?.committedCost || 0
+          );
+          return {
+            id: m.id,
+            title: m.title,
+            allocated: m.targetBudget || matchedStage?.budgetAllocated || 0,
+            actual,
+            committed,
+          };
+        })
       : (project.stages || []).map(st => ({
           id: st.id,
           title: st.title,
@@ -167,6 +190,16 @@ export function computeMultiLevelBudgetSummary(
       )
     );
 
+  const totalIprActual = Array.from(iprActualByDept.values()).reduce((s, v) => s + v, 0);
+  const totalIprCommitted = Array.from(iprCommitByDept.values()).reduce((s, v) => s + v, 0);
+  const directExpTotal = projectExpenses.reduce((s, e) => s + (e.amount || 0), 0);
+  const residualProjectActual = Math.max(0, (project.actualCost || 0) - totalIprActual - directExpTotal);
+  const residualProjectCommitted = Math.max(0, (project.committedCost || 0) - totalIprCommitted);
+  const unattributedPoCommitted = projectPos
+    .filter(po => po.status === 'Issued' || po.status === 'Approved')
+    .reduce((s, po) => s + (po.totalAmount || 0), 0);
+  const sharedVerticalCommitted = Math.max(residualProjectCommitted, Math.max(0, unattributedPoCommitted - totalIprCommitted));
+
   // 5. Departments
   const deptAllocMap = new Map<string, number>();
   for (const li of project.poLineItems || []) {
@@ -183,9 +216,12 @@ export function computeMultiLevelBudgetSummary(
     ...iprCommitByDept.keys(),
   ]);
   const departments: BudgetLevelNode[] = Array.from(allDeptKeys).map(dept => {
-    const allocated = deptAllocMap.get(dept) || project.budgetApproved;
-    const actual = iprActualByDept.get(dept) || (dept === project.vertical ? project.actualCost : 0);
-    const committed = iprCommitByDept.get(dept) || (dept === project.vertical ? project.committedCost : 0);
+    const allocated = deptAllocMap.get(dept) ?? project.budgetApproved;
+    const iprAct = iprActualByDept.get(dept) || 0;
+    const iprCom = iprCommitByDept.get(dept) || 0;
+    const isPrimaryDept = dept === project.vertical;
+    const actual = iprAct + (isPrimaryDept ? directExpTotal + residualProjectActual : 0);
+    const committed = iprCom + (isPrimaryDept ? sharedVerticalCommitted : 0);
     return buildNode('Department', dept, dept, allocated, actual, committed, warningThresholdPct, lockThresholdPct);
   });
 
@@ -204,10 +240,14 @@ export function computeMultiLevelBudgetSummary(
     ...iprActualByPerson.keys(),
     ...iprCommitByPerson.keys(),
   ]);
+  const primaryOwnerClean = (project.owner || '').split('(')[0].trim().toLowerCase();
   const responsiblePersons: BudgetLevelNode[] = Array.from(allPersonKeys).map(person => {
     const allocated = personAllocMap.get(person) || 0;
-    const actual = iprActualByPerson.get(person) || (person === project.owner ? projectExpenses.reduce((s, e) => s + e.amount, 0) : 0);
-    const committed = iprCommitByPerson.get(person) || (person === project.owner && projectPos.length > 0 && projectIprs.length === 0 ? project.committedCost : 0);
+    const iprAct = iprActualByPerson.get(person) || 0;
+    const iprCom = iprCommitByPerson.get(person) || 0;
+    const isPrimaryOwner = primaryOwnerClean !== '' && person.split('(')[0].trim().toLowerCase() === primaryOwnerClean;
+    const actual = iprAct + (isPrimaryOwner ? directExpTotal + residualProjectActual : 0);
+    const committed = iprCom + (isPrimaryOwner ? sharedVerticalCommitted : 0);
     return buildNode('Responsible Person', person, person, allocated, actual, committed, warningThresholdPct, lockThresholdPct);
   });
 

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { canAccessTab, filterApprovalsForRole, getRolePolicy } from '../services/rbac';
 import { industrialStore } from '../services/store';
+import { isStatutoryTaxInvoice } from '../utils/documentFormatting';
 import { NavigationTab, UserRole } from '../types';
 
 export type NavTab =
@@ -66,7 +67,7 @@ export function buildNavFoldersForRole(currentRole: UserRole): NavFolderGroupCon
   ).length;
 
   const pendingEinvoiceCount = canAccessTab(currentRole, 'einvoice')
-    ? industrialStore.getInvoices().filter(i => i.irnStatus !== 'Generated').length
+    ? industrialStore.getInvoices().filter(i => isStatutoryTaxInvoice(i) && i.irnStatus !== 'Generated').length
     : 0;
 
   const allGroups: Array<{

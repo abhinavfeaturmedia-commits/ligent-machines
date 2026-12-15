@@ -88,6 +88,7 @@ export interface Lead {
   extractedRfqSummary?: string;
   rfqLineItems?: QuotationLineItem[];
   missingInfoFlags?: string[];
+  paymentTerms?: string;
 }
 
 export interface QuotationLineItem {
@@ -756,6 +757,7 @@ export interface CustomerPaymentRecord {
   amount: number;
   paymentMode: 'NEFT' | 'RTGS' | 'UPI' | 'Cheque' | 'Card' | 'Bank Transfer';
   transactionRef: string;
+  tdsDeducted?: number;
   recordedBy: string;
   notes?: string;
 }
@@ -794,12 +796,14 @@ export interface CustomerInvoice {
   adjustmentNote?: string;
   convertedFromPiId?: string;
   convertedFromPiNumber?: string;
+  convertedToTaxInvId?: string;
+  convertedToTaxInvNumber?: string;
   amount: number;
   taxAmount: number;
   totalAmount: number;
   issueDate: string;
   dueDate: string;
-  status: 'Draft' | 'Sent' | 'Partially Paid' | 'Paid' | 'Overdue';
+  status: 'Draft' | 'Sent' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Converted';
   amountPaid: number;
   balanceDue: number;
   paymentHistory?: CustomerPaymentRecord[];
@@ -917,12 +921,15 @@ export interface ApprovalRequest {
   reviewedBy?: string;
   reviewComment?: string;
   metadata?: {
-    type: 'allocation' | 'purchase' | 'incentive' | 'plan' | 'plan_change' | 'ipr';
+    type: 'allocation' | 'purchase' | 'incentive' | 'plan' | 'plan_change' | 'ipr' | 'scope_change' | 'quotation';
     projectId?: string;
     projectCode?: string;
     iprId?: string;
     iprNumber?: string;
     planChangeId?: string;
+    scoId?: string;
+    quotationId?: string;
+    versionCode?: string;
     requiredApproverRole?: 'Project Manager' | 'Director';
     itemId?: string;
     itemCode?: string;
@@ -1080,7 +1087,11 @@ export interface AppNotification {
     amount?: number;
     poNumber?: string;
     invoiceNumber?: string;
+    invoiceId?: string;
     quotationNumber?: string;
+    quotationId?: string;
+    leadId?: string;
+    subTab?: string;
     requester?: string;
   };
 }
@@ -1151,7 +1162,7 @@ export interface ScopeChangeOrder {
   costImpact: number;
   scheduleDaysImpact: number;
   submittedBy: string;
-  status: 'Approved & Applied' | 'Pending Review';
+  status: 'Approved & Applied' | 'Pending Review' | 'Rejected';
   date: string;
 }
 
@@ -1302,6 +1313,9 @@ export interface ExecutiveAnalyticsData {
   funnel: ConversionFunnelStage[];
   dormantYardStockValue: number;
   dormantItemsCount: number;
+  dormantItemsList?: Array<{ name: string; qtyLabel: string; location: string; value: number }>;
+  topClientsSharePercent?: number;
+  targetMargin?: number;
   recommendations: StrategicRecommendation[];
 }
 
@@ -1557,8 +1571,30 @@ export interface ThreeWayMatchRecord {
   varianceQty: number;
   varianceRate: number;
   status: 'Matched - Approved' | 'Discrepancy Flagged' | 'Payment Settled';
+  uom?: string;
+  supplierBillDate?: string;
+  verifiedBy?: string;
   discrepancyReason?: string;
   paymentRef?: string;
+}
+
+export interface SupplierQuoteRecord {
+  id: string;
+  requisitionNumber?: string;
+  projectCode?: string;
+  itemName: string;
+  uom: string;
+  qty: number;
+  vendorName: string;
+  vendorRating: number;
+  unitPrice: number;
+  leadTimeDays: number;
+  paymentTerms: string;
+  gstComplianceVerified: boolean;
+  warrantyTerms?: string;
+  quotedDate: string;
+  status: 'Active' | 'Awarded' | 'Archived';
+  awardedPoNumber?: string;
 }
 
 // Cross-Module Deep-Linking Navigation Intent
@@ -1582,6 +1618,7 @@ export type NavigationTab =
 export interface NavigationIntent {
   tab: NavigationTab;
   subTab?: string;
+  modalTab?: 'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'billing';
   statusFilter?: string;
   projectCode?: string;
   leadId?: string;

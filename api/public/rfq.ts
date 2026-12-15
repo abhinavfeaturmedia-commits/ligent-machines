@@ -128,7 +128,7 @@ async function handlePost(request: Request): Promise<Response> {
         email,
         phone: phone || 'Not provided',
         vertical,
-        estimatedValue: 3500000,
+        estimatedValue: 0,
         stage: 'New',
         owner: 'Sales Team (Website Intake)',
         assignedTo: ['Sales Lead'],
@@ -141,11 +141,11 @@ async function handlePost(request: Request): Promise<Response> {
 
       const newNotification = {
         id: notifId,
-        type: 'invoice',
+        type: 'milestone',
         title: `Web RFQ Received: ${companyName}`,
         message: `Website inquiry from ${email} for ${
           selectedServices.length || 1
-        } service(s) under ${vertical}.`,
+        } service(s) under ${vertical}. Open Lead to review scope and prepare quotation.`,
         urgency: 'info',
         timestamp: new Date().toLocaleTimeString('en-IN', {
           hour: 'numeric',
@@ -157,6 +157,7 @@ async function handlePost(request: Request): Promise<Response> {
         recipientRole: 'All',
         metadata: {
           subCategory: 'web_rfq',
+          leadId,
           vertical,
           customerName: companyName,
         },

@@ -95,6 +95,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
   const [rawPasteText, setRawPasteText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractStatusMsg, setExtractStatusMsg] = useState('');
+  const [extractError, setExtractError] = useState<string | null>(null);
   const [clearedNotice, setClearedNotice] = useState('');
   const [extractionMeta, setExtractionMeta] = useState<RfqExtractionResult | null>(null);
   const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
@@ -129,6 +130,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
     setRawPasteText('');
     setExtracting(false);
     setExtractStatusMsg('');
+    setExtractError(null);
     setExtractionMeta(null);
     setCompanyName('');
     setContactPerson('');
@@ -184,6 +186,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
 
   const applyExtractionResult = (res: RfqExtractionResult) => {
     setClearedNotice('');
+    setExtractError(null);
     setExtractionMeta(res);
     setCompanyName(res.customerName || '');
     setContactPerson(res.contactPerson || '');
@@ -210,6 +213,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
     setAttachedFile(meta);
     if (!meta.rawFile) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg(`Preparing ${meta.name}...`);
     try {
       const result = await extractRfqFromFileWithAi(
@@ -218,6 +222,8 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
         (msg) => setExtractStatusMsg(msg)
       );
       applyExtractionResult(result);
+    } catch (err: any) {
+      setExtractError(err?.message || `Unable to extract data from "${meta.name}". Please enter RFQ fields manually.`);
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -227,6 +233,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
   const handleParseText = async (textToParse: string, label = 'WhatsApp_or_Email_RFQ.txt') => {
     if (!textToParse.trim()) return;
     setExtracting(true);
+    setExtractError(null);
     setExtractStatusMsg('Analyzing pasted RFQ text with OpenRouter AI...');
     try {
       const result = await extractRfqFromTextWithAi(
@@ -237,6 +244,8 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
         { onStatus: (msg) => setExtractStatusMsg(msg) }
       );
       applyExtractionResult(result);
+    } catch (err: any) {
+      setExtractError(err?.message || 'Unable to parse RFQ text. Please fill the fields manually.');
     } finally {
       setExtracting(false);
       setExtractStatusMsg('');
@@ -327,8 +336,8 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
     const createdLead = industrialStore.addLead({
       companyName: companyName.trim(),
       contactPerson: contactPerson.trim(),
-      email: email.trim() || 'pending-email@client.in',
-      phone: phone.trim() || '+91 00000 00000',
+      email: email.trim(),
+      phone: phone.trim(),
       vertical,
       estimatedValue: estimatedTotal,
       stage: 'RFQ Received',
@@ -349,6 +358,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
       location: address.trim(),
       customerGstin: gstin.trim(),
       customerAddress: address.trim(),
+      paymentTerms: paymentTerms.trim() || undefined,
       rfqFileName: attachedFile?.name,
       rfqFileData: attachedFile?.dataUrl,
       rfqFileType: attachedFile?.type,
@@ -482,6 +492,7 @@ export const RfqUploadExtractorModal: React.FC<RfqUploadExtractorModalProps> = (
               extracting={extracting}
               extractStatusMsg={extractStatusMsg}
               progressAriaLabel="Analyzing RFQ document"
+              errorMessage={extractError}
               clearedNotice={clearedNotice}
               diagnostics={
                 extractionMeta

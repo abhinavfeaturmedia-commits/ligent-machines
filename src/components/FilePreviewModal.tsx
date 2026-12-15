@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Download, ZoomIn, ZoomOut, Maximize2, FileText, Image as ImageIcon, Layers, FileSpreadsheet, File, ExternalLink, User, Calendar } from 'lucide-react';
+import { NativeModalDialog } from './project-detail/NativeModalDialog';
 
 export interface FilePreviewData {
   name: string;
@@ -18,13 +19,6 @@ export interface FilePreviewModalProps {
 
 export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) => {
   const [zoomLevel, setZoomLevel] = useState(1);
-
-  useEffect(() => {
-    if (!file) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [file, onClose]);
 
   if (!file) return null;
 
@@ -62,35 +56,27 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={onClose}
+    <NativeModalDialog
+      open={Boolean(file)}
+      onClose={onClose}
+      ariaLabelledBy="file-preview-dialog-title"
+      className="modal-card"
       style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.85)',
-        backdropFilter: 'blur(8px)',
-        zIndex: 100050,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px'
+        width: '96vw',
+        maxWidth: isImage ? '840px' : isPdf ? '900px' : '560px',
+        maxHeight: '90vh',
+        padding: 0,
+        overflow: 'hidden'
       }}
     >
       <div
-        className="modal-card"
-        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: isImage ? '840px' : isPdf ? '900px' : '560px',
           maxHeight: '90vh',
           backgroundColor: '#ffffff',
-          borderRadius: '18px',
-          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-          border: '1px solid rgba(255, 255, 255, 0.1)'
+          overflow: 'hidden'
         }}
       >
         {/* Header */}
@@ -131,7 +117,8 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
             </div>
 
             <div style={{ minWidth: 0 }}>
-              <div
+              <h1
+                id="file-preview-dialog-title"
                 style={{
                   fontSize: '13.5px',
                   fontWeight: 700,
@@ -139,12 +126,13 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
-                  maxWidth: '420px'
+                  maxWidth: '420px',
+                  margin: 0
                 }}
                 title={file.name}
               >
                 {file.name}
-              </div>
+              </h1>
               <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span>{file.size || 'Attached File'}</span>
                 {file.contextTitle && (
@@ -421,6 +409,6 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
           </div>
         )}
       </div>
-    </div>
+    </NativeModalDialog>
   );
 };
