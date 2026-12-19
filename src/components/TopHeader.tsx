@@ -17,7 +17,8 @@ import {
   UserPlus,
   ArrowRight,
   Sun,
-  Moon
+  Moon,
+  Eye
 } from 'lucide-react';
 import { UserRole, BusinessScope } from '../types';
 import { industrialStore } from '../services/store';
@@ -45,6 +46,8 @@ interface TopHeaderProps {
   onLogout?: () => void;
   onOpenMobileMenu?: () => void;
   isMobileMenuOpen?: boolean;
+  isPreviewMode?: boolean;
+  onTogglePreviewMode?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -61,7 +64,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onNavigateToHome,
   onLogout,
   onOpenMobileMenu,
-  isMobileMenuOpen = false
+  isMobileMenuOpen = false,
+  isPreviewMode = false,
+  onTogglePreviewMode
 }) => {
   const [currentUser, setCurrentUser] = useState(() => industrialStore.getCurrentUser());
   const [currentRole, setCurrentRole] = useState<UserRole>(() => industrialStore.getCurrentRole());
@@ -515,6 +520,28 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <Sparkles size={13} color="#c2410c" aria-hidden="true" />
                 <span>Workspace Guide</span>
               </button>
+              {onTogglePreviewMode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  id="menu-toggle-preview-mode"
+                  className="role-dropdown-item"
+                  onClick={() => {
+                    setIsRoleDropdownOpen(false);
+                    onTogglePreviewMode();
+                  }}
+                  style={{
+                    color: isPreviewMode ? '#92400e' : '#0369a1',
+                    fontWeight: 600,
+                    padding: '7px 8px',
+                    gap: '8px',
+                    justifyContent: 'flex-start'
+                  }}
+                >
+                  <Eye size={13} aria-hidden="true" />
+                  <span>{isPreviewMode ? 'Exit Sample Preview' : 'Preview Sample Data'}</span>
+                </button>
+              )}
               {onOpenChangePassword && (
                 <button
                   type="button"

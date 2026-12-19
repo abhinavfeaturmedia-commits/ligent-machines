@@ -92,6 +92,8 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const [settingsSaving, setSettingsSaving] = useState(false);
 
   const [notificationMsg, setNotificationMsg] = useState<{ text: string; type: 'success' | 'alert' } | null>(null);
+  const [isPreviewMode, setIsPreviewMode] = useState<boolean>(() => industrialStore.isPreviewModeActive());
+  const [isPreviewBusy, setIsPreviewBusy] = useState(false);
   const [restoreJsonInput, setRestoreJsonInput] = useState('');
   const [restoreFileName, setRestoreFileName] = useState('');
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
@@ -115,6 +117,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
   const syncFromStore = () => {
     const s = industrialStore.getSystemSettings();
     setCurrentRole(industrialStore.getCurrentRole());
+    setIsPreviewMode(industrialStore.isPreviewModeActive());
     setMarginFloor(s.marginFloor);
     setMaxDiscountWithoutApproval(s.maxDiscountWithoutApproval ?? 10);
     setBudgetWarningThreshold(s.budgetWarningThreshold ?? 80);
@@ -925,20 +928,69 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ onNavigateToTab 
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', gap: '10px' }}>
-              <button className="btn-primary" onClick={handleExportBackup} style={{ flex: 1 }}>
+              <button
+                className="btn-primary"
+                onClick={handleExportBackup}
+                disabled={isPreviewMode}
+                title={isPreviewMode ? 'Exit Sample Preview before downloading a real backup' : 'Download full workspace backup as JSON'}
+                style={{ flex: 1 }}
+              >
                 <Download size={15} />
-                <span>Download Backup</span>
+                <span>{isPreviewMode ? 'Backup Disabled in Preview' : 'Download Backup'}</span>
               </button>
 
               <button
                 className="btn-secondary"
                 onClick={() => setIsRestoreModalOpen(true)}
-                disabled={!isDirector}
-                title={isDirector ? 'Restore full system database from JSON backup' : 'Director role required to restore workspace backups'}
+                disabled={!isDirector || isPreviewMode}
+                title={isPreviewMode ? 'Exit Sample Preview before restoring a live backup' : isDirector ? 'Restore full system database from JSON backup' : 'Director role required to restore workspace backups'}
                 style={{ flex: 1 }}
               >
                 <Upload size={15} />
-                <span>{isDirector ? 'Restore Backup' : 'Restore (Director Only)'}</span>
+                <span>{isPreviewMode ? 'Disabled in Preview' : isDirector ? 'Restore Backup' : 'Restore (Director Only)'}</span>
+              </button>
+            </div>
+
+            <div className="settings-preview-card">
+              <div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#240d03' }}>
+                  Safe Sample Data Preview
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#5c3a28', marginTop: '2px', lineHeight: 1.4 }}>
+                  Explore charts, projects, quotes, stock &amp; 60s Briefing with realistic sample entries without touching your live Neon database.
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-settings-toggle-preview"
+                className={isPreviewMode ? 'btn-secondary' : 'btn-primary'}
+                disabled={isPreviewBusy}
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                onClick={async () => {
+                  if (isPreviewBusy) return;
+                  if (industrialStore.isPreviewModeActive()) {
+                    industrialStore.exitPreviewMode();
+                    setIsPreviewMode(false);
+                    showNotification('Exited Sample Data Preview. Back on your real live workspace.');
+                    return;
+                  }
+                  setIsPreviewBusy(true);
+                  try {
+                    const { buildSamplePreviewSnapshot } = await import('../data/samplePreviewData');
+                    const sample = buildSamplePreviewSnapshot({
+                      systemSettings: industrialStore.getSystemSettings(),
+                      actorName: industrialStore.getCurrentUser().name
+                    });
+                    await industrialStore.enterPreviewMode(sample);
+                    setIsPreviewMode(true);
+                    showNotification('Sample Data Preview enabled. Nothing saves to your live database.');
+                  } finally {
+                    setIsPreviewBusy(false);
+                  }
+                }}
+              >
+                <Eye size={14} aria-hidden="true" />
+                <span>{isPreviewBusy ? 'Loading...' : isPreviewMode ? 'Exit Preview' : 'Preview Sample Data'}</span>
               </button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useTransition, lazy, Suspense } from 'react';
+import { Eye, X } from 'lucide-react';
 import '../styles/components.css';
 import '../styles/printDocuments.css';
 import { Sidebar, NavTab } from './Sidebar';
@@ -122,6 +123,8 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isSearchPaletteOpen, setIsSearchPaletteOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isPreviewMode, setIsPreviewMode] = useState<boolean>(() => industrialStore.isPreviewModeActive());
+  const [isPreviewSwitching, setIsPreviewSwitching] = useState(false);
   const [, startTransition] = useTransition();
 
   useEffect(() => {
@@ -181,7 +184,9 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
       const nextRole = industrialStore.getCurrentRole();
+      const nextPreview = industrialStore.isPreviewModeActive();
       setCurrentRole(prev => (prev === nextRole ? prev : nextRole));
+      setIsPreviewMode(prev => (prev === nextPreview ? prev : nextPreview));
       setActiveTab(prevTab => {
         if (!canAccessTab(nextRole, prevTab as NavigationTab)) {
           setNavIntent(null);
@@ -268,6 +273,27 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
   const handleOpenSiteExpenseModal = useCallback(() => {
     setIsExpenseModalOpen(true);
   }, []);
+
+  const handleTogglePreviewMode = useCallback(async () => {
+    if (isPreviewSwitching) return;
+    if (industrialStore.isPreviewModeActive()) {
+      industrialStore.exitPreviewMode();
+      setIsPreviewMode(false);
+      return;
+    }
+    setIsPreviewSwitching(true);
+    try {
+      const { buildSamplePreviewSnapshot } = await import('../data/samplePreviewData');
+      const snapshot = buildSamplePreviewSnapshot({
+        systemSettings: industrialStore.getSystemSettings(),
+        actorName: industrialStore.getCurrentUser().name
+      });
+      await industrialStore.enterPreviewMode(snapshot);
+      setIsPreviewMode(true);
+    } finally {
+      setIsPreviewSwitching(false);
+    }
+  }, [isPreviewSwitching]);
 
   const handleLogout = async () => {
     await industrialStore.flushWorkspaceSave(true);
@@ -383,6 +409,10 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
           }}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           isMobileMenuOpen={isMobileMenuOpen}
+          isPreviewMode={isPreviewMode}
+          onTogglePreviewMode={() => {
+            void handleTogglePreviewMode();
+          }}
           onSearch={(query) => {
             if (query.trim().length > 0 && activeTab === 'dashboard') {
               handleNavigate('inventory');
@@ -419,6 +449,32 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
         />
 
         <main id="main-workspace" className="main-content" tabIndex={-1}>
+          {isPreviewMode && (
+            <div className="preview-mode-banner" role="status" aria-live="polite">
+              <div className="preview-mode-banner-copy">
+                <span className="preview-mode-pill">
+                  <Eye size={12} aria-hidden="true" />
+                  <span>Preview Mode</span>
+                </span>
+                <span>
+                  Showing realistic sample entries across all 4 divisions. Nothing you change is saved to your live database.
+                </span>
+              </div>
+              <button
+                type="button"
+                id="btn-exit-preview-mode"
+                className="preview-mode-exit-btn"
+                onClick={() => {
+                  industrialStore.exitPreviewMode();
+                  setIsPreviewMode(false);
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Exit Preview</span>
+              </button>
+            </div>
+          )}
+
           <div className="workspace-page-header">
             <div className="page-heading-group">
               <h1 className="page-title">{currentMeta.title}</h1>

@@ -742,6 +742,14 @@ class IndustrialStore {
   private syncMetaListeners: (() => void)[] = [];
   private dataRevision = 0;
   private computedCache = new Map<string, unknown>();
+  private isPreviewMode = false;
+  private savedLiveSnapshot: Record<string, any> | null = null;
+  private savedLiveDeletedIds: Record<string, string[]> = {};
+  private savedLiveWorkspaceVersion = 0;
+  private savedLiveLastSavedAt: string | null = null;
+  private savedLiveSyncStatus: 'idle' | 'saving' | 'saved' | 'error' = 'idle';
+  private savedLiveSyncErrorMessage: string | null = null;
+  private savedLiveHadPendingSave = false;
 
   constructor() {
     this.clearLegacyLocalStorage();
@@ -764,7 +772,7 @@ class IndustrialStore {
   }
 
   private saveToStorage() {
-    if (!this.isAuthenticatedSession || this.isHydratingSnapshot) {
+    if (!this.isAuthenticatedSession || this.isHydratingSnapshot || this.isPreviewMode) {
       this.notify();
       return;
     }
@@ -816,6 +824,7 @@ class IndustrialStore {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
+    if (this.isPreviewMode) return false;
     if (!this.isAuthenticatedSession) return false;
     const deletedSnapshot = { ...this.deletedIds };
     try {
@@ -843,6 +852,9 @@ class IndustrialStore {
   }
 
   public async saveWorkspaceStateNow(): Promise<{ ok: boolean; error?: string }> {
+    if (this.isPreviewMode) {
+      return { ok: true };
+    }
     if (!this.isAuthenticatedSession) {
       return { ok: true };
     }
@@ -1017,6 +1029,9 @@ class IndustrialStore {
       this.lastSavedAt = workspace.updatedAt || null;
       this.isAuthenticatedSession = true;
       this.syncStatus = 'saved';
+      this.isPreviewMode = false;
+      this.savedLiveSnapshot = null;
+      this.savedLiveHadPendingSave = false;
     } finally {
       this.isHydratingSnapshot = false;
     }
@@ -1040,6 +1055,9 @@ class IndustrialStore {
   }
 
   public async restoreWorkspaceSnapshot(snapshot: Record<string, any>): Promise<void> {
+    if (this.isPreviewMode) {
+      throw new Error('Exit Sample Data Preview before restoring a live workspace backup.');
+    }
     if (!this.isAuthenticatedSession) {
       throw new Error('Authentication required to restore workspace data.');
     }
@@ -1067,11 +1085,89 @@ class IndustrialStore {
     }
   }
 
+  public isPreviewModeActive(): boolean {
+    return this.isPreviewMode;
+  }
+
+  public async enterPreviewMode(sampleSnapshot: Record<string, any>): Promise<void> {
+    if (!this.isPreviewMode) {
+      let hadUnsavedChanges = this.syncTimer !== null;
+      if (hadUnsavedChanges && this.isAuthenticatedSession) {
+        const flushed = await this.flushWorkspaceSave(false);
+        hadUnsavedChanges = !flushed;
+      }
+      // Deep-clone once so in-place edits during preview can never mutate live memory
+      this.savedLiveSnapshot = JSON.parse(JSON.stringify(this.getWorkspaceSnapshot()));
+      this.savedLiveDeletedIds = JSON.parse(JSON.stringify(this.deletedIds));
+      this.savedLiveWorkspaceVersion = this.workspaceVersion;
+      this.savedLiveLastSavedAt = this.lastSavedAt;
+      this.savedLiveSyncStatus = this.syncStatus;
+      this.savedLiveSyncErrorMessage = this.syncErrorMessage;
+      this.savedLiveHadPendingSave = hadUnsavedChanges;
+      this.isPreviewMode = true;
+      this.deletedIds = {};
+      if (this.syncTimer) {
+        clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
+    }
+
+    this.isHydratingSnapshot = true;
+    try {
+      this.applyWorkspaceSnapshot(JSON.parse(JSON.stringify(sampleSnapshot)));
+    } finally {
+      this.isHydratingSnapshot = false;
+    }
+    this.notify();
+    this.notifySyncMeta();
+  }
+
+  public exitPreviewMode(): void {
+    if (!this.isPreviewMode) return;
+    const liveSnapshot = this.savedLiveSnapshot;
+    const liveDeletedIds = this.savedLiveDeletedIds;
+    const liveVersion = this.savedLiveWorkspaceVersion;
+    const liveLastSavedAt = this.savedLiveLastSavedAt;
+    const liveSyncStatus = this.savedLiveSyncStatus;
+    const liveSyncError = this.savedLiveSyncErrorMessage;
+    const shouldRescheduleSave = this.savedLiveHadPendingSave;
+
+    this.isPreviewMode = false;
+    this.savedLiveSnapshot = null;
+    this.savedLiveDeletedIds = {};
+    this.savedLiveHadPendingSave = false;
+
+    this.isHydratingSnapshot = true;
+    try {
+      this.applyWorkspaceSnapshot(liveSnapshot || {});
+      this.deletedIds = liveDeletedIds;
+      this.workspaceVersion = liveVersion;
+      this.lastSavedAt = liveLastSavedAt;
+      this.syncStatus = liveSyncStatus;
+      this.syncErrorMessage = liveSyncError;
+    } finally {
+      this.isHydratingSnapshot = false;
+    }
+
+    if (shouldRescheduleSave && this.isAuthenticatedSession) {
+      this.syncTimer = setTimeout(() => {
+        void this.flushWorkspaceSave();
+      }, 450);
+    }
+
+    this.notify();
+    this.notifySyncMeta();
+  }
+
   public clearSessionAndReset(): void {
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
+    this.isPreviewMode = false;
+    this.savedLiveSnapshot = null;
+    this.savedLiveDeletedIds = {};
+    this.savedLiveHadPendingSave = false;
     this.clearLegacyLocalStorage();
     this.isAuthenticatedSession = false;
     this.isHydratingSnapshot = false;
