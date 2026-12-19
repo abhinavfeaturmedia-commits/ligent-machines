@@ -7,6 +7,8 @@ import {
   CreditCard,
   ShieldAlert,
   TrendingUp,
+  FileSpreadsheet,
+  X,
 } from 'lucide-react';
 import { NativeModalDialog } from './NativeModalDialog';
 import { CrmDatePicker } from '../ui/CrmDatePicker';
@@ -20,6 +22,7 @@ import {
 } from '../../types';
 import { industrialStore } from '../../services/store';
 import { evaluateSpendImpact } from '../../services/budgetEngine';
+import { formatInr, formatShortDate } from './helpers';
 
 interface IprTabProps {
   liveProject: Project;
@@ -226,39 +229,57 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {/* Header & Raise IPR Trigger */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+      <div className="pdm-section-head">
         <div>
-          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
-            Structured Internal Purchase Requests (IPR) & 6-Level Budget Control
+          <h3 className="pdm-section-title" style={{ margin: 0 }}>
+            <FileSpreadsheet size={16} color="#c2410c" aria-hidden="true" />
+            <span>Structured Internal Purchase Requests (IPR) &amp; 6-Level Budget Control</span>
           </h3>
-          <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
-            Continuous budget monitoring across Project, PO Line Item, Milestone, Task, Department & Owner (80% Alert Threshold).
+          <p className="pdm-section-sub">
+            Continuous budget monitoring across Project, PO Line Item, Milestone, Task, Department &amp; Owner (80% Alert Threshold).
           </p>
         </div>
 
         <button
           type="button"
-          className="btn-lime"
+          className="btn-lime pdm-btn-compact"
           onClick={() => {
             setFormErr('');
             setIsRaiseOpen(true);
           }}
         >
-          <Plus size={14} /> Raise New IPR
+          <Plus size={13} aria-hidden="true" />
+          <span>Raise New IPR</span>
         </button>
       </div>
 
       {feedback && (
-        <div role="status" aria-live="polite" style={{ padding: '9px 14px', borderRadius: '8px', background: feedback.isError ? '#fef2f2' : '#ecfdf5', color: feedback.isError ? '#991b1b' : '#065f46', fontSize: '12px', fontWeight: 600 }}>
+        <div
+          role={feedback.isError ? 'alert' : 'status'}
+          aria-live={feedback.isError ? 'assertive' : 'polite'}
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: feedback.isError ? '#fef2f2' : '#f0fdf4',
+            border: `1px solid ${feedback.isError ? '#fecaca' : '#bbf7d0'}`,
+            color: feedback.isError ? '#991b1b' : '#166534',
+            fontSize: '12px',
+            fontWeight: 600,
+          }}
+        >
           {feedback.text}
         </div>
       )}
 
       {/* 80%+ Threshold Alert Strip (#18) */}
       {budgetSummary && budgetSummary.alerts.length > 0 && (
-        <div style={{ padding: '12px 14px', borderRadius: '12px', background: '#fffbeb', border: '1px solid #fde68a', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <section
+          className="pdm-section"
+          aria-label="Active Budget Threshold Alerts"
+          style={{ background: '#fffcf5', borderColor: 'rgba(217, 119, 6, 0.25)', gap: '6px' }}
+        >
           <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#92400e', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <ShieldAlert size={16} color="#d97706" />
+            <ShieldAlert size={16} color="#d97706" aria-hidden="true" />
             <span>Active Budget Threshold Alerts ({budgetSummary.alerts.length})</span>
           </div>
           {budgetSummary.alerts.slice(0, 4).map((al, i) => (
@@ -266,14 +287,14 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
               • {al.message}
             </div>
           ))}
-        </div>
+        </section>
       )}
 
       {/* 6-Level Multi-Dimensional Budget Tracker */}
-      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <TrendingUp size={15} color="#059669" />
+      <section className="pdm-section" aria-label="6-Level Live Budget Utilization">
+        <div className="pdm-section-head">
+          <div className="pdm-section-title" style={{ fontSize: '13.5px' }}>
+            <TrendingUp size={15} color="#c2410c" aria-hidden="true" />
             <span>6-Level Live Budget Utilization</span>
           </div>
           <div className="apple-segmented-group" role="tablist" aria-label="Budget Tracking Level">
@@ -285,7 +306,7 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                 aria-selected={activeBudgetLevel === lvl}
                 className={`apple-segmented-btn ${activeBudgetLevel === lvl ? 'active' : ''}`}
                 onClick={() => setActiveBudgetLevel(lvl)}
-                style={{ fontSize: '11px', padding: '4px 9px' }}
+                style={{ fontSize: '11px', padding: '4px 10px' }}
               >
                 {lvl}
               </button>
@@ -294,7 +315,7 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
         </div>
 
         {activeNodes.length === 0 ? (
-          <div style={{ fontSize: '12px', color: '#64748b', padding: '12px 0' }}>
+          <div className="pdm-empty">
             No budget allocations defined at this level yet.
           </div>
         ) : (
@@ -305,33 +326,32 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                   ? '#dc2626'
                   : node.status === 'Warning (>=80%)'
                     ? '#d97706'
-                    : '#059669';
+                    : '#15803d';
+              const badgeCls =
+                node.status === 'Breached (>100%)'
+                  ? 'pill-red'
+                  : node.status === 'Warning (>=80%)'
+                    ? 'pill-amber'
+                    : 'pill-green';
               return (
-                <div key={node.key} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px', background: '#f8fafc' }}>
+                <div key={node.key} className="pdm-mini-stat" style={{ gap: '6px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>{node.label}</div>
-                    <span
-                      className="tabular-nums"
-                      style={{
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        padding: '1px 7px',
-                        borderRadius: '9999px',
-                        background: node.status === 'Breached (>100%)' ? '#fee2e2' : node.status === 'Warning (>=80%)' ? '#fef3c7' : '#dcfce7',
-                        color: barColor,
-                      }}
-                    >
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>{node.label}</div>
+                    <span className={`pill-badge tabular-nums ${badgeCls}`}>
                       {node.utilizationPct}%
                     </span>
                   </div>
-                  <div style={{ height: '6px', background: '#e2e8f0', borderRadius: '9999px', overflow: 'hidden', margin: '8px 0' }}>
-                    <div style={{ height: '100%', width: `${Math.min(100, node.utilizationPct)}%`, background: barColor }} />
+                  <div className="progress-track" style={{ height: '6px' }}>
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${Math.min(100, node.utilizationPct)}%`, background: barColor }}
+                    />
                   </div>
-                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#475569' }}>
-                    <span>Cap: ₹{node.allocated.toLocaleString('en-IN')}</span>
-                    <span>Used: ₹{node.totalUsed.toLocaleString('en-IN')}</span>
-                    <span style={{ color: node.available < 0 ? '#dc2626' : '#059669', fontWeight: 600 }}>
-                      Rem: ₹{node.available.toLocaleString('en-IN')}
+                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-secondary)' }}>
+                    <span>Cap: {formatInr(node.allocated)}</span>
+                    <span>Used: {formatInr(node.totalUsed)}</span>
+                    <span style={{ color: node.available < 0 ? '#dc2626' : '#15803d', fontWeight: 600 }}>
+                      Rem: {formatInr(node.available)}
                     </span>
                   </div>
                 </div>
@@ -339,43 +359,44 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
             })}
           </div>
         )}
-      </div>
+      </section>
 
       {/* IPR Ledger & Workflow Lifecycle */}
-      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px' }}>
-        <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a', marginBottom: '10px' }}>
-          Project IPR Ledger ({projectIprs.length})
+      <section className="pdm-section" aria-label="Project IPR Ledger">
+        <div className="pdm-section-head">
+          <h3 className="pdm-section-title" style={{ margin: 0 }}>
+            <Receipt size={15} color="#c2410c" aria-hidden="true" />
+            <span>Project IPR Ledger ({projectIprs.length})</span>
+          </h3>
         </div>
 
-        <div className="responsive-table-region" tabIndex={0} role="region" aria-label="Project Internal Purchase Requests">
-          <table className="data-table" style={{ fontSize: '12px' }}>
-            <thead>
-              <tr>
-                <th scope="col">IPR # & Category</th>
-                <th scope="col">Item / Service & Link</th>
-                <th scope="col">Est. vs Actual</th>
-                <th scope="col">Approver Rule</th>
-                <th scope="col">Status</th>
-                <th scope="col">Workflow Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {projectIprs.length === 0 ? (
+        {projectIprs.length === 0 ? (
+          <div className="pdm-empty">
+            No IPRs raised for this project yet. Click <strong>Raise New IPR</strong> above to log materials, services, consumables, or manpower.
+          </div>
+        ) : (
+          <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Project Internal Purchase Requests">
+            <table className="modern-table" style={{ fontSize: '12px' }}>
+              <thead>
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '20px' }}>
-                    No IPRs raised for this project yet. Click &ldquo;Raise New IPR&rdquo; above to log materials, services, consumables, or manpower.
-                  </td>
+                  <th scope="col">IPR # &amp; Category</th>
+                  <th scope="col">Item / Service &amp; Link</th>
+                  <th scope="col">Est. vs Actual</th>
+                  <th scope="col">Approver Rule</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Workflow Action</th>
                 </tr>
-              ) : (
-                projectIprs.map(ipr => (
+              </thead>
+              <tbody>
+                {projectIprs.map(ipr => (
                   <tr key={ipr.id}>
                     <td>
-                      <div className="tabular-nums" style={{ fontWeight: 700, color: '#0f172a' }}>{ipr.iprNumber}</div>
-                      <span className="status-pill info" style={{ marginTop: '3px' }}>{ipr.category}</span>
+                      <div className="tabular-nums" style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>{ipr.iprNumber}</div>
+                      <span className="pill-badge pill-neutral" style={{ marginTop: '3px' }}>{ipr.category}</span>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600, color: '#0f172a' }}>{ipr.description}</div>
-                      <div style={{ fontSize: '11px', color: '#475569' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--color-primary-dark)' }}>{ipr.description}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                         {ipr.qty} {ipr.uom} · {ipr.poLineItemTitle || ipr.department} {ipr.taskTitle ? `→ ${ipr.taskTitle}` : ''}
                       </div>
                       {ipr.procurementRecord && (
@@ -384,96 +405,116 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                         </div>
                       )}
                       {ipr.paymentRecord && (
-                        <div style={{ fontSize: '10.5px', color: '#059669' }}>
-                          ✓ Paid {ipr.paymentRecord.paymentDate} via {ipr.paymentRecord.paymentMode} ({ipr.paymentRecord.transactionRef})
+                        <div style={{ fontSize: '10.5px', color: '#15803d' }}>
+                          Paid {formatShortDate(ipr.paymentRecord.paymentDate, true)} via {ipr.paymentRecord.paymentMode} ({ipr.paymentRecord.transactionRef})
                         </div>
                       )}
                     </td>
                     <td className="tabular-nums">
-                      <div>Est: ₹{ipr.estimatedTotal.toLocaleString('en-IN')}</div>
+                      <div>Est: {formatInr(ipr.estimatedTotal)}</div>
                       {ipr.procurementRecord && (
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                          Act: ₹{ipr.procurementRecord.totalInvoiceAmount.toLocaleString('en-IN')}
+                        <div style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                          Act: {formatInr(ipr.procurementRecord.totalInvoiceAmount)}
                         </div>
                       )}
                     </td>
                     <td style={{ fontSize: '11px' }}>
                       <div style={{ fontWeight: 600 }}>{ipr.approvalRule.requiredApproverRole}</div>
-                      <div style={{ color: '#64748b' }}>{ipr.approvedBy ? `Signed by ${ipr.approvedBy}` : ipr.approvalRule.reason.slice(0, 46)}</div>
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        {ipr.approvedBy ? `Signed by ${ipr.approvedBy}` : ipr.approvalRule.reason.slice(0, 46)}
+                      </div>
                     </td>
                     <td>
                       <span
-                        className="status-pill"
-                        style={{
-                          background:
-                            ipr.status === 'Paid'
-                              ? '#dcfce7'
-                              : ipr.status === 'Rejected'
-                                ? '#fee2e2'
-                                : ipr.status === 'Pending Approval'
-                                  ? '#fef3c7'
-                                  : '#e0f2fe',
-                          color:
-                            ipr.status === 'Paid'
-                              ? '#065f46'
-                              : ipr.status === 'Rejected'
-                                ? '#991b1b'
-                                : ipr.status === 'Pending Approval'
-                                  ? '#92400e'
-                                  : '#075985',
-                        }}
+                        className={`pill-badge ${
+                          ipr.status === 'Paid'
+                            ? 'pill-green'
+                            : ipr.status === 'Rejected'
+                              ? 'pill-red'
+                              : ipr.status === 'Pending Approval'
+                                ? 'pill-amber'
+                                : 'pill-blue'
+                        }`}
                       >
                         {ipr.status}
                       </span>
                     </td>
                     <td>
                       {ipr.status === 'Approved' && canLogVendorInvoice && (
-                        <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 10px' }} onClick={() => openProcModal(ipr)}>
-                          <Receipt size={12} /> Record Purchase Invoice
+                        <button type="button" className="btn-secondary pdm-btn-compact" onClick={() => openProcModal(ipr)}>
+                          <Receipt size={12} aria-hidden="true" />
+                          <span>Record Purchase Invoice</span>
                         </button>
                       )}
                       {ipr.status === 'Procured - Invoice Pending Verification' && canVerifyAndPayIpr && (
-                        <button type="button" className="btn-lime" style={{ fontSize: '11px', padding: '4px 10px' }} onClick={() => openPayModal(ipr)}>
-                          <CreditCard size={12} /> Verify & Pay (Finance)
+                        <button type="button" className="btn-lime pdm-btn-compact" onClick={() => openPayModal(ipr)}>
+                          <CreditCard size={12} aria-hidden="true" />
+                          <span>Verify &amp; Pay (Finance)</span>
                         </button>
                       )}
                       {ipr.status === 'Paid' && (
-                        <span style={{ fontSize: '11px', color: '#059669', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
-                          <CheckCircle2 size={13} /> Settled
+                        <span style={{ fontSize: '11.5px', color: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
+                          <CheckCircle2 size={13} aria-hidden="true" />
+                          <span>Settled</span>
                         </span>
                       )}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Modal 1: Raise IPR with 80% Live Budget Threshold Guard (#17, #18) */}
-      <NativeModalDialog open={isRaiseOpen} onClose={() => setIsRaiseOpen(false)} ariaLabelledBy="raise-ipr-title" style={{ maxWidth: '760px', width: '95vw', padding: 0 }}>
-        <form onSubmit={handleRaiseSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
-          <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+      <NativeModalDialog
+        open={isRaiseOpen}
+        onClose={() => setIsRaiseOpen(false)}
+        ariaLabelledBy="raise-ipr-title"
+        className="pdm-subdialog"
+        style={{ '--pdm-sub-width': '740px' } as React.CSSProperties}
+      >
+        <form onSubmit={handleRaiseSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+          <div className="modal-header">
             <div>
-              <h2 id="raise-ipr-title" className="modal-title" style={{ margin: 0, fontSize: '16px' }}>
+              <h2 id="raise-ipr-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
                 Raise Internal Purchase Request (IPR) — {liveProject.code}
               </h2>
-              <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
-                Checks 6 budget levels live & enforces mandatory justification if utilization crosses {sysSettings.budgetWarningThreshold ?? 80}%.
+              <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                Checks 6 budget levels live and requires justification if utilization crosses {sysSettings.budgetWarningThreshold ?? 80}%.
               </p>
             </div>
-            <button type="button" className="modal-close-btn" onClick={() => setIsRaiseOpen(false)}>✕</button>
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close raise IPR modal"
+              onClick={() => setIsRaiseOpen(false)}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
 
-          <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {formErr && (
-              <div role="status" aria-live="polite" style={{ padding: '9px 12px', borderRadius: '8px', background: '#fef2f2', color: '#991b1b', fontSize: '12px' }}>
+              <div
+                role="alert"
+                aria-live="assertive"
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#991b1b',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
                 {formErr}
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+            <div className="pdm-form-grid">
               <div>
                 <label htmlFor="ipr-cat" className="form-label">Expense Category *</label>
                 <select id="ipr-cat" className="form-select" value={category} onChange={e => setCategory(e.target.value as IprCategory)}>
@@ -507,10 +548,10 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px' }}>
+            <div className="pdm-two-col">
               <div>
                 <label htmlFor="ipr-desc" className="form-label">Item / Service Description *</label>
-                <input id="ipr-desc" required className="form-input" value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. SA 516 Gr 70 Plates / TIG Consumables / Contract Welder Crew" />
+                <input id="ipr-desc" required className="form-input" value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. SA 516 Gr 70 Plates / TIG Consumables" />
               </div>
               <div>
                 <label htmlFor="ipr-vendor" className="form-label">Preferred Vendor (if known)</label>
@@ -521,7 +562,7 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '10px' }}>
+            <div className="pdm-form-grid">
               <div>
                 <label htmlFor="ipr-qty" className="form-label">Qty *</label>
                 <input id="ipr-qty" type="number" min={0.01} step="any" className="form-input tabular-nums" value={qty} onChange={e => setQty(Number(e.target.value))} />
@@ -553,28 +594,27 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
 
             {/* Live Impact & Authorization Routing Card */}
             <div
+              className="pdm-mini-stat"
               style={{
-                padding: '12px 14px',
-                borderRadius: '10px',
-                background: liveImpact.triggeredThresholdAlert ? '#fffbeb' : '#f8fafc',
-                border: `1px solid ${liveImpact.triggeredThresholdAlert ? '#f59e0b' : '#e2e8f0'}`,
+                background: liveImpact.triggeredThresholdAlert ? '#fffcf5' : 'var(--bg-card-subtle)',
+                borderColor: liveImpact.triggeredThresholdAlert ? '#d97706' : 'rgba(94, 32, 4, 0.1)',
                 fontSize: '12px',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#0f172a' }} className="tabular-nums">
-                <span>Estimated Total: ₹{estimatedTotal.toLocaleString('en-IN')}</span>
-                <span>Projected Project Utilization: {liveImpact.projectedProjectUtilPct}%</span>
-                <span style={{ color: liveImpact.requiredApproverRole === 'Director' ? '#b45309' : '#059669' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontWeight: 700, color: 'var(--color-primary-dark)' }} className="tabular-nums">
+                <span>Estimated Total: {formatInr(estimatedTotal)}</span>
+                <span>Projected Utilization: {liveImpact.projectedProjectUtilPct}%</span>
+                <span style={{ color: liveImpact.requiredApproverRole === 'Director' ? '#b45309' : '#15803d' }}>
                   Route: {liveImpact.requiredApproverRole} Approval
                 </span>
               </div>
-              <div style={{ color: '#475569', marginTop: '4px' }}>{liveImpact.routingReason}</div>
+              <div style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>{liveImpact.routingReason}</div>
             </div>
 
             {liveImpact.requiresJustification && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', borderRadius: '10px' }}>
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', borderRadius: 'var(--radius-sm)' }}>
                 <label htmlFor="ipr-thresh" className="form-label" style={{ color: '#991b1b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <AlertTriangle size={14} />
+                  <AlertTriangle size={14} aria-hidden="true" />
                   <span>Compulsory Budget Threshold (&gt;=80%) Spending Justification *</span>
                 </label>
                 <textarea
@@ -590,30 +630,43 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
             )}
           </div>
 
-          <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-            <button type="button" className="btn-ghost" onClick={() => setIsRaiseOpen(false)}>Cancel</button>
+          <div className="modal-footer">
+            <button type="button" className="btn-secondary" onClick={() => setIsRaiseOpen(false)}>Cancel</button>
             <button type="submit" className="btn-lime">Submit IPR for Approval</button>
           </div>
         </form>
       </NativeModalDialog>
 
       {/* Modal 2: Record Procurement Purchase Invoice (#17d) */}
-      <NativeModalDialog open={Boolean(procTargetIpr)} onClose={() => setProcTargetIpr(null)} ariaLabelledBy="proc-inv-title" style={{ maxWidth: '620px', width: '94vw', padding: 0 }}>
+      <NativeModalDialog
+        open={Boolean(procTargetIpr)}
+        onClose={() => setProcTargetIpr(null)}
+        ariaLabelledBy="proc-inv-title"
+        className="pdm-subdialog"
+        style={{ '--pdm-sub-width': '620px' } as React.CSSProperties}
+      >
         {procTargetIpr && (
-          <form onSubmit={handleRecordProcurement} style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
-            <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+          <form onSubmit={handleRecordProcurement} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+            <div className="modal-header">
               <div>
                 <h2 id="proc-inv-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
                   Record Vendor Purchase Invoice — {procTargetIpr.iprNumber}
                 </h2>
-                <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
-                  Approved Est: ₹{procTargetIpr.estimatedTotal.toLocaleString('en-IN')} · Links actual vendor cost to IPR & Finance Queue
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                  Approved Est: {formatInr(procTargetIpr.estimatedTotal)} · Links actual vendor cost to IPR &amp; Finance Queue
                 </p>
               </div>
-              <button type="button" className="modal-close-btn" onClick={() => setProcTargetIpr(null)}>✕</button>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close purchase invoice modal"
+                onClick={() => setProcTargetIpr(null)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
-            <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="pdm-two-col">
                 <div>
                   <label htmlFor="pi-vnd" className="form-label">Supplier / Vendor Name *</label>
                   <input id="pi-vnd" required className="form-input" value={vendorName} onChange={e => setVendorName(e.target.value)} />
@@ -639,8 +692,11 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                   <input id="pi-tax" type="number" min={0} className="form-input tabular-nums" value={taxAmount} onChange={e => setTaxAmount(Number(e.target.value))} />
                 </div>
               </div>
-              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#059669' }} className="tabular-nums">
-                Total Purchase Invoice Payable: ₹{((Number(actualCost) || 0) + (Number(taxAmount) || 0)).toLocaleString('en-IN')}
+              <div className="pdm-mini-stat is-good" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '12px', fontWeight: 600, color: '#166534' }}>Total Purchase Invoice Payable</span>
+                <strong className="tabular-nums" style={{ fontSize: '14px', color: '#15803d' }}>
+                  {formatInr((Number(actualCost) || 0) + (Number(taxAmount) || 0))}
+                </strong>
               </div>
               <div>
                 <label className="form-label">Supporting Vendor Invoice PDF / Copy</label>
@@ -651,31 +707,44 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                 <input id="pi-rem" className="form-input" value={procRemarks} onChange={e => setProcRemarks(e.target.value)} />
               </div>
             </div>
-            <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" className="btn-ghost" onClick={() => setProcTargetIpr(null)}>Cancel</button>
-              <button type="submit" className="btn-lime">Save Purchase Invoice & Route to Finance</button>
+            <div className="modal-footer">
+              <button type="button" className="btn-secondary" onClick={() => setProcTargetIpr(null)}>Cancel</button>
+              <button type="submit" className="btn-lime">Save Purchase Invoice &amp; Route to Finance</button>
             </div>
           </form>
         )}
       </NativeModalDialog>
 
       {/* Modal 3: Finance Verify & Mark Paid (#17e-f) */}
-      <NativeModalDialog open={Boolean(payTargetIpr)} onClose={() => setPayTargetIpr(null)} ariaLabelledBy="fin-pay-title" style={{ maxWidth: '520px', width: '94vw', padding: 0 }}>
+      <NativeModalDialog
+        open={Boolean(payTargetIpr)}
+        onClose={() => setPayTargetIpr(null)}
+        ariaLabelledBy="fin-pay-title"
+        className="pdm-subdialog"
+        style={{ '--pdm-sub-width': '520px' } as React.CSSProperties}
+      >
         {payTargetIpr && (
-          <form onSubmit={handleSettlePayment} style={{ display: 'flex', flexDirection: 'column' }}>
-            <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+          <form onSubmit={handleSettlePayment} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+            <div className="modal-header">
               <div>
                 <h2 id="fin-pay-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
-                  Verify Invoice & Mark IPR Paid — {payTargetIpr.iprNumber}
+                  Verify Invoice &amp; Mark IPR Paid — {payTargetIpr.iprNumber}
                 </h2>
-                <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
                   Vendor: {payTargetIpr.procurementRecord?.vendorName} · Inv #{payTargetIpr.procurementRecord?.purchaseInvoiceNumber}
                 </p>
               </div>
-              <button type="button" className="modal-close-btn" onClick={() => setPayTargetIpr(null)}>✕</button>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close payment verification modal"
+                onClick={() => setPayTargetIpr(null)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
-            <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="pdm-two-col">
                 <div>
                   <label htmlFor="fp-date" className="form-label">Payment Date *</label>
                   <CrmDatePicker id="fp-date" required value={paymentDate} onChange={setPaymentDate} />
@@ -705,9 +774,9 @@ export const IprTab: React.FC<IprTabProps> = ({ liveProject, onRefresh }) => {
                 <input id="fp-rem" className="form-input" value={payRemarks} onChange={e => setPayRemarks(e.target.value)} />
               </div>
             </div>
-            <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" className="btn-ghost" onClick={() => setPayTargetIpr(null)}>Cancel</button>
-              <button type="submit" className="btn-lime">Confirm Verification & Mark Paid</button>
+            <div className="modal-footer">
+              <button type="button" className="btn-secondary" onClick={() => setPayTargetIpr(null)}>Cancel</button>
+              <button type="submit" className="btn-lime">Confirm Verification &amp; Mark Paid</button>
             </div>
           </form>
         )}

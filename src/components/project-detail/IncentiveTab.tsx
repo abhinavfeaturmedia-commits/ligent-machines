@@ -158,7 +158,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
       <section className="pdm-section">
         <div className="pdm-section-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div className="apple-kpi-icon-wrap" style={{ background: '#ecfdf5', color: '#059669' }}>
+            <div className="apple-kpi-icon-wrap" style={{ background: '#fff4ec', color: '#c2410c' }}>
               <Award size={18} aria-hidden="true" />
             </div>
             <div>
@@ -222,8 +222,8 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
           <form
             onSubmit={onSaveDirectorConfig}
             style={{
-              background: '#f8fafc',
-              border: '1px solid rgba(15, 23, 42, 0.08)',
+              background: 'var(--bg-card-subtle)',
+              border: '1px solid rgba(94, 32, 4, 0.1)',
               borderRadius: 'var(--radius-md)',
               padding: '16px',
               display: 'flex',
@@ -326,11 +326,13 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
 
         <article className={`pdm-kpi-card ${savingsCalc.savingsAchieved > 0 ? 'is-accent' : ''}`}>
           <span className="eyebrow-pill">4. Cost Savings</span>
-          <strong className="pdm-kpi-val" style={{ color: savingsCalc.savingsAchieved > 0 ? '#059669' : undefined }}>
-            ₹{savingsCalc.savingsAchieved.toLocaleString('en-IN')}
+          <strong className="pdm-kpi-val" style={{ color: savingsCalc.savingsAchieved > 0 ? '#15803d' : undefined }}>
+            {formatLakhs(savingsCalc.savingsAchieved, 2)}
           </strong>
           <span className="pdm-kpi-foot">
-            {savingsCalc.savingsAchieved > 0 ? 'Net savings achieved' : 'Tracking to target'}
+            {savingsCalc.savingsAchieved > 0
+              ? `₹${savingsCalc.savingsAchieved.toLocaleString('en-IN')} net savings achieved`
+              : 'Tracking to target'}
           </span>
         </article>
       </div>
@@ -340,9 +342,9 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
         <div className="pdm-section-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {savingsCalc.isCostSavingApplied ? (
-              <ShieldCheck size={16} color="#059669" aria-hidden="true" />
+              <ShieldCheck size={16} color="#15803d" aria-hidden="true" />
             ) : (
-              <Lock size={16} color="#64748b" aria-hidden="true" />
+              <Lock size={16} color="#785542" aria-hidden="true" />
             )}
             <h3 className="pdm-section-title" style={{ fontSize: '13.5px' }}>
               Settlement Verification Gates
@@ -355,18 +357,30 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
 
         <div className="pdm-kpi-grid-4">
           <div className={`pdm-mini-stat ${savingsCalc.isOfficiallyDone ? 'is-good' : ''}`}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
               <span className="eyebrow-pill">1. Completion</span>
-              {savingsCalc.isOfficiallyDone ? <CheckCircle2 size={13} color="#059669" /> : <Clock size={13} color="#d97706" />}
+              {savingsCalc.isOfficiallyDone ? (
+                <CheckCircle2 size={13} color="#15803d" aria-hidden="true" />
+              ) : (
+                <span className="pill-badge pill-amber" style={{ gap: '3px' }}>
+                  <Clock size={10} aria-hidden="true" /> Pending
+                </span>
+              )}
             </div>
             <strong className="num-val" style={{ fontSize: '13.5px' }}>{liveProject.progressPercent}% Handover</strong>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Status: {liveProject.status}</span>
           </div>
 
           <div className={`pdm-mini-stat ${savingsCalc.arePaymentsCompleted ? 'is-good' : ''}`}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
               <span className="eyebrow-pill">2. Payments</span>
-              {savingsCalc.arePaymentsCompleted ? <CheckCircle2 size={13} color="#059669" /> : <Receipt size={13} color="#d97706" />}
+              {savingsCalc.arePaymentsCompleted ? (
+                <CheckCircle2 size={13} color="#15803d" aria-hidden="true" />
+              ) : (
+                <span className="pill-badge pill-amber" style={{ gap: '3px' }}>
+                  <Receipt size={10} aria-hidden="true" /> Due
+                </span>
+              )}
             </div>
             <strong className="num-val" style={{ fontSize: '13.5px' }}>
               {savingsCalc.arePaymentsCompleted ? '100% Settled' : `${formatLakhs(savingsCalc.pendingReceivablesAmount, 2)} Due`}
@@ -377,9 +391,17 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
           </div>
 
           <div className={`pdm-mini-stat ${savingsCalc.areCommitmentsCleared ? 'is-good' : ''}`}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
               <span className="eyebrow-pill">3. Vendor POs</span>
-              {savingsCalc.areCommitmentsCleared ? <CheckCircle2 size={13} color="#059669" /> : <Truck size={13} color="#d97706" />}
+              {savingsCalc.areCommitmentsCleared ? (
+                <span className="pill-badge pill-green" style={{ gap: '3px' }}>
+                  <CheckCircle2 size={10} aria-hidden="true" /> Cleared
+                </span>
+              ) : (
+                <span className="pill-badge pill-amber" style={{ gap: '3px' }}>
+                  <Truck size={10} aria-hidden="true" /> Open
+                </span>
+              )}
             </div>
             <strong className="num-val" style={{ fontSize: '13.5px' }}>
               {savingsCalc.areCommitmentsCleared ? '₹0 Open POs' : `${formatLakhs(liveProject.committedCost || 0, 2)} Open`}
@@ -390,9 +412,17 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
           </div>
 
           <div className={`pdm-mini-stat ${savingsCalc.hasSavings ? 'is-good' : 'is-bad'}`}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
               <span className="eyebrow-pill">4. Under Limit</span>
-              {savingsCalc.hasSavings ? <CheckCircle2 size={13} color="#059669" /> : <X size={13} color="#dc2626" />}
+              {savingsCalc.hasSavings ? (
+                <span className="pill-badge pill-green" style={{ gap: '3px' }}>
+                  <CheckCircle2 size={10} aria-hidden="true" /> Saved
+                </span>
+              ) : (
+                <span className="pill-badge pill-red" style={{ gap: '3px' }}>
+                  <X size={10} aria-hidden="true" /> Breach
+                </span>
+              )}
             </div>
             <strong className="num-val" style={{ fontSize: '13.5px' }}>
               {savingsCalc.hasSavings ? `Saved ₹${savingsCalc.savingsAchieved.toLocaleString('en-IN')}` : 'Over Limit'}
@@ -414,7 +444,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
         <section className="pdm-section">
           <div className="pdm-section-head">
             <h3 className="pdm-section-title" style={{ fontSize: '13.5px' }}>
-              <TrendingUp size={15} color="#059669" aria-hidden="true" />
+              <TrendingUp size={15} color="#c2410c" aria-hidden="true" />
               <span>Profit Margin Expansion</span>
             </h3>
             <span className="status-pill completed">+{savingsCalc.marginExpansion}% margin</span>
@@ -536,15 +566,15 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
 
         {!isEditingDistribution ? (
           <>
-            <div className="table-container">
+            <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Team incentive distribution ledger">
               <table className="modern-table">
                 <thead>
                   <tr>
-                    <th>Role</th>
-                    <th>Personnel</th>
-                    <th style={{ textAlign: 'center' }}>Share</th>
-                    <th style={{ textAlign: 'right' }}>Award</th>
-                    <th>Status</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Personnel</th>
+                    <th scope="col" style={{ textAlign: 'center' }}>Share</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Award</th>
+                    <th scope="col">Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -625,15 +655,15 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
               )}
             </div>
 
-            <div className="table-container">
+            <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Edit team incentive distribution">
               <table className="modern-table">
                 <thead>
                   <tr>
-                    <th>Role</th>
-                    <th>Personnel / Team</th>
-                    <th style={{ textAlign: 'center' }}>Share %</th>
-                    <th style={{ textAlign: 'right' }}>Award</th>
-                    <th style={{ textAlign: 'center' }}>Remove</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Personnel / Team</th>
+                    <th scope="col" style={{ textAlign: 'center' }}>Share %</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Award</th>
+                    <th scope="col" style={{ textAlign: 'center' }}>Remove</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -697,7 +727,7 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
                       <td style={{ textAlign: 'center' }}>
                         <button
                           type="button"
-                          className="pdm-icon-btn danger"
+                          className="pdm-icon-btn is-danger"
                           disabled={distributionDraft.length <= 1}
                           onClick={() => onRemoveDistributionRow(idx)}
                           aria-label={`Remove row ${idx + 1}`}
@@ -798,15 +828,15 @@ export const IncentiveTab: React.FC<IncentiveTabProps> = ({
           </div>
         </div>
 
-        <div className="table-container">
+        <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Stage cost variance analysis">
           <table className="modern-table">
             <thead>
               <tr>
-                <th>Stage</th>
-                <th>Status</th>
-                <th style={{ textAlign: 'right' }}>Target (₹)</th>
-                <th style={{ textAlign: 'right' }}>Actual (₹)</th>
-                <th style={{ textAlign: 'right' }}>Variance</th>
+                <th scope="col">Stage</th>
+                <th scope="col">Status</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Target (₹)</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Actual (₹)</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Variance</th>
               </tr>
             </thead>
             <tbody>

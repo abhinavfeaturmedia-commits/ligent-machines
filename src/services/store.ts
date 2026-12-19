@@ -1319,6 +1319,10 @@ class IndustrialStore {
     this.computedCache.clear();
   }
 
+  public getDataRevision(): number {
+    return this.dataRevision;
+  }
+
   private getCachedComputed<T>(key: string, compute: () => T): T {
     const cacheKey = `${this.dataRevision}:${key}`;
     if (this.computedCache.has(cacheKey)) {
@@ -2890,7 +2894,7 @@ class IndustrialStore {
     if (proceedToNextStage && !costingVerified) {
       return {
         success: false,
-        message: 'Costing details (Qty > 0, Unit Cost > ₹0, Selling Rate > ₹0) are compulsory for every line item before proceeding to the next stage.'
+        message: 'Costing details (Qty > 0, Unit Purchase Cost > ₹0, Selling Rate > ₹0) are compulsory for every line item before proceeding to the next stage.'
       };
     }
 

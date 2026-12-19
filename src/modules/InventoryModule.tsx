@@ -64,7 +64,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
   }, [navIntent]);
 
   const exportStockCSV = () => {
-    const headers = ['Item Code', 'Item Name', 'Category', 'Warehouse Location', 'On Hand', 'Reserved', 'Available', 'UOM', 'Unit Cost (INR)', 'Total Valuation (INR)'];
+    const headers = ['Item Code', 'Item Name', 'Category', 'Warehouse Location', 'On Hand', 'Reserved', 'Available', 'UOM', 'Unit Purchase Cost (INR)', 'Total Valuation (INR)'];
     const rows = inventory.map(it => [
       it.code,
       `"${it.name}"`,
@@ -365,7 +365,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({ onNavigateToTa
                   <th style={{ textAlign: 'right' }}>On-Hand</th>
                   <th style={{ textAlign: 'right' }}>Reserved</th>
                   <th style={{ textAlign: 'right' }}>Available</th>
-                  <th style={{ textAlign: 'right' }}>Unit Cost</th>
+                  <th style={{ textAlign: 'right' }}>Unit Purchase Cost</th>
                   <th style={{ textAlign: 'center' }}>Allocation Actions</th>
                 </tr>
               </thead>

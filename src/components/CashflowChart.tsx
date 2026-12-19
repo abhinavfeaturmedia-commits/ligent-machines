@@ -1,8 +1,9 @@
-// Cashflow & Revenue Multi-Curve Area Chart
-// Apple Health / Financial style smooth spline area chart with interactive tooltip and tabular figures
+// Cashflow & Revenue Multi-Curve Area / Paired Column Chart
+// Smooth spline or standing columns toggle, Inflow/Outflow/Net pills, keyboard tooltips, smart empty hint
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { industrialStore } from '../services/store';
+import { formatAxisInr, formatSmartInr } from './dashboards/dashboardFormat';
 
 interface DataPoint {
   day: string;
@@ -11,12 +12,28 @@ interface DataPoint {
   note: string;
 }
 
-export const CashflowChart: React.FC = () => {
-  const [activePeriod, setActivePeriod] = useState<'7d' | '30d' | 'fy'>('7d');
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const [cashflowData, setCashflowData] = useState(() => industrialStore.getDynamicCashflow('7d'));
+export interface CashflowChartProps {
+  period?: '7d' | '30d' | 'fy';
+  onPeriodChange?: (period: '7d' | '30d' | 'fy') => void;
+  onQuickAction?: (target: 'invoices' | 'sales') => void;
+}
 
-  // Reactive data fetching on period change and store updates (including division filter)
+export const CashflowChart: React.FC<CashflowChartProps> = React.memo(({
+  period: controlledPeriod,
+  onPeriodChange,
+  onQuickAction,
+}) => {
+  const [internalPeriod, setInternalPeriod] = useState<'7d' | '30d' | 'fy'>('7d');
+  const activePeriod = controlledPeriod ?? internalPeriod;
+  const [chartMode, setChartMode] = useState<'curves' | 'bars'>('curves');
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [cashflowData, setCashflowData] = useState(() => industrialStore.getDynamicCashflow(activePeriod));
+
+  const setActivePeriod = (next: '7d' | '30d' | 'fy') => {
+    if (onPeriodChange) onPeriodChange(next);
+    if (controlledPeriod === undefined) setInternalPeriod(next);
+  };
+
   useEffect(() => {
     setCashflowData(industrialStore.getDynamicCashflow(activePeriod));
     setHoverIndex(null);
@@ -31,16 +48,45 @@ export const CashflowChart: React.FC = () => {
 
   const points: DataPoint[] = cashflowData.points;
 
-  // SVG dimensions & cached spline/grid geometry (recomputes only when data or period changes, not on pointer hover)
+  // Window totals (points are in ₹ Thousands from store.getDynamicCashflow)
+  const windowInflowRupees = useMemo(
+    () => points.reduce((s, p) => s + p.income, 0) * 1000,
+    [points]
+  );
+  const windowOutflowRupees = useMemo(
+    () => points.reduce((s, p) => s + p.expense, 0) * 1000,
+    [points]
+  );
+  const windowNetRupees = windowInflowRupees - windowOutflowRupees;
+
+  const hasCashflowActivity = points.some(p => p.income > 0 || p.expense > 0);
+
+  // Suggest another timeframe when this window is empty but another window has real data
+  const fallbackPeriodWithData = useMemo(() => {
+    if (hasCashflowActivity) return null;
+    const candidates: Array<'30d' | 'fy'> = activePeriod === '7d' ? ['30d', 'fy'] : activePeriod === '30d' ? ['fy'] : [];
+    for (const cand of candidates) {
+      const data = industrialStore.getDynamicCashflow(cand);
+      if (data.points.some(p => p.income > 0 || p.expense > 0)) {
+        return cand;
+      }
+    }
+    return null;
+  }, [hasCashflowActivity, activePeriod, cashflowData]);
+
+  // SVG dimensions & geometry
   const width = 640;
-  const height = 230;
-  const paddingLeft = 44; // Room for Y-axis currency scale labels
-  const paddingRight = 24;
-  const paddingY = 28;
+  const height = 224;
+  const paddingLeft = 48;
+  const paddingRight = 22;
+  const paddingTop = 26;
+  const paddingBottom = 30;
   const graphWidth = width - paddingLeft - paddingRight;
-  const graphHeight = height - paddingY * 2;
+  const graphHeight = height - paddingTop - paddingBottom;
+  const baseY = paddingTop + graphHeight;
 
   const {
+    computedMaxY,
     gridLevels,
     getX,
     getY,
@@ -50,14 +96,16 @@ export const CashflowChart: React.FC = () => {
     peakPoint,
   } = useMemo(() => {
     const safePoints = points.length > 0 ? points : [{ day: '-', income: 0, expense: 0, note: '' }];
-    const maxVal = Math.max(...safePoints.map(p => Math.max(p.income, p.expense)));
-    const step = activePeriod === 'fy' ? 3000 : activePeriod === '30d' ? 1000 : 500;
-    const computedMaxY = Math.max(step * 4, Math.ceil((maxVal * 1.15) / step) * step);
-    const levels = [step, step * 2, step * 3, computedMaxY];
+    const maxVal = Math.max(0, ...safePoints.map(p => Math.max(p.income, p.expense)));
+    const niceMax = maxVal > 0 ? Math.max(50, Math.ceil((maxVal * 1.18) / 50) * 50) : 200;
+    const levels = [niceMax * 0.25, niceMax * 0.5, niceMax * 0.75, niceMax];
     const denom = Math.max(1, safePoints.length - 1);
 
-    const calcX = (index: number) => paddingLeft + (index / denom) * graphWidth;
-    const calcY = (val: number) => height - paddingY - (val / computedMaxY) * graphHeight;
+    const calcX = (index: number) =>
+      chartMode === 'bars'
+        ? paddingLeft + ((index + 0.5) / safePoints.length) * graphWidth
+        : paddingLeft + (index / denom) * graphWidth;
+    const calcY = (val: number) => baseY - (val / niceMax) * graphHeight;
 
     const makeSmoothPath = (getDataVal: (p: DataPoint) => number) =>
       safePoints.reduce((acc, point, i, arr) => {
@@ -72,10 +120,11 @@ export const CashflowChart: React.FC = () => {
 
     const inLine = makeSmoothPath(p => p.income);
     const exLine = makeSmoothPath(p => p.expense);
-    const inArea = `${inLine} L ${calcX(safePoints.length - 1)},${height - paddingY} L ${calcX(0)},${height - paddingY} Z`;
+    const inArea = `${inLine} L ${calcX(safePoints.length - 1)},${baseY} L ${calcX(0)},${baseY} Z`;
     const peak = safePoints.reduce((prev, curr) => (curr.income > prev.income ? curr : prev), safePoints[0]);
 
     return {
+      computedMaxY: niceMax,
       gridLevels: levels,
       getX: calcX,
       getY: calcY,
@@ -84,127 +133,145 @@ export const CashflowChart: React.FC = () => {
       incomeArea: inArea,
       peakPoint: peak,
     };
-  }, [points, activePeriod, graphWidth, graphHeight]);
-
-  // Format currency scale benchmark label
-  const formatGridLabel = (val: number) => {
-    const lakhs = val / 100;
-    if (lakhs >= 100) return `₹${(lakhs / 100).toFixed(1)}Cr`;
-    return `₹${Math.round(lakhs)}L`;
-  };
+  }, [points, chartMode, graphWidth, graphHeight, baseY]);
 
   const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
-  const hasCashflowActivity = points.some(p => p.income > 0 || p.expense > 0);
+  const barSlotW = graphWidth / Math.max(1, points.length);
+  const barW = Math.min(24, Math.max(10, barSlotW * 0.28));
 
   return (
-    <article className="bento-card col-7" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minInlineSize: 0 }}>
+    <article className="bento-card col-7 dash-chart-card">
       {/* Header Row */}
-      <div className="card-header-row" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+      <div className="card-header-row" style={{ marginBottom: 0, flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', minInlineSize: 0 }}>
-          {/* Header peak badge */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h2 className="card-title">Money In vs. Money Out</h2>
             {peakPoint && peakPoint.income > 0 && (
               <div className="cashflow-peak-pill" title="Highest inflow in this period">
-                <span className="peak-dot" />
-                <span>Peak: {formatGridLabel(peakPoint.income)} ({peakPoint.day})</span>
+                <span className="peak-dot" aria-hidden="true" />
+                <span>Peak: {formatSmartInr(peakPoint.income * 1000)} ({peakPoint.day.split(' ')[0]})</span>
               </div>
             )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-              {cashflowData.scopeLabel} · Cash Balance (In Minus Out)
-            </span>
-            <span style={{ fontFamily: 'var(--font-family-number)', fontFeatureSettings: '"tnum" 1', fontSize: '18px', fontWeight: 700, color: 'var(--color-primary-dark)', letterSpacing: '-0.02em' }}>
-              ₹{cashflowData.totalBalance.toLocaleString('en-IN')}
-            </span>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+            {cashflowData.scopeLabel} · Overall cash balance:{' '}
+            <strong style={{ fontFamily: 'var(--font-family-number)', color: 'var(--color-primary-dark)' }}>
+              {formatSmartInr(cashflowData.totalBalance, { exactUnderLakh: true })}
+            </strong>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {/* Legend dots */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '11px', fontSize: '11px', color: 'var(--text-secondary)' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#fd6702' }} />
-              Income
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#5e2004' }} />
-              Expense
-            </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {/* Curves / Bars Switcher */}
+          <div className="segmented-control" style={{ padding: '2px' }} role="group" aria-label="Cashflow chart style">
+            <button
+              type="button"
+              className={`segmented-pill ${chartMode === 'curves' ? 'active' : ''}`}
+              aria-pressed={chartMode === 'curves'}
+              style={{ fontSize: '10.5px', padding: '3px 8px' }}
+              onClick={() => setChartMode('curves')}
+            >
+              Curves
+            </button>
+            <button
+              type="button"
+              className={`segmented-pill ${chartMode === 'bars' ? 'active' : ''}`}
+              aria-pressed={chartMode === 'bars'}
+              style={{ fontSize: '10.5px', padding: '3px 8px' }}
+              onClick={() => setChartMode('bars')}
+            >
+              Bars
+            </button>
           </div>
 
-          {/* Apple Glass Segmented Period Control */}
-          <div className="segmented-control" style={{ padding: '2px' }}>
-            <button
-              type="button"
-              className={`segmented-pill ${activePeriod === '7d' ? 'active' : ''}`}
-              aria-pressed={activePeriod === '7d'}
-              style={{ fontSize: '10.5px', padding: '3px 9px' }}
-              onClick={() => setActivePeriod('7d')}
-              title="Last 7 Days"
-            >
-              7D
-            </button>
-            <button
-              type="button"
-              className={`segmented-pill ${activePeriod === '30d' ? 'active' : ''}`}
-              aria-pressed={activePeriod === '30d'}
-              style={{ fontSize: '10.5px', padding: '3px 9px' }}
-              onClick={() => setActivePeriod('30d')}
-              title="This Month (4 Weeks)"
-            >
-              30D
-            </button>
-            <button
-              type="button"
-              className={`segmented-pill ${activePeriod === 'fy' ? 'active' : ''}`}
-              aria-pressed={activePeriod === 'fy'}
-              style={{ fontSize: '10.5px', padding: '3px 9px' }}
-              onClick={() => setActivePeriod('fy')}
-              title="FY 2026-27 (4 Quarters)"
-            >
-              FY
-            </button>
+          {/* Period Control */}
+          <div className="segmented-control" style={{ padding: '2px' }} role="group" aria-label="Cashflow period">
+            {([
+              { id: '7d', label: '7D', title: 'Last 7 Days' },
+              { id: '30d', label: '30D', title: 'This Month (4 Weeks)' },
+              { id: 'fy', label: 'FY', title: 'Financial Year (4 Quarters)' },
+            ] as const).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`segmented-pill ${activePeriod === opt.id ? 'active' : ''}`}
+                aria-pressed={activePeriod === opt.id}
+                style={{ fontSize: '10.5px', padding: '3px 9px' }}
+                onClick={() => setActivePeriod(opt.id)}
+                title={opt.title}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
 
-      {/* Interactive SVG Spline Area Chart */}
-      <div 
-        style={{ position: 'relative', width: '100%', marginTop: 'auto' }}
+      {/* Compact Inflow / Outflow / Net Flow Window Summary */}
+      <div className="dash-mini-metrics">
+        <div className="dash-mini-metric">
+          <span className="dash-mini-metric-label">
+            <span className="dash-dot" style={{ background: '#fd6702' }} aria-hidden="true" />
+            Money In ({activePeriod.toUpperCase()})
+          </span>
+          <strong style={{ color: windowInflowRupees > 0 ? '#c2410c' : undefined }}>
+            {formatSmartInr(windowInflowRupees)}
+          </strong>
+        </div>
+        <div className="dash-mini-metric">
+          <span className="dash-mini-metric-label">
+            <span className="dash-dot" style={{ background: '#5e2004' }} aria-hidden="true" />
+            Money Out ({activePeriod.toUpperCase()})
+          </span>
+          <strong>{formatSmartInr(windowOutflowRupees)}</strong>
+        </div>
+        <div className="dash-mini-metric">
+          <span className="dash-mini-metric-label">
+            <span
+              className="dash-dot"
+              style={{ background: windowNetRupees < 0 ? '#dc2626' : '#059669' }}
+              aria-hidden="true"
+            />
+            Net Flow
+          </span>
+          <strong style={{ color: windowNetRupees < 0 ? '#b91c1c' : windowNetRupees > 0 ? '#047857' : undefined }}>
+            {windowNetRupees > 0 ? '+' : ''}
+            {formatSmartInr(windowNetRupees)}
+          </strong>
+        </div>
+      </div>
+
+      {/* Interactive SVG Chart */}
+      <div
+        className="dash-svg-stage"
         onMouseLeave={() => setHoverIndex(null)}
       >
         <svg
-          key={`chart-svg-${activePeriod}`}
+          key={`chart-svg-${activePeriod}-${chartMode}`}
           viewBox={`0 0 ${width} ${height}`}
           role="img"
-          aria-label={`Cashflow and revenue chart for ${activePeriod.toUpperCase()}`}
-          style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible' }}
+          aria-label={`Cashflow and revenue ${chartMode} chart for ${activePeriod.toUpperCase()}`}
+          className="dash-svg-responsive"
         >
           <defs>
-            {/* Luminous Ligent Flame Area Gradient */}
             <linearGradient id="appleIncomeGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#fd6702" stopOpacity="0.24" />
               <stop offset="80%" stopColor="#fda204" stopOpacity="0.06" />
               <stop offset="100%" stopColor="#fd6702" stopOpacity="0.00" />
             </linearGradient>
-            <filter id="appleShadow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#240d03" floodOpacity="0.08" />
-            </filter>
           </defs>
 
-          {/* Y-Axis Horizontal Grid Lines and Benchmarks */}
-          {gridLevels.map((level) => {
+          {/* Horizontal Grid Lines */}
+          {gridLevels.map((level, idx) => {
             const y = getY(level);
             return (
-              <g key={`grid-${level}`}>
+              <g key={`grid-${idx}`}>
                 <line
                   x1={paddingLeft}
                   y1={y}
                   x2={width - paddingRight}
                   y2={y}
-                  stroke={hasCashflowActivity ? 'rgba(94, 32, 4, 0.06)' : 'rgba(94, 32, 4, 0.04)'}
+                  stroke={hasCashflowActivity ? 'rgba(94, 32, 4, 0.065)' : 'rgba(94, 32, 4, 0.045)'}
                   strokeDasharray="4 4"
                 />
                 {hasCashflowActivity && (
@@ -212,43 +279,46 @@ export const CashflowChart: React.FC = () => {
                     x={paddingLeft - 8}
                     y={y + 3}
                     textAnchor="end"
-                    fontSize="9"
+                    fontSize="9.5"
                     fontFamily="var(--font-family-number)"
                     fontWeight="500"
-                    fill="var(--text-tertiary)"
+                    fill="var(--text-light)"
                   >
-                    {formatGridLabel(level)}
+                    {formatAxisInr(level * 1000)}
                   </text>
                 )}
               </g>
             );
           })}
 
-          {hasCashflowActivity ? (
+          {/* Baseline axis */}
+          <line
+            x1={paddingLeft}
+            y1={baseY}
+            x2={width - paddingRight}
+            y2={baseY}
+            stroke={hasCashflowActivity ? 'rgba(94, 32, 4, 0.2)' : 'rgba(94, 32, 4, 0.14)'}
+            strokeWidth="1.25"
+            strokeDasharray={hasCashflowActivity ? undefined : '4 4'}
+          />
+
+          {hasCashflowActivity && chartMode === 'curves' && (
             <>
-              {/* Animated Shaded Area */}
               <path
-                key={`area-${activePeriod}`}
                 d={incomeArea}
                 fill="url(#appleIncomeGrad)"
                 className="chart-animated-area"
               />
-
-              {/* Animated Expense Curve (Deep Mahogany) */}
               <path
-                key={`expense-${activePeriod}`}
                 d={expenseLine}
                 fill="none"
                 stroke="#5e2004"
-                strokeWidth="2.5"
+                strokeWidth="2.4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className="chart-animated-stroke"
               />
-
-              {/* Animated Income Curve (Ligent Flame Orange) */}
               <path
-                key={`income-${activePeriod}`}
                 d={incomeLine}
                 fill="none"
                 stroke="#fd6702"
@@ -258,203 +328,175 @@ export const CashflowChart: React.FC = () => {
                 className="chart-animated-stroke"
               />
             </>
-          ) : (
-            <line
-              x1={paddingLeft}
-              y1={height - paddingY}
-              x2={width - paddingRight}
-              y2={height - paddingY}
-              stroke="rgba(94, 32, 4, 0.16)"
-              strokeWidth="1.5"
-              strokeDasharray="4 4"
-            />
           )}
 
-          {/* Magnetic Vertical Tracking Indicator & Glowing Halos */}
+          {hasCashflowActivity && chartMode === 'bars' && points.map((p, i) => {
+            const cx = getX(i);
+            const inH = p.income > 0 ? Math.max(6, (p.income / computedMaxY) * graphHeight) : 0;
+            const exH = p.expense > 0 ? Math.max(6, (p.expense / computedMaxY) * graphHeight) : 0;
+            return (
+              <g key={`bars-${p.day}`}>
+                {inH > 0 ? (
+                  <rect x={cx - barW - 2} y={baseY - inH} width={barW} height={inH} rx="5" fill="#fd6702" />
+                ) : (
+                  <rect x={cx - barW - 2} y={baseY - 4} width={barW} height={4} rx="2" fill="rgba(253, 103, 2, 0.16)" />
+                )}
+                {exH > 0 ? (
+                  <rect x={cx + 2} y={baseY - exH} width={barW} height={exH} rx="5" fill="#5e2004" />
+                ) : (
+                  <rect x={cx + 2} y={baseY - 4} width={barW} height={4} rx="2" fill="rgba(94, 32, 4, 0.12)" />
+                )}
+              </g>
+            );
+          })}
+
+          {/* Hover Crosshair & Highlight Dots */}
           {hasCashflowActivity && hoverIndex !== null && (
             <g>
-              {/* Vertical Guide Line */}
               <line
                 x1={getX(hoverIndex)}
-                y1={paddingY}
+                y1={paddingTop}
                 x2={getX(hoverIndex)}
-                y2={height - paddingY}
+                y2={baseY}
                 stroke="rgba(94, 32, 4, 0.22)"
                 strokeDasharray="3 3"
               />
-              {/* Income Magnetic Halo & Dot */}
-              <circle
-                cx={getX(hoverIndex)}
-                cy={getY(points[hoverIndex].income)}
-                r="9"
-                fill="rgba(253, 103, 2, 0.24)"
-                className="chart-halo-pulse"
-              />
-              <circle
-                cx={getX(hoverIndex)}
-                cy={getY(points[hoverIndex].income)}
-                r="4.5"
-                fill="#fd6702"
-                stroke="#ffffff"
-                strokeWidth="2"
-              />
-              {/* Expense Magnetic Halo & Dot */}
-              <circle
-                cx={getX(hoverIndex)}
-                cy={getY(points[hoverIndex].expense)}
-                r="9"
-                fill="rgba(94, 32, 4, 0.15)"
-              />
-              <circle
-                cx={getX(hoverIndex)}
-                cy={getY(points[hoverIndex].expense)}
-                r="4.5"
-                fill="#5e2004"
-                stroke="#ffffff"
-                strokeWidth="2"
-              />
+              {chartMode === 'curves' && (
+                <>
+                  <circle cx={getX(hoverIndex)} cy={getY(points[hoverIndex].income)} r="8.5" fill="rgba(253, 103, 2, 0.22)" className="chart-halo-pulse" />
+                  <circle cx={getX(hoverIndex)} cy={getY(points[hoverIndex].income)} r="4.5" fill="#fd6702" stroke="#ffffff" strokeWidth="2" />
+                  <circle cx={getX(hoverIndex)} cy={getY(points[hoverIndex].expense)} r="8.5" fill="rgba(94, 32, 4, 0.14)" />
+                  <circle cx={getX(hoverIndex)} cy={getY(points[hoverIndex].expense)} r="4.5" fill="#5e2004" stroke="#ffffff" strokeWidth="2" />
+                </>
+              )}
             </g>
           )}
 
-          {/* X Axis Time Labels (Days / Weeks / Quarters) */}
-          {points.map((p, i) => (
-            <text
-              key={`label-${p.day}`}
-              x={getX(i)}
-              y={height - 8}
-              textAnchor="middle"
-              fontSize="10"
-              fontFamily="var(--font-family-number)"
-              fontWeight={hoverIndex === i ? '700' : '500'}
-              fill={hoverIndex === i ? 'var(--text-primary)' : 'var(--text-tertiary)'}
-              style={{ cursor: 'pointer', transition: 'fill 0.15s ease' }}
-              onMouseEnter={() => setHoverIndex(i)}
-              onClick={() => setHoverIndex(i)}
-            >
-              {p.day}
-            </text>
-          ))}
-
-          {/* Full-Height Transparent Interactive Hover Columns */}
+          {/* X Axis Labels & Accessible Interactive Hit Targets */}
           {points.map((p, i) => {
-            const deltaX = graphWidth / (points.length - 1);
-            const xPos = i === 0 ? 0 : getX(i) - deltaX / 2;
-            const sliceWidth = i === 0 || i === points.length - 1 ? paddingLeft + deltaX / 2 : deltaX;
+            const x = getX(i);
+            const sliceWidth = chartMode === 'bars' ? barSlotW : graphWidth / Math.max(1, points.length - 1);
+            const xPos = chartMode === 'bars' ? paddingLeft + i * barSlotW : i === 0 ? 0 : x - sliceWidth / 2;
+            const hitW = chartMode === 'bars' ? sliceWidth : i === 0 || i === points.length - 1 ? paddingLeft + sliceWidth / 2 : sliceWidth;
+
             return (
-              <rect
-                key={`hit-${p.day}`}
-                x={xPos}
-                y={0}
-                width={sliceWidth}
-                height={height}
-                fill="transparent"
-                style={{ cursor: 'pointer' }}
+              <g
+                key={`slot-${p.day}`}
+                tabIndex={hasCashflowActivity ? 0 : -1}
+                role="img"
+                aria-label={`${p.day}: Money in ${formatSmartInr(p.income * 1000)}, Money out ${formatSmartInr(p.expense * 1000)}`}
                 onMouseEnter={() => setHoverIndex(i)}
+                onFocus={() => setHoverIndex(i)}
+                onBlur={() => setHoverIndex(null)}
+                onClick={() => setHoverIndex(i)}
                 onTouchStart={() => setHoverIndex(i)}
-              />
+                style={{ cursor: hasCashflowActivity ? 'pointer' : 'default', outline: 'none' }}
+              >
+                <rect x={xPos} y={0} width={hitW} height={height} fill="transparent" />
+                <text
+                  x={x}
+                  y={height - 10}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fontFamily="var(--font-family-number)"
+                  fontWeight={hoverIndex === i ? '700' : '500'}
+                  fill={hoverIndex === i ? 'var(--color-primary-dark)' : 'var(--text-tertiary)'}
+                >
+                  {p.day.split(' ')[0]}
+                </text>
+              </g>
             );
           })}
         </svg>
 
-        {/* Calm Empty Period Overlay when zero cashflow transactions exist */}
+        {/* Smart Empty State Overlay */}
         {!hasCashflowActivity && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: '14px 20px 34px 44px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              pointerEvents: 'none'
-            }}
-          >
-            <div
-              style={{
-                background: 'rgba(252, 248, 245, 0.94)',
-                border: '1px dashed rgba(94, 32, 4, 0.16)',
-                borderRadius: 'var(--radius-md)',
-                padding: '10px 16px',
-                textAlign: 'center',
-                maxWidth: '340px'
-              }}
-            >
-              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-primary-dark)' }}>
-                No inflows or expenses in this window
+          <div className="dash-empty-overlay">
+            <div className="dash-empty-pill">
+              <div>
+                <strong>No money movement in {activePeriod.toUpperCase()} window</strong>
+                <span>
+                  {fallbackPeriodWithData
+                    ? `There is real activity recorded in the ${fallbackPeriodWithData.toUpperCase()} view.`
+                    : 'Curves and bars fill automatically as customer bills are collected and supplier POs post.'}
+                </span>
               </div>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
-                Cashflow curves appear automatically as customer bills are collected and supplier POs post.
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                {fallbackPeriodWithData && (
+                  <button
+                    type="button"
+                    className="btn-secondary dash-empty-cta"
+                    onClick={() => setActivePeriod(fallbackPeriodWithData)}
+                  >
+                    See {fallbackPeriodWithData.toUpperCase()} View →
+                  </button>
+                )}
+                {!fallbackPeriodWithData && onQuickAction && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary dash-empty-cta"
+                      onClick={() => onQuickAction('invoices')}
+                    >
+                      Customer Bills
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost dash-inline-link"
+                      onClick={() => onQuickAction('sales')}
+                    >
+                      Open Sales →
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Floating Apple Porcelain Glassmorphism Tooltip */}
+        {/* Frosted Glass Tooltip */}
         {hasCashflowActivity && hoveredPoint && hoverIndex !== null && (
           <div
+            className="dash-floating-tooltip"
+            role="status"
+            aria-live="polite"
             style={{
-              position: 'absolute',
-              top: '8px',
-              left: `${(getX(hoverIndex) / width) * 100}%`,
+              insetInlineStart: `${(getX(hoverIndex) / width) * 100}%`,
               transform:
                 hoverIndex <= 1
-                  ? 'translateX(-12%)'
+                  ? 'translateX(-10%)'
                   : hoverIndex >= points.length - 2
-                  ? 'translateX(-88%)'
-                  : 'translateX(-50%)',
-              background: 'rgba(255, 255, 255, 0.98)',
-              border: '1px solid rgba(15, 23, 42, 0.1)',
-              borderRadius: 'var(--radius-sm)',
-              boxShadow: '0 8px 24px -4px rgba(15, 23, 42, 0.12)',
-              padding: '9px 13px',
-              pointerEvents: 'none',
-              zIndex: 10,
-              minWidth: '165px',
-              transition: 'transform 0.1s ease-out'
+                    ? 'translateX(-90%)'
+                    : 'translateX(-50%)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                {hoveredPoint.day}
-              </span>
-              <span style={{ 
-                fontFamily: 'var(--font-family-number)',
-                fontSize: '9.5px', 
-                fontWeight: 600, 
-                color: hoveredPoint.income >= hoveredPoint.expense ? '#059669' : '#e11d48',
-                background: hoveredPoint.income >= hoveredPoint.expense ? 'rgba(5, 150, 105, 0.08)' : 'rgba(225, 29, 72, 0.08)',
-                padding: '1.5px 6px',
-                borderRadius: '4px'
-              }}>
-                Net {hoveredPoint.income >= hoveredPoint.expense ? '+' : ''}₹{((hoveredPoint.income - hoveredPoint.expense) / 100).toFixed(2)}L
+            <div className="dash-tooltip-head">
+              <strong>{hoveredPoint.day}</strong>
+              <span
+                className="dash-tooltip-badge"
+                style={{
+                  color: hoveredPoint.income >= hoveredPoint.expense ? '#047857' : '#b91c1c',
+                  background: hoveredPoint.income >= hoveredPoint.expense ? 'rgba(5, 150, 105, 0.1)' : 'rgba(220, 38, 38, 0.1)',
+                }}
+              >
+                Net {hoveredPoint.income >= hoveredPoint.expense ? '+' : ''}
+                {formatSmartInr((hoveredPoint.income - hoveredPoint.expense) * 1000)}
               </span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#fd6702' }} />
-                  Income:
-                </span>
-                <span style={{ fontWeight: 600, color: '#c2410c', fontFamily: 'var(--font-family-number)' }}>
-                  ₹{(hoveredPoint.income / 100).toFixed(2)} Lakh
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#5e2004' }} />
-                  Expense:
-                </span>
-                <span style={{ fontWeight: 600, color: '#5e2004', fontFamily: 'var(--font-family-number)' }}>
-                  ₹{(hoveredPoint.expense / 100).toFixed(2)} Lakh
-                </span>
-              </div>
+            <div className="dash-tooltip-row">
+              <span><i style={{ background: '#fd6702' }} /> Income</span>
+              <strong style={{ color: '#c2410c' }}>{formatSmartInr(hoveredPoint.income * 1000)}</strong>
             </div>
-            <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '5px', borderTop: '1px solid #f1f5f9', paddingTop: '4px', lineHeight: 1.35 }}>
-              {hoveredPoint.note}
+            <div className="dash-tooltip-row">
+              <span><i style={{ background: '#5e2004' }} /> Expense</span>
+              <strong style={{ color: '#5e2004' }}>{formatSmartInr(hoveredPoint.expense * 1000)}</strong>
             </div>
+            {hoveredPoint.note && (
+              <div className="dash-tooltip-note">{hoveredPoint.note}</div>
+            )}
           </div>
         )}
       </div>
     </article>
   );
-};
-
+});

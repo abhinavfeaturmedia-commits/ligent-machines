@@ -1,9 +1,10 @@
 import React from 'react';
-import { Download, Eye, Plus, X } from 'lucide-react';
+import { Download, Eye, FolderOpen, Plus, X } from 'lucide-react';
 import { EngineeringDocument } from '../../types';
 import { AttachedFileMeta, detectFileType } from '../FileAttachmentPicker';
 import { FileUploadDropzone } from '../FileUploadDropzone';
 import { FilePreviewData } from '../FilePreviewModal';
+import { formatShortDate } from './helpers';
 
 export interface DocumentsTabProps {
   projectCode: string;
@@ -44,7 +45,10 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({
     <div className="pdm-stack">
       <div className="pdm-section-head">
         <div>
-          <h2 className="pdm-section-title">Engineering Vault &amp; Certifications ({documents.length})</h2>
+          <h2 className="pdm-section-title">
+            <FolderOpen size={16} color="#c2410c" aria-hidden="true" />
+            <span>Engineering Vault &amp; Certifications ({documents.length})</span>
+          </h2>
           <p className="pdm-section-sub">
             CAD drawings (.dwg), Mill Test Certificates (EN 10204 3.1), NDT radiography, and FAT certificates
           </p>
@@ -97,8 +101,8 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({
             title="Drag & drop CAD drawing, test certificate or inspection report here"
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '12px' }}>
-            <div className="form-group">
+          <div className="pdm-form-grid">
+            <div className="form-group" style={{ gridColumn: '1 / -1' }}>
               <label htmlFor="pdm-doc-title" className="form-label">
                 Document Title *
               </label>
@@ -166,8 +170,9 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({
       )}
 
       {documents.length === 0 ? (
-        <div className="pdm-empty">
-          No documents attached yet. Click &ldquo;Attach Document&rdquo; above to upload CAD drawings, MTCs, or FAT reports.
+        <div className="pdm-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+          <FolderOpen size={20} color="#c2410c" aria-hidden="true" />
+          <span>No documents attached yet. Click <strong>Attach Document</strong> above to upload CAD drawings, MTCs, or FAT reports.</span>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '12px' }}>
@@ -207,8 +212,8 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({
                 </div>
               </div>
 
-              <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(15, 23, 42, 0.06)' }}>
-                <span>Uploaded {doc.date}</span>
+              <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(94, 32, 4, 0.08)' }}>
+                <span>Uploaded {formatShortDate(doc.date, true)}</span>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
                     type="button"

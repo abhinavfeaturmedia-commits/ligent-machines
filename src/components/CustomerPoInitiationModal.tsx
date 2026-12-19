@@ -337,8 +337,6 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
     e.preventDefault();
     setSubmitAttempted(true);
     const errs: string[] = [];
-    if (!poFile)
-      errs.push('Uploading or attaching the confirmed Customer Purchase Order (PO) document is mandatory.');
     if (!poNumber.trim()) errs.push('Confirmed Customer PO Number is required.');
     if (!projectName.trim()) errs.push('Project Title is required.');
     if (poItems.filter((it) => it.description.trim()).length === 0) {
@@ -506,7 +504,7 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
                     <AiStatusBadge aiStatus={aiStatus} tone="porcelain" />
                   </div>
                   <p className="po-header-subtitle">
-                    For <strong>{quotation.customerName}</strong> — attach the customer&apos;s PO, check schedule &amp; terms, and verify line items to launch the project.
+                    For <strong>{quotation.customerName}</strong> — optionally attach the customer&apos;s PO to auto-fill, or enter details manually below to launch the project.
                   </p>
                 </div>
               </div>
@@ -540,14 +538,14 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
             </div>
 
             <div className="po-step-bar" aria-label="Order setup progress">
-              <span className={`po-step-chip ${poFile ? 'is-done' : 'is-active'}`}>
+              <span className={`po-step-chip ${poFile ? 'is-done' : ''}`}>
                 <span className="po-step-dot">{poFile ? '✓' : '1'}</span>
-                <span>Attach Customer PO *</span>
+                <span>Customer PO (Optional)</span>
               </span>
               <span className="po-step-connector" aria-hidden="true" />
               <span
                 className={`po-step-chip ${
-                  poNumber.trim() && projectName.trim() ? 'is-done' : poFile ? 'is-active' : ''
+                  poNumber.trim() && projectName.trim() ? 'is-done' : 'is-active'
                 }`}
               >
                 <span className="po-step-dot">{poNumber.trim() && projectName.trim() ? '✓' : '2'}</span>
@@ -572,11 +570,27 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
                   <div className="po-section-title-group">
                     <span className="po-section-num" aria-hidden="true">1</span>
                     <h3 id="po-sec-intake" className="po-section-title">
-                      Customer Purchase Order Document <span className="po-required-star" aria-hidden="true">*</span>
+                      Customer Purchase Order Document{' '}
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          color: '#785542',
+                          background: '#faf6f3',
+                          border: '1px solid rgba(94, 32, 4, 0.12)',
+                          borderRadius: '9999px',
+                          padding: '1px 8px',
+                          marginLeft: '4px',
+                        }}
+                      >
+                        Optional
+                      </span>
                     </h3>
                   </div>
                   <span className="po-section-hint">
-                    {poFile ? 'PO attached — fields below can still be edited anytime' : 'Upload PDF/Excel/Image or paste email text to auto-fill'}
+                    {poFile
+                      ? 'PO attached — fields below can still be edited anytime'
+                      : 'Optional: upload PDF/Excel/Image or paste text to auto-fill, or type details manually below'}
                   </span>
                 </div>
 
@@ -1203,11 +1217,11 @@ export const CustomerPoInitiationModal: React.FC<CustomerPoInitiationModalProps>
 
             <div className="po-footer-bar">
               <div className="po-footer-status" role="status" aria-live="polite">
-                {!poFile
-                  ? 'Attach a Customer PO document above before starting.'
-                  : !poNumber.trim() || !projectName.trim() || targetBudget <= 0
-                    ? 'Fill all required * boxes to confirm the order.'
-                    : 'Ready to lock PO baseline and create Project ID.'}
+                {!poNumber.trim() || !projectName.trim() || targetBudget <= 0
+                  ? 'Fill all required * boxes to confirm the order (PO file is optional).'
+                  : poFile
+                    ? 'Ready to lock PO baseline and create Project ID.'
+                    : 'Manual entry ready — click Confirm to create Project ID without uploading a file.'}
               </div>
               <div className="po-footer-actions">
                 <button type="button" className="btn-secondary" onClick={onClose}>

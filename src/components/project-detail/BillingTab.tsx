@@ -10,7 +10,7 @@ import {
   Receipt
 } from 'lucide-react';
 import { CustomerInvoice, Project, ProjectStage } from '../../types';
-import { formatLakhs } from './helpers';
+import { formatInr, formatLakhs, formatShortDate } from './helpers';
 
 export interface BillingTabProps {
   liveProject: Project;
@@ -66,7 +66,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
       <div className="pdm-section-head">
         <div>
           <h2 className="pdm-section-title">
-            <Receipt size={16} color="#059669" aria-hidden="true" />
+            <Receipt size={16} color="#c2410c" aria-hidden="true" />
             <span>Billing &amp; Receivables ({invoices.length})</span>
           </h2>
           <p className="pdm-section-sub">
@@ -132,11 +132,11 @@ export const BillingTab: React.FC<BillingTabProps> = ({
             <span className="eyebrow-pill" style={{ color: '#065f46' }}>Unbilled Balance</span>
             {canCreateInvoices && (
               <button type="button" className="pdm-inline-link" onClick={onOpenRemainingBalanceInvoice}>
-                + Bill
+                Bill Balance
               </button>
             )}
           </div>
-          <strong className="pdm-kpi-val" style={{ color: '#059669' }}>
+          <strong className="pdm-kpi-val" style={{ color: '#15803d' }}>
             {formatLakhs(remainingUninvoicedBalance, 2)}
           </strong>
           <span className="pdm-kpi-foot">Of {formatLakhs(contractPoValue, 2)} PO value</span>
@@ -171,8 +171,8 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                 key={st.id || idx}
                 className="pdm-kpi-card"
                 style={{
-                  background: isBilled ? '#f0fdf4' : '#fafbfc',
-                  borderColor: isBilled ? 'rgba(16, 185, 129, 0.3)' : undefined,
+                  background: isBilled ? '#f6fef9' : 'var(--bg-card-subtle)',
+                  borderColor: isBilled ? 'rgba(21, 128, 61, 0.25)' : undefined,
                   justifyContent: 'space-between'
                 }}
               >
@@ -189,7 +189,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                 </div>
 
                 {isBilled && matchedInvoice ? (
-                  <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(16, 185, 129, 0.2)' }}>
+                  <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(21, 128, 61, 0.18)' }}>
                     <span className="num-val" style={{ fontWeight: 600, color: '#166534' }}>
                       {formatLakhs(matchedInvoice.totalAmount, 2)}
                     </span>
@@ -202,17 +202,17 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(15, 23, 42, 0.06)' }}>
-                    <span>{st.budgetAllocated ? formatLakhs(st.budgetAllocated, 1) : 'Unbilled'}</span>
+                  <div className="pdm-kpi-foot" style={{ paddingTop: '8px', borderTop: '1px solid rgba(94, 32, 4, 0.08)' }}>
+                    <span>{st.budgetAllocated ? formatLakhs(st.budgetAllocated, 2) : 'Unbilled'}</span>
                     {canCreateInvoices && (
                       <button
                         type="button"
                         className={isPassed ? 'btn-lime pdm-btn-compact' : 'btn-secondary pdm-btn-compact'}
-                        style={{ padding: '3px 8px', fontSize: '11px' }}
+                        style={{ padding: '3px 9px', fontSize: '11px' }}
                         onClick={() => onOpenCreateInvoice(st)}
                       >
                         <Plus size={10} aria-hidden="true" />
-                        <span>Bill</span>
+                        <span>Bill Stage</span>
                       </button>
                     )}
                   </div>
@@ -224,16 +224,16 @@ export const BillingTab: React.FC<BillingTabProps> = ({
       </section>
 
       {/* Issued Tax Invoices Table */}
-      <div className="apple-table-card">
-        <div className="apple-table-header">
-          <div className="apple-table-title">
-            <Receipt size={15} color="#059669" aria-hidden="true" />
+      <section className="pdm-section" aria-label="Issued Tax Invoices">
+        <div className="pdm-section-head">
+          <h3 className="pdm-section-title" style={{ margin: 0 }}>
+            <Receipt size={15} color="#c2410c" aria-hidden="true" />
             <span>Issued Tax Invoices ({invoices.length})</span>
-          </div>
+          </h3>
         </div>
 
         {invoices.length === 0 ? (
-          <div style={{ padding: '32px 20px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12.5px' }}>
+          <div className="pdm-empty">
             <p style={{ margin: '0 0 12px' }}>No tax invoices generated for this project yet.</p>
             {canCreateInvoices && (
               <button
@@ -247,18 +247,18 @@ export const BillingTab: React.FC<BillingTabProps> = ({
             )}
           </div>
         ) : (
-          <div className="table-container" style={{ border: 'none', borderRadius: 0 }}>
+          <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Issued tax invoices table">
             <table className="modern-table">
               <thead>
                 <tr>
-                  <th>Invoice</th>
-                  <th>Milestone / Scope</th>
-                  <th style={{ textAlign: 'right' }}>Base</th>
-                  <th style={{ textAlign: 'right' }}>GST</th>
-                  <th style={{ textAlign: 'right' }}>Total</th>
-                  <th>Due</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Share &amp; Export</th>
+                  <th scope="col">Invoice</th>
+                  <th scope="col">Milestone / Scope</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Base</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>GST</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Total</th>
+                  <th scope="col">Due</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Share &amp; Export</th>
                 </tr>
               </thead>
               <tbody>
@@ -269,10 +269,10 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                       <div className="cell-highlight">{inv.milestoneTitle}</div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{inv.customerName}</div>
                     </td>
-                    <td className="cell-amount">₹{inv.amount.toLocaleString('en-IN')}</td>
-                    <td className="cell-amount">₹{inv.taxAmount.toLocaleString('en-IN')}</td>
-                    <td className="cell-amount">₹{inv.totalAmount.toLocaleString('en-IN')}</td>
-                    <td>{inv.dueDate}</td>
+                    <td className="cell-amount tabular-nums">{formatInr(inv.amount)}</td>
+                    <td className="cell-amount tabular-nums">{formatInr(inv.taxAmount)}</td>
+                    <td className="cell-amount tabular-nums">{formatInr(inv.totalAmount)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatShortDate(inv.dueDate, true)}</td>
                     <td>
                       <span
                         className={`status-pill ${
@@ -336,7 +336,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
             </table>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

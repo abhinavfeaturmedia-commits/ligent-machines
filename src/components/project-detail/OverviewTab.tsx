@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -35,7 +35,7 @@ import {
   TaskProofAttachment,
   UserProfile
 } from '../../types';
-import { formatLakhs, getTaskHealth } from './helpers';
+import { formatLakhs, formatShortDate, formatShortPerson, getTaskHealth } from './helpers';
 import { CrmDatePicker } from '../ui/CrmDatePicker';
 import { CrmPopover } from '../ui/CrmPopover';
 import { anchorTriggerStyle, buildSafeAnchorName } from '../../utils/popoverPosition';
@@ -74,10 +74,10 @@ const TaskAssigneePopoverPicker: React.FC<{
           color: isOpen ? 'var(--color-pill-mint-text)' : 'var(--text-main)'
         }}
       >
-        <span style={{ maxWidth: '108px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span style={{ maxWidth: '124px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {taskAssignees.length === 1
-            ? taskAssignees[0].split(' ')[0]
-            : `${taskAssignees[0].split(' ')[0]} +${taskAssignees.length - 1}`}
+            ? formatShortPerson(taskAssignees[0])
+            : `${formatShortPerson(taskAssignees[0])} +${taskAssignees.length - 1}`}
         </span>
         <ChevronDown
           size={11}
@@ -270,6 +270,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 }) => {
   const currentSelectedStage = projectStages[selectedStageIdx] || projectStages[0];
   const isStageWiseBudget = liveProject.budgetingMode === 'Stage-Wise';
+  const [isTaskComposerOpen, setIsTaskComposerOpen] = useState(false);
+  const completedStagesCount = projectStages.filter(s => s.status === 'Completed').length;
 
   return (
     <div className="pdm-stack">
@@ -279,7 +281,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <article className="pdm-kpi-card">
           <div className="pdm-kpi-head">
             <span className="pdm-kpi-title">Work Progress</span>
-            <span className="status-pill neutral">Due {liveProject.targetDate}</span>
+            <span className="status-pill neutral">Due {formatShortDate(liveProject.targetDate, true)}</span>
           </div>
           <div className="pdm-kpi-main">
             <span className="pdm-kpi-val">{liveProject.progressPercent}%</span>
@@ -292,6 +294,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               className="progress-fill green"
               style={{ width: `${Math.min(liveProject.progressPercent, 100)}%` }}
             />
+          </div>
+          <div className="pdm-kpi-foot">
+            <span>{completedStagesCount} of {projectStages.length} stages completed</span>
+            <strong className="num-val" style={{ color: 'var(--text-secondary)' }}>
+              {liveProject.status}
+            </strong>
           </div>
         </article>
 
@@ -358,7 +366,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   setIsEditingBlocker(true);
                 }}
               >
-                {liveProject.mainBlocker ? 'Edit' : '+ Report'}
+                {liveProject.mainBlocker ? 'Edit' : 'Report Blocker'}
               </button>
             )}
           </div>
@@ -557,8 +565,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     </span>
                   </div>
                   {isSelected && (
-                    <span className="status-pill info" style={{ padding: '1px 6px', fontSize: '10px' }}>
-                      Open
+                    <span className="status-pill info" style={{ padding: '1px 7px', fontSize: '10px' }}>
+                      Viewing
                     </span>
                   )}
                 </div>
@@ -691,33 +699,47 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </div>
 
                 <div className="pdm-actions-row">
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    <span className="num-val">{completedStageTasks}/{totalStageTasks}</span> done ({stageProgressPct}%)
+                  <span className="status-pill neutral num-val">
+                    {completedStageTasks}/{totalStageTasks} done ({stageProgressPct}%)
                   </span>
 
                   {projectStages.length > 1 && (
-                    <>
+                    <div
+                      role="group"
+                      aria-label="Reorder stage position"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '2px',
+                        padding: '2px',
+                        borderRadius: '8px',
+                        background: '#ffffff',
+                        border: '1px solid rgba(94, 32, 4, 0.1)'
+                      }}
+                    >
                       <button
                         type="button"
                         className="pdm-icon-btn"
+                        style={{ border: 'none', width: '24px', height: '24px' }}
                         onClick={() => onMoveStage(currentSelectedStage.id, 'up')}
                         disabled={selectedStageIdx === 0}
-                        aria-label="Move stage earlier"
-                        title="Move stage earlier"
+                        aria-label="Move stage earlier in roadmap"
+                        title="Move stage earlier in roadmap"
                       >
                         <ArrowUp size={12} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         className="pdm-icon-btn"
+                        style={{ border: 'none', width: '24px', height: '24px' }}
                         onClick={() => onMoveStage(currentSelectedStage.id, 'down')}
                         disabled={selectedStageIdx === projectStages.length - 1}
-                        aria-label="Move stage later"
-                        title="Move stage later"
+                        aria-label="Move stage later in roadmap"
+                        title="Move stage later in roadmap"
                       >
                         <ArrowDown size={12} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true" />
                       </button>
-                    </>
+                    </div>
                   )}
 
                   <button
@@ -747,7 +769,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               <div className="pdm-section" style={{ padding: '12px 14px', gap: '10px' }}>
                 <div className="pdm-section-head">
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Coins size={14} color="#059669" aria-hidden="true" />
+                    <Coins size={14} color="#c2410c" aria-hidden="true" />
                     <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
                       Stage Cost Summary
                     </span>
@@ -757,11 +779,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   </div>
                   <button
                     type="button"
-                    className="btn-primary pdm-btn-compact"
+                    className="btn-secondary pdm-btn-compact"
                     onClick={onOpenSiteExpense}
                   >
                     <Receipt size={12} aria-hidden="true" />
-                    <span>+ Log Expense</span>
+                    <span>Log Expense</span>
                   </button>
                 </div>
 
@@ -942,14 +964,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       return assignees.includes(tm);
                     }).length;
 
+                    if (count === 0 && !isSelected) return null;
+
                     return (
                       <button
                         key={tm}
                         type="button"
+                        title={tm}
                         className={`apple-filter-pill ${isSelected ? 'active' : ''}`}
                         onClick={() => setTaskAssigneeFilter(isSelected ? 'all' : tm)}
                       >
-                        {tm.split(' ')[0]} ({count})
+                        {formatShortPerson(tm)} ({count})
                       </button>
                     );
                   })}
@@ -980,7 +1005,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     <div key={groupName} className="pdm-task-group">
                       <div className="pdm-task-group-head">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                          <ListTodo size={14} color="#059669" aria-hidden="true" />
+                          <ListTodo size={14} color="#c2410c" aria-hidden="true" />
                           <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
                             {groupName}
                           </span>
@@ -1063,8 +1088,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                                       <span className="num-val" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                         <Calendar size={10} aria-hidden="true" />
                                         <span>
-                                          {task.startDate ? task.startDate.slice(5) : 'Start'} →{' '}
-                                          {task.dueDate ? task.dueDate.slice(5) : 'Due'}
+                                          {task.startDate ? formatShortDate(task.startDate) : 'Start'} →{' '}
+                                          {task.dueDate ? formatShortDate(task.dueDate) : 'Due'}
                                         </span>
                                       </span>
 
@@ -1140,15 +1165,43 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 })}
               </div>
 
-              {/* Collapsible Add Task Composer */}
-              <details className="apple-disclosure">
-                <summary>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-                    <Plus size={14} color="#059669" aria-hidden="true" />
+              {/* Inline Add Task Composer (clean toggle button, distinct from bottom disclosures) */}
+              {!isTaskComposerOpen ? (
+                <button
+                  type="button"
+                  className="pdm-composer-trigger"
+                  onClick={() => setIsTaskComposerOpen(true)}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <Plus size={14} color="#c2410c" aria-hidden="true" />
                     <span>Add Task to Stage 0{selectedStageIdx + 1}</span>
                   </span>
-                </summary>
-                <form onSubmit={e => onAddNewTask(e, currentSelectedStage.id)} className="apple-disclosure-body">
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                    New checklist item
+                  </span>
+                </button>
+              ) : (
+                <form
+                  onSubmit={e => {
+                    onAddNewTask(e, currentSelectedStage.id);
+                    setIsTaskComposerOpen(false);
+                  }}
+                  className="pdm-composer-card"
+                >
+                  <div className="pdm-section-head">
+                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-primary-dark)', display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                      <Plus size={14} color="#c2410c" aria-hidden="true" />
+                      <span>New Task in Stage 0{selectedStageIdx + 1}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost pdm-btn-compact"
+                      onClick={() => setIsTaskComposerOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
                   <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px' }}>
                     <div className="form-group">
                       <label htmlFor="pdm-new-task-title" className="form-label">
@@ -1280,7 +1333,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         type="checkbox"
                         checked={newTaskProofRequired}
                         onChange={e => setNewTaskProofRequired(e.target.checked)}
-                        style={{ accentColor: '#059669' }}
                       />
                       <span>Require proof</span>
                     </label>
@@ -1291,7 +1343,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     </button>
                   </div>
                 </form>
-              </details>
+              )}
             </div>
           );
         })()}

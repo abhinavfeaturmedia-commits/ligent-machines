@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Clock, FileCheck, Upload } from 'lucide-react';
+import { CheckCircle2, Clock, FileCheck, Upload, X } from 'lucide-react';
 import { NativeModalDialog } from './NativeModalDialog';
 import { FileUploadDropzone } from '../FileUploadDropzone';
 import { AttachedFileMeta } from '../FileAttachmentPicker';
 import { Project, ProjectTask, TaskProofAttachment } from '../../types';
 import { industrialStore } from '../../services/store';
+import { formatShortDate } from './helpers';
 
 interface DailyProgressModalProps {
   open: boolean;
@@ -88,29 +89,44 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       open={open}
       onClose={onClose}
       ariaLabelledBy="daily-prog-title"
-      style={{ maxWidth: '680px', width: '94vw', padding: 0 }}
+      className="pdm-subdialog"
+      style={{ '--pdm-sub-width': '680px' } as React.CSSProperties}
     >
-      <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
-        <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
+      <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+        <div className="modal-header">
           <div>
             <h2 id="daily-prog-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
               Log Daily Task Progress — {task.title}
             </h2>
-            <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
-              {project.code} · Owner: {task.owner} · Due: {task.dueDate}. Marking Completed turns task <strong>Green</strong> & updates Gantt + Dashboards.
+            <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
+              {project.code} · Owner: {task.owner} · Due: {formatShortDate(task.dueDate, true)}. Marking Completed syncs all project dashboards &amp; Gantt.
             </p>
           </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close progress modal">✕</button>
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close progress modal">
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
 
-        <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {error && (
-            <div role="status" aria-live="polite" style={{ padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', color: '#991b1b', fontSize: '12px' }}>
+            <div
+              role="alert"
+              aria-live="assertive"
+              style={{
+                padding: '9px 12px',
+                borderRadius: 'var(--radius-sm)',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#991b1b',
+                fontSize: '12px',
+                fontWeight: 600,
+              }}
+            >
               {error}
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <div className="pdm-two-col">
             <div>
               <label htmlFor="dp-status" className="form-label">Task Status *</label>
               <select
@@ -127,7 +143,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 <option value="In Progress">In Progress</option>
                 <option value="Under Review">Under Review</option>
                 <option value="Blocked">Blocked / Delayed</option>
-                <option value="Completed">Completed (Auto-Green Sync)</option>
+                <option value="Completed">Completed (100% Sync)</option>
               </select>
             </div>
 
@@ -138,6 +154,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               <input
                 id="dp-pct"
                 type="range"
+                className="apple-slider"
                 min={0}
                 max={100}
                 step={5}
@@ -148,7 +165,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   if (pct === 100) setStatus('Completed');
                   else if (status === 'Completed') setStatus('In Progress');
                 }}
-                style={{ width: '100%', accentColor: '#059669' }}
+                style={{ width: '100%', accentColor: '#c2410c', marginTop: '8px' }}
               />
             </div>
           </div>
@@ -185,7 +202,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
           <div>
             <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Upload size={13} color="#059669" />
+              <Upload size={13} color="#c2410c" aria-hidden="true" />
               <span>Supporting Photo / Inspection Document (Auto-archived in Vault)</span>
             </label>
             <FileUploadDropzone
@@ -197,28 +214,32 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
           </div>
 
           {task.dailyLogs && task.dailyLogs.length > 0 && (
-            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
+            <div style={{ borderTop: '1px solid rgba(94, 32, 4, 0.09)', paddingTop: '12px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-primary-dark)', marginBottom: '6px' }}>
                 Recent Daily Logs ({task.dailyLogs.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
                 {task.dailyLogs.map(log => (
-                  <div key={log.id} style={{ padding: '8px 10px', borderRadius: '8px', background: log.status === 'Completed' ? '#ecfdf5' : '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11.5px' }}>
+                  <div
+                    key={log.id}
+                    className={`pdm-mini-stat ${log.status === 'Completed' ? 'is-good' : ''}`}
+                    style={{ padding: '8px 10px', fontSize: '11.5px' }}
+                  >
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                      <span>{log.date} · {log.updatedBy}</span>
-                      <span style={{ color: log.status === 'Completed' ? '#059669' : '#0369a1' }}>
+                      <span>{formatShortDate(log.date, true)} · {log.updatedBy}</span>
+                      <span style={{ color: log.status === 'Completed' ? '#15803d' : '#0369a1' }}>
                         {log.status} ({log.progressPercent}%)
                       </span>
                     </div>
-                    <div style={{ color: '#334155', marginTop: '2px' }}>{log.workCompleted}</div>
+                    <div style={{ color: 'var(--text-secondary)', marginTop: '2px' }}>{log.workCompleted}</div>
                     {log.delayReason && (
                       <div style={{ color: '#b45309', fontSize: '10.5px', marginTop: '2px' }}>
                         Delay ({log.delayDays || 0}d): {log.delayReason}
                       </div>
                     )}
                     {log.documents && log.documents.length > 0 && (
-                      <div style={{ color: '#059669', fontSize: '10.5px', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <FileCheck size={11} /> {log.documents.map(d => d.name).join(', ')}
+                      <div style={{ color: '#15803d', fontSize: '10.5px', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <FileCheck size={11} aria-hidden="true" /> {log.documents.map(d => d.name).join(', ')}
                       </div>
                     )}
                   </div>
@@ -228,9 +249,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
           )}
         </div>
 
-        <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between' }}>
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="submit"
               className="btn-secondary"
@@ -239,12 +260,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 setProgressPercent(100);
                 if (!workCompleted.trim()) setWorkCompleted('Task verified and marked Completed.');
               }}
-              style={{ color: '#065f46', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+              style={{ color: '#166534', borderColor: 'rgba(21, 128, 61, 0.3)', background: '#f0fdf4' }}
             >
-              <CheckCircle2 size={14} /> Complete & Sync Green
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>Complete &amp; Sync</span>
             </button>
             <button type="submit" className="btn-lime">
-              <Clock size={14} /> Save Progress Update
+              <Clock size={14} aria-hidden="true" />
+              <span>Save Progress Update</span>
             </button>
           </div>
         </div>

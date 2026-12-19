@@ -4,7 +4,9 @@ import {
   Boxes,
   Building2,
   Check,
+  CheckCircle2,
   ClipboardCheck,
+  FileCheck2,
   Layers,
   MessageSquare,
   Paperclip,
@@ -66,6 +68,64 @@ interface ProjectDetailModalProps {
 }
 
 type ModalTabId = 'overview' | 'work' | 'materials' | 'files' | 'incentive' | 'billing';
+
+interface SubViewOption<T extends string> {
+  id: T;
+  label: string;
+  count?: number;
+}
+
+function SubViewSwitcher<T extends string>({
+  label,
+  options,
+  value,
+  onChange
+}: {
+  label: string;
+  options: SubViewOption<T>[];
+  value: T;
+  onChange: (next: T) => void;
+}) {
+  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % options.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + options.length) % options.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = options.length - 1;
+    else return;
+    e.preventDefault();
+    onChange(options[nextIdx].id);
+  };
+
+  return (
+    <div className="pdm-subtabs-bar">
+      <div className="apple-segmented-group" role="tablist" aria-label={label}>
+        {options.map((opt, idx) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              className={`apple-segmented-btn ${active ? 'active' : ''}`}
+              onClick={() => onChange(opt.id)}
+              onKeyDown={e => handleKeyDown(e, idx)}
+            >
+              <span>{opt.label}</span>
+              {typeof opt.count === 'number' && (
+                <span className="pdm-tab-count" style={{ marginLeft: '2px' }}>
+                  {opt.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   project,
@@ -1583,28 +1643,39 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
             <span>
               Client: <strong>{liveProject.customerName}</strong>
             </span>
+            <span className="pdm-subtitle-sep" aria-hidden="true" />
             <span>
               Order: <strong>{liveProject.poNumber}</strong>
             </span>
+            <span className="pdm-subtitle-sep" aria-hidden="true" />
             <span>
               Lead: <strong>{liveProject.owner}</strong>
             </span>
           </div>
         </div>
 
-        <div className="pdm-close-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="pdm-close-group">
           {(isDirector || currentRole === 'Project Manager' || currentRole === 'Finance Lead') && (
             <button
               type="button"
               className="btn-secondary pdm-btn-compact"
               onClick={() => setIsClosureReportOpen(true)}
-              style={{ fontSize: '11.5px', padding: '5px 10px', borderColor: '#a7f3d0', background: '#ecfdf5', color: '#065f46' }}
+              style={
+                liveProject.status === 'Closed'
+                  ? { borderColor: '#a7f3d0', background: '#ecfdf5', color: '#065f46' }
+                  : undefined
+              }
               title="View Project Closure Report & Formally Close Project"
             >
-              {liveProject.status === 'Closed' ? 'Closure Report ✓' : 'Closure / Report'}
+              {liveProject.status === 'Closed' ? (
+                <CheckCircle2 size={13} color="#059669" aria-hidden="true" />
+              ) : (
+                <FileCheck2 size={13} color="#c2410c" aria-hidden="true" />
+              )}
+              <span>{liveProject.status === 'Closed' ? 'Closure Report' : 'Closure & Report'}</span>
             </button>
           )}
-          <kbd className="pdm-kbd">ESC</kbd>
+          <kbd className="pdm-kbd" aria-hidden="true">ESC</kbd>
           <button
             type="button"
             className="modal-close-btn"
@@ -1776,27 +1847,16 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         )}
 
         {normalizedTab === 'files' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div className="role-underline-tabs" role="tablist" aria-label="Photos and files switch">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filesSubView === 'notes'}
-                className="role-underline-tab"
-                onClick={() => setFilesSubView('notes')}
-              >
-                Site Notes &amp; Photos ({notes.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filesSubView === 'documents'}
-                className="role-underline-tab"
-                onClick={() => setFilesSubView('documents')}
-              >
-                Drawings &amp; Files ({documents.length})
-              </button>
-            </div>
+          <div className="pdm-stack">
+            <SubViewSwitcher
+              label="Photos and files switch"
+              value={filesSubView}
+              onChange={setFilesSubView}
+              options={[
+                { id: 'notes', label: 'Site Notes & Photos', count: notes.length },
+                { id: 'documents', label: 'Drawings & Files', count: documents.length }
+              ]}
+            />
             {filesSubView === 'notes' ? (
               <NotesTab
                 notes={notes}
@@ -1833,28 +1893,17 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         )}
 
         {normalizedTab === 'materials' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="pdm-stack">
             {currentRole !== 'Shop Supervisor' && (
-              <div className="role-underline-tabs" role="tablist" aria-label="Materials and purchase requests">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={materialsPanelView === 'stock'}
-                  className="role-underline-tab"
-                  onClick={() => setMaterialsPanelView('stock')}
-                >
-                  Warehouse Stock &amp; Supplier Orders ({purchaseOrders.length + stockMovements.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={materialsPanelView === 'iprs'}
-                  className="role-underline-tab"
-                  onClick={() => setMaterialsPanelView('iprs')}
-                >
-                  Material &amp; Purchase Requests ({projectIprsCount})
-                </button>
-              </div>
+              <SubViewSwitcher
+                label="Materials and purchase requests"
+                value={materialsPanelView}
+                onChange={setMaterialsPanelView}
+                options={[
+                  { id: 'stock', label: 'Warehouse Stock & Supplier Orders', count: purchaseOrders.length + stockMovements.length },
+                  { id: 'iprs', label: 'Material & Purchase Requests', count: projectIprsCount }
+                ]}
+              />
             )}
             {(currentRole === 'Shop Supervisor' || materialsPanelView === 'stock') ? (
               <MaterialsTab
@@ -1957,28 +2006,17 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
         )}
 
         {normalizedTab === 'work' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="pdm-stack">
             {currentRole !== 'Shop Supervisor' && (
-              <div className="role-underline-tabs" role="tablist" aria-label="Tasks and planning switch">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={workSubView === 'checklist'}
-                  className="role-underline-tab"
-                  onClick={() => setWorkSubView('checklist')}
-                >
-                  Stage Checklist ({checklistItems.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={workSubView === 'planning'}
-                  className="role-underline-tab"
-                  onClick={() => setWorkSubView('planning')}
-                >
-                  Plan &amp; Timeline ({(liveProject.planTasks || []).length})
-                </button>
-              </div>
+              <SubViewSwitcher
+                label="Tasks and planning switch"
+                value={workSubView}
+                onChange={setWorkSubView}
+                options={[
+                  { id: 'checklist', label: 'Stage Checklist', count: checklistItems.length },
+                  { id: 'planning', label: 'Plan & Timeline', count: (liveProject.planTasks || []).length }
+                ]}
+              />
             )}
             {(currentRole === 'Shop Supervisor' || workSubView === 'checklist') ? (
               <ChecklistTab liveProject={liveProject} onRefresh={refreshData} />
@@ -1995,8 +2033,14 @@ const ProjectDetailModalInner: React.FC<InnerProps> = ({
 
       {/* 4. Quiet Modal Footer */}
       <footer className="pdm-footer">
-        <span>
-          Record <strong>{liveProject.code}</strong> · Automatically synced with industrial store
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+          <span
+            aria-hidden="true"
+            style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#15803d', flexShrink: 0 }}
+          />
+          <span>
+            Record <strong>{liveProject.code}</strong> · Synced automatically
+          </span>
         </span>
         <button type="button" className="btn-secondary pdm-btn-compact" onClick={onClose}>
           Close

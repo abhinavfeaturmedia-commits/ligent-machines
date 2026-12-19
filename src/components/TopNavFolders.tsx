@@ -2,10 +2,11 @@
 // Reuses native Popover API + CSS Anchor Positioning via CrmPopover for clean light-dismiss & edge safety.
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
 import { CrmPopover } from './ui/CrmPopover';
 import { anchorTriggerStyle, buildSafeAnchorName } from '../utils/popoverPosition';
 import { NavFolderGroupConfig, NavFolderId, NavTab } from './navigationConfig';
+import { preloadModuleForTab } from './modulePreloaders';
 
 interface TopNavFoldersProps {
   folders: NavFolderGroupConfig[];
@@ -67,6 +68,8 @@ const FolderNavItem: React.FC<FolderItemProps> = ({
           id={`top-nav-btn-${singleItem.id}`}
           className={`top-folder-btn ${isDirectActive ? 'is-active' : ''}`}
           aria-current={isDirectActive ? 'page' : undefined}
+          onPointerEnter={() => preloadModuleForTab(singleItem.id)}
+          onFocus={() => preloadModuleForTab(singleItem.id)}
           onClick={() => {
             onCloseAll();
             onSelectTab(singleItem.id);
@@ -89,6 +92,7 @@ const FolderNavItem: React.FC<FolderItemProps> = ({
       className="top-folder-item"
       onPointerEnter={(e) => {
         if (e.pointerType === 'touch' || !canHoverDevice()) return;
+        folder.items.forEach(item => preloadModuleForTab(item.id));
         onHoverEnter(folder.id);
       }}
       onPointerLeave={(e) => {
@@ -138,7 +142,12 @@ const FolderNavItem: React.FC<FolderItemProps> = ({
         ariaLabel={`${folder.title} navigation`}
         className="top-folder-popover"
       >
-        <div className="top-folder-popover-header">{folder.title}</div>
+        <div className="top-folder-popover-header">
+          <span>{folder.title}</span>
+          <span className="top-folder-popover-count">
+            {folder.items.length} {folder.items.length === 1 ? 'page' : 'pages'}
+          </span>
+        </div>
         <ul className="top-folder-menu-list">
           {folder.items.map((item) => {
             const ItemIcon = item.icon;
@@ -150,6 +159,8 @@ const FolderNavItem: React.FC<FolderItemProps> = ({
                   id={`top-nav-btn-${item.id}`}
                   className={`top-folder-menu-item ${isItemActive ? 'is-active' : ''}`}
                   aria-current={isItemActive ? 'page' : undefined}
+                  onPointerEnter={() => preloadModuleForTab(item.id)}
+                  onFocus={() => preloadModuleForTab(item.id)}
                   onClick={() => {
                     onCloseAll();
                     onSelectTab(item.id);
@@ -163,17 +174,16 @@ const FolderNavItem: React.FC<FolderItemProps> = ({
                     <span className="top-folder-menu-desc">{item.description}</span>
                   </span>
                   {item.badge !== undefined && (
-                    <span className="nav-badge" style={{ marginLeft: 'auto' }}>
+                    <span className="nav-badge top-folder-item-badge">
                       {item.badge}
                     </span>
                   )}
-                  {isItemActive && (
-                    <Check
-                      size={14}
-                      color="#c2410c"
-                      aria-hidden="true"
-                      style={{ flexShrink: 0, marginLeft: item.badge !== undefined ? '6px' : 'auto' }}
-                    />
+                  {isItemActive ? (
+                    <span className="top-folder-active-check" aria-hidden="true">
+                      <Check size={12} strokeWidth={2.6} />
+                    </span>
+                  ) : (
+                    <ChevronRight size={14} className="top-folder-item-arrow" aria-hidden="true" />
                   )}
                 </button>
               </li>

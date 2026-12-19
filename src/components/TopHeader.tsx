@@ -15,11 +15,15 @@ import {
   Menu,
   KeyRound,
   UserPlus,
-  ArrowRight
+  ArrowRight,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { UserRole, BusinessScope } from '../types';
 import { industrialStore } from '../services/store';
 import { filterNotificationsForRole } from '../services/rbac';
+import { getDefaultBriefingMode } from './briefing/briefingPrefs';
+import { getBriefingBadgeCount } from './briefing/briefingHelpers';
 import { CrmPopover } from './ui/CrmPopover';
 import { buildSafeAnchorName, anchorTriggerStyle } from '../utils/popoverPosition';
 import { buildNavFoldersForRole, NavTab } from './navigationConfig';
@@ -32,6 +36,7 @@ interface TopHeaderProps {
   onOpenDemoTour: () => void;
   onSearch: (query: string) => void;
   onOpenNotifications: () => void;
+  onOpenBriefing?: () => void;
   onOpenQuickAction: () => void;
   onOpenSearchPalette?: () => void;
   onOpenStaffManagement?: () => void;
@@ -48,6 +53,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenDemoTour,
   onSearch,
   onOpenNotifications,
+  onOpenBriefing,
   onOpenQuickAction,
   onOpenSearchPalette,
   onOpenStaffManagement,
@@ -57,10 +63,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenMobileMenu,
   isMobileMenuOpen = false
 }) => {
-  const [currentUser, setCurrentUser] = useState(industrialStore.getCurrentUser());
-  const [currentRole, setCurrentRole] = useState<UserRole>(industrialStore.getCurrentRole());
-  const [businessScope, setBusinessScope] = useState<BusinessScope>(industrialStore.getBusinessScope());
-  const [, setStoreTick] = useState(0);
+  const [currentUser, setCurrentUser] = useState(() => industrialStore.getCurrentUser());
+  const [currentRole, setCurrentRole] = useState<UserRole>(() => industrialStore.getCurrentRole());
+  const [businessScope, setBusinessScope] = useState<BusinessScope>(() => industrialStore.getBusinessScope());
+  const [dataRevision, setDataRevision] = useState<number>(() => industrialStore.getDataRevision());
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
   const [isBusinessDropdownOpen, setIsBusinessDropdownOpen] = useState(false);
   const [searchVal, setSearchVal] = useState('');
@@ -79,20 +85,47 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const businessTriggerRef = useRef<HTMLButtonElement>(null);
   const roleTriggerRef = useRef<HTMLButtonElement>(null);
 
-  const unreadCount = filterNotificationsForRole(industrialStore.getNotifications(), currentRole).filter(
-    n => !n.read
-  ).length;
+  const unreadCount = useMemo(
+    () =>
+      filterNotificationsForRole(industrialStore.getNotifications(), currentRole).filter(
+        n => !n.read
+      ).length,
+    [currentRole, dataRevision]
+  );
+  const briefingMode = getDefaultBriefingMode();
+  const hasBriefingTrigger = Boolean(onOpenBriefing);
+  const briefingCount = useMemo(
+    () => (hasBriefingTrigger ? getBriefingBadgeCount(briefingMode) : 0),
+    [hasBriefingTrigger, briefingMode, dataRevision, currentRole, businessScope]
+  );
   const businessUnits = industrialStore.getBusinessUnits();
-  const isDirector = industrialStore.isDirector();
+  const isDirector = currentRole === 'Director';
   const canSwitchDivision = isDirector || currentUser.assignedBusiness === 'ALL';
-  const navFolders = buildNavFoldersForRole(currentRole);
+  const navFolders = useMemo(
+    () => buildNavFoldersForRole(currentRole),
+    [currentRole, dataRevision]
+  );
 
   useEffect(() => {
     const unsubscribe = industrialStore.subscribe(() => {
-      setCurrentUser(industrialStore.getCurrentUser());
-      setCurrentRole(industrialStore.getCurrentRole());
-      setBusinessScope(industrialStore.getBusinessScope());
-      setStoreTick(t => t + 1);
+      const nextUser = industrialStore.getCurrentUser();
+      const nextRole = industrialStore.getCurrentRole();
+      const nextScope = industrialStore.getBusinessScope();
+      const nextRevision = industrialStore.getDataRevision();
+      setCurrentUser(prev =>
+        prev.id === nextUser.id &&
+        prev.name === nextUser.name &&
+        prev.role === nextUser.role &&
+        prev.assignedBusiness === nextUser.assignedBusiness &&
+        prev.avatar === nextUser.avatar &&
+        prev.designation === nextUser.designation &&
+        prev.email === nextUser.email
+          ? prev
+          : nextUser
+      );
+      setCurrentRole(prev => (prev === nextRole ? prev : nextRole));
+      setBusinessScope(prev => (prev === nextScope ? prev : nextScope));
+      setDataRevision(prev => (prev === nextRevision ? prev : nextRevision));
     });
     return unsubscribe;
   }, []);
@@ -315,48 +348,73 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
           )}
 
-          {/* 2. CIRCULAR SEARCH BUTTON (Ctrl+K) */}
-          {onOpenSearchPalette ? (
+          <span className="top-capsule-divider" aria-hidden="true" />
+
+          {/* 2. UNIFIED UTILITY TOOL TRAY (Search, 60s Briefing, Alerts) */}
+          <div className="top-tool-tray" role="group" aria-label="Workspace tools">
+            {onOpenSearchPalette ? (
+              <button
+                type="button"
+                className="top-circle-btn top-circle-search"
+                onClick={onOpenSearchPalette}
+                aria-label="Search anything (Ctrl+K)"
+                title="Search anything (Ctrl+K)"
+              >
+                <Search size={15} strokeWidth={2.1} aria-hidden="true" />
+              </button>
+            ) : (
+              <search>
+                <div className="search-pill-container top-search-btn">
+                  <Search size={14} className="search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="search-input"
+                    aria-label="Search workspace"
+                    placeholder="Search anything..."
+                    value={searchVal}
+                    onChange={(e) => {
+                      setSearchVal(e.target.value);
+                      onSearch(e.target.value);
+                    }}
+                  />
+                </div>
+              </search>
+            )}
+
+            {onOpenBriefing && (
+              <button
+                type="button"
+                className={`top-circle-btn top-briefing-btn ${briefingMode === 'morning' ? 'is-morning' : 'is-evening'}`}
+                onClick={onOpenBriefing}
+                aria-label={`Open 60s ${briefingMode === 'morning' ? 'Morning' : 'Evening'} Briefing (${briefingCount} items)`}
+                title={`60s ${briefingMode === 'morning' ? 'Morning' : 'Evening'} Briefing (${briefingCount})`}
+                id="btn-topbar-briefing"
+              >
+                {briefingMode === 'morning' ? (
+                  <Sun size={15} strokeWidth={2.15} aria-hidden="true" />
+                ) : (
+                  <Moon size={14} strokeWidth={2.15} aria-hidden="true" />
+                )}
+                {briefingCount > 0 && (
+                  <span className="top-briefing-badge" aria-hidden="true">
+                    {briefingCount > 99 ? '99+' : briefingCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              className="top-circle-btn top-circle-search"
-              onClick={onOpenSearchPalette}
-              aria-label="Search anything (Ctrl+K)"
-              title="Search anything (Ctrl+K)"
+              className="top-circle-btn top-circle-bell"
+              onClick={onOpenNotifications}
+              aria-label={`Alerts & Inbox (${unreadCount} unread)`}
+              title={`Alerts & Inbox (${unreadCount} unread)`}
+              id="btn-topbar-notifications"
             >
-              <Search size={15} strokeWidth={2.2} aria-hidden="true" />
+              <Bell size={15} strokeWidth={2.1} aria-hidden="true" />
+              {unreadCount > 0 && <span className="alert-dot" />}
             </button>
-          ) : (
-            <search>
-              <div className="search-pill-container top-search-btn">
-                <Search size={14} className="search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  className="search-input"
-                  aria-label="Search workspace"
-                  placeholder="Search anything..."
-                  value={searchVal}
-                  onChange={(e) => {
-                    setSearchVal(e.target.value);
-                    onSearch(e.target.value);
-                  }}
-                />
-              </div>
-            </search>
-          )}
-
-          {/* 3. CIRCULAR ALERTS BELL */}
-          <button
-            type="button"
-            className="top-circle-btn top-circle-bell"
-            onClick={onOpenNotifications}
-            aria-label={`Alerts & Inbox (${unreadCount} unread)`}
-            title={`Alerts & Inbox (${unreadCount} unread)`}
-            id="btn-topbar-notifications"
-          >
-            <Bell size={15} strokeWidth={2.1} aria-hidden="true" />
-            {unreadCount > 0 && <span className="alert-dot" />}
-          </button>
+          </div>
 
           {/* 4. CIRCULAR STAFF PROFILE AVATAR */}
           <div style={{ position: 'relative' }}>

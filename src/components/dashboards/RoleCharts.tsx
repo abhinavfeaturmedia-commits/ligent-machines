@@ -318,9 +318,15 @@ interface StackedHealthCardProps {
   colSpan?: 'col-5' | 'col-6' | 'col-7';
   actionLabel?: string;
   onAction?: () => void;
+  badgeText?: string;
+  badgeTone?: 'completed' | 'warning' | 'alert' | 'info' | 'neutral';
+  metaChips?: Array<{ label: string; value: string; tone?: 'completed' | 'warning' | 'alert' | 'info' | 'neutral' }>;
+  emptyMessage?: string;
+  emptyActionLabel?: string;
+  onEmptyAction?: () => void;
 }
 
-export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
+export const StackedHealthCard: React.FC<StackedHealthCardProps> = React.memo(({
   title,
   subtitle,
   totalLabel,
@@ -328,7 +334,13 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
   footerNote,
   colSpan = 'col-5',
   actionLabel,
-  onAction
+  onAction,
+  badgeText,
+  badgeTone = 'neutral',
+  metaChips,
+  emptyMessage = 'No customer bills issued yet. Paid, coming due, and overdue splits appear here automatically.',
+  emptyActionLabel,
+  onEmptyAction
 }) => {
   const rawTotal = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
   const total = rawTotal || 1;
@@ -336,15 +348,21 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
   return (
     <article className={`bento-card ${colSpan} simple-chart-card`}>
       <div className="card-header-row" style={{ marginBottom: 0, flexWrap: 'wrap', gap: '8px' }}>
-        <div>
-          <h2 className="card-title">{title}</h2>
-          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{subtitle}</div>
+        <div style={{ minInlineSize: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+            <h2 className="card-title">{title}</h2>
+            {badgeText && (
+              <span className={`status-pill ${badgeTone}`} style={{ fontSize: '10px' }}>
+                {badgeText}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>{subtitle}</div>
         </div>
         {actionLabel && onAction && (
           <button
             type="button"
-            className="btn-ghost"
-            style={{ fontSize: '11.5px', padding: '4px 10px', border: '1px solid rgba(94,32,4,0.1)', borderRadius: '9999px' }}
+            className="btn-ghost dash-chip-link"
             onClick={onAction}
           >
             <span>{actionLabel}</span>
@@ -358,20 +376,38 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
           style={{
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'baseline',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
             padding: '10px 12px',
             borderRadius: 'var(--radius-sm)',
             background: 'var(--bg-card-subtle)',
             border: '1px solid rgba(94, 32, 4, 0.065)'
           }}
         >
-          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Total Tracked</span>
-          <strong style={{ fontSize: '19px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-primary-dark)' }}>
-            {totalLabel}
-          </strong>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Total Tracked</span>
+            <strong style={{ fontSize: '20px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-primary-dark)', lineHeight: 1.15 }}>
+              {totalLabel}
+            </strong>
+          </div>
+          {metaChips && metaChips.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              {metaChips.map(chip => (
+                <div key={chip.label} className="stacked-meta-chip">
+                  <span>{chip.label}</span>
+                  <strong>{chip.value}</strong>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="stacked-health-track" role="img" aria-label={`${title}: ${slices.map(s => `${s.label} ${s.amountText}`).join(', ')}`}>
+        <div
+          className={`stacked-health-track${rawTotal === 0 ? ' is-empty' : ''}`}
+          role="img"
+          aria-label={`${title}: ${slices.map(s => `${s.label} ${s.amountText}`).join(', ')}`}
+        >
           {slices.map(s => {
             const pct = (Math.max(0, s.value) / total) * 100;
             if (pct <= 0) return null;
@@ -385,15 +421,23 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
           })}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: '8px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))', gap: '8px' }}>
           {slices.map(s => {
+            const pct = rawTotal > 0 ? Math.round((Math.max(0, s.value) / rawTotal) * 100) : 0;
             const content = (
               <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--text-muted)' }}>
-                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: s.color, flexShrink: 0 }} aria-hidden="true" />
-                  <span>{s.label}</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', minInlineSize: 0 }}>
+                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: s.color, flexShrink: 0 }} aria-hidden="true" />
+                    <span className="dash-truncate">{s.label}</span>
+                  </span>
+                  {rawTotal > 0 && (
+                    <span style={{ fontSize: '10px', fontWeight: 600, fontFamily: 'var(--font-family-number)' }}>
+                      {pct}%
+                    </span>
+                  )}
                 </div>
-                <strong style={{ fontSize: '13.5px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-main)' }}>
+                <strong style={{ fontSize: '14px', fontFamily: 'var(--font-family-number)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-main)' }}>
                   {s.amountText}
                 </strong>
               </>
@@ -417,18 +461,17 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
         </div>
 
         {rawTotal === 0 && (
-          <div
-            style={{
-              padding: '10px 12px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-card-subtle)',
-              border: '1px dashed rgba(94, 32, 4, 0.14)',
-              fontSize: '11.5px',
-              color: 'var(--text-muted)',
-              lineHeight: 1.4
-            }}
-          >
-            No customer bills issued yet. Paid, coming due, and overdue collection splits appear here automatically.
+          <div className="dash-quiet-note" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', marginTop: 'auto' }}>
+            <span style={{ flex: '1 1 200px' }}>{emptyMessage}</span>
+            {emptyActionLabel && onEmptyAction && (
+              <button
+                type="button"
+                className="btn-ghost dash-inline-link"
+                onClick={onEmptyAction}
+              >
+                {emptyActionLabel} →
+              </button>
+            )}
           </div>
         )}
 
@@ -440,4 +483,4 @@ export const StackedHealthCard: React.FC<StackedHealthCardProps> = ({
       </div>
     </article>
   );
-};
+});

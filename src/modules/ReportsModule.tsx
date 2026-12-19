@@ -619,7 +619,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       return {
         filenameBase,
         sheetName: 'Warehouse Stock',
-        headers: ['Part Code', 'Material Name', 'Category', 'Warehouse Bay', 'On Hand', 'Reserved', 'Available', 'Unit Cost (INR)', 'Valuation (INR)', 'Threshold', 'Health'],
+        headers: ['Part Code', 'Material Name', 'Category', 'Warehouse Bay', 'On Hand', 'Reserved', 'Available', 'Unit Purchase Cost (INR)', 'Valuation (INR)', 'Threshold', 'Health'],
         rows: filteredInventory.map(item => [
           item.code,
           item.name,
@@ -1847,7 +1847,7 @@ Prepared by: ${currentUser?.name || currentRole} (${currentRole}) | Director: ${
                   <th style={{ textAlign: 'right' }}>On Hand</th>
                   <th style={{ textAlign: 'right' }}>Reserved</th>
                   <th style={{ textAlign: 'right' }}>Available</th>
-                  <th style={{ textAlign: 'right' }}>Unit Cost (₹)</th>
+                  <th style={{ textAlign: 'right' }}>Unit Purchase Cost (₹)</th>
                   <th style={{ textAlign: 'right' }}>Asset Value (₹)</th>
                   <th style={{ textAlign: 'center' }}>Stock Health</th>
                   <th style={{ textAlign: 'center' }}>Action</th>
@@ -1869,7 +1869,7 @@ Prepared by: ${currentUser?.name || currentRole} (${currentRole}) | Director: ${
                                 type: 'Inventory Asset',
                                 title: `${item.code} — ${item.name}`,
                                 data: item,
-                                mathExplanation: `Total On-Hand: ${item.onHand} ${item.uom}. Reserved for Job Orders: ${item.reserved} ${item.uom}. Available for Consumption: ${item.available} ${item.uom}. Unit Cost: ₹${item.unitCost.toLocaleString('en-IN')}. Total Asset Value in Yard: ₹${valuation.toLocaleString('en-IN')}. Minimum Safety Threshold: ${item.minThreshold} ${item.uom} (${isLowStock ? 'BELOW SAFETY THRESHOLD' : 'HEALTHY BUFFER'}).`,
+                                mathExplanation: `Total On-Hand: ${item.onHand} ${item.uom}. Reserved for Job Orders: ${item.reserved} ${item.uom}. Available for Consumption: ${item.available} ${item.uom}. Unit Purchase Cost: ₹${item.unitCost.toLocaleString('en-IN')}. Total Asset Value in Yard: ₹${valuation.toLocaleString('en-IN')}. Minimum Safety Threshold: ${item.minThreshold} ${item.uom} (${isLowStock ? 'BELOW SAFETY THRESHOLD' : 'HEALTHY BUFFER'}).`,
                                 targetIntent: 'inventory',
                                 targetTabLabel: 'INVENTORY'
                               });

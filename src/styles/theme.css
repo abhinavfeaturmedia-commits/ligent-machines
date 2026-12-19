@@ -16,13 +16,13 @@
   --bg-card-subtle: #fcf8f5;
   --bg-card-hover: #f7efe9;
   
-  /* Glassmorphic Materials (Warm Porcelain Translucent Layers) */
-  --bg-glass-chrome: rgba(255, 255, 255, 0.84);
-  --bg-glass-card: rgba(255, 255, 255, 0.90);
-  --bg-glass-floating: rgba(255, 255, 255, 0.96);
-  --bg-glass-sidebar: rgba(253, 249, 246, 0.90);
-  --glass-blur: blur(20px) saturate(180%);
-  --glass-blur-deep: blur(30px) saturate(190%);
+  /* Glassmorphic Materials (Crisp High-Efficiency Warm Porcelain Layers) */
+  --bg-glass-chrome: rgba(255, 255, 255, 0.92);
+  --bg-glass-card: rgba(255, 255, 255, 0.95);
+  --bg-glass-floating: rgba(255, 255, 255, 0.98);
+  --bg-glass-sidebar: rgba(253, 249, 246, 0.96);
+  --glass-blur: blur(8px) saturate(140%);
+  --glass-blur-deep: blur(10px) saturate(145%);
 
   /* Official Ligent Brand Identity — Mahogany Brown & Flame Orange-Crimson */
   --color-brand-mahogany: #5e2004;

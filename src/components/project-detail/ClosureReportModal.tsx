@@ -6,12 +6,14 @@ import {
   AlertTriangle,
   Award,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { NativeModalDialog } from './NativeModalDialog';
 import { FileUploadDropzone } from '../FileUploadDropzone';
 import { AttachedFileMeta } from '../FileAttachmentPicker';
 import { Project, TaskProofAttachment } from '../../types';
 import { industrialStore } from '../../services/store';
+import { formatInr, formatLakhs } from './helpers';
 
 interface ClosureReportModalProps {
   open: boolean;
@@ -113,35 +115,45 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
   };
 
   return (
-    <NativeModalDialog open={open} onClose={onClose} ariaLabelledBy="closure-report-title" style={{ maxWidth: '980px', width: '96vw', padding: 0 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '92vh' }}>
-        <div className="modal-header" style={{ padding: '16px 22px', borderBottom: '1px solid var(--border-subtle)', background: '#ffffff' }}>
+    <NativeModalDialog
+      open={open}
+      onClose={onClose}
+      ariaLabelledBy="closure-report-title"
+      className="pdm-subdialog"
+      style={{ '--pdm-sub-width': '980px' } as React.CSSProperties}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+        <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Award size={20} color="#059669" />
+            <Award size={19} color="#c2410c" aria-hidden="true" />
             <div>
-              <h2 id="closure-report-title" className="modal-title" style={{ margin: 0, fontSize: '16px' }}>
-                Project Closure & Automated Performance Report — {report.projectCode}
+              <h2 id="closure-report-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
+                Project Closure &amp; Performance Report — {report.projectCode}
               </h2>
-              <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
+              <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
                 {report.projectName} · {report.customerName} · Generated {report.generatedAt}
               </p>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <button type="button" className="btn-secondary" style={{ fontSize: '11.5px' }} onClick={handleExportCsv}>
-              <Download size={13} /> Export CSV
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="btn-secondary pdm-btn-compact" onClick={handleExportCsv}>
+              <Download size={13} aria-hidden="true" />
+              <span>Export CSV</span>
             </button>
-            <button type="button" className="btn-secondary" style={{ fontSize: '11.5px' }} onClick={() => window.print()}>
-              <Printer size={13} /> Print Report
+            <button type="button" className="btn-secondary pdm-btn-compact" onClick={() => window.print()}>
+              <Printer size={13} aria-hidden="true" />
+              <span>Print Report</span>
             </button>
-            <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close closure report">✕</button>
+            <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close closure report">
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        <div style={{ padding: '18px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {isAlreadyClosed && (
-            <div style={{ padding: '12px 14px', borderRadius: '10px', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: '12.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <CheckCircle2 size={18} />
+            <div className="pdm-mini-stat is-good" style={{ flexDirection: 'row', alignItems: 'center', gap: '10px', fontSize: '12.5px', fontWeight: 700, color: '#166534' }}>
+              <CheckCircle2 size={18} color="#15803d" aria-hidden="true" />
               <span>
                 Project Formally Closed on {project.closureRecord?.closedAt} by {project.closureRecord?.closedBy}
                 {project.closureRecord?.clientSignOffRef ? ` · Sign-Off Ref: ${project.closureRecord.clientSignOffRef}` : ''}
@@ -150,7 +162,18 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
           )}
 
           {feedback && (
-            <div role="status" aria-live="polite" style={{ padding: '10px 14px', borderRadius: '10px', background: feedback.isError ? '#fef2f2' : '#ecfdf5', border: `1px solid ${feedback.isError ? '#fecaca' : '#a7f3d0'}`, color: feedback.isError ? '#991b1b' : '#065f46', fontSize: '12px' }}>
+            <div
+              role={feedback.isError ? 'alert' : 'status'}
+              aria-live={feedback.isError ? 'assertive' : 'polite'}
+              style={{
+                padding: '10px 14px',
+                borderRadius: 'var(--radius-sm)',
+                background: feedback.isError ? '#fef2f2' : '#f0fdf4',
+                border: `1px solid ${feedback.isError ? '#fecaca' : '#bbf7d0'}`,
+                color: feedback.isError ? '#991b1b' : '#166534',
+                fontSize: '12px',
+              }}
+            >
               <div style={{ fontWeight: 700 }}>{feedback.text}</div>
               {feedback.warnings && feedback.warnings.length > 0 && (
                 <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
@@ -162,73 +185,75 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
 
           {/* Top Executive Metrics */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
-            <div className="bento-card" style={{ padding: '12px 14px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b' }}>Contract PO vs Quoted</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                ₹{(report.contractPoValue / 100000).toFixed(2)} L
-              </div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>
-                PO: {report.poNumber} {report.quotedValue ? `· Quote ₹${(report.quotedValue / 100000).toFixed(2)}L` : ''}
+            <div className="pdm-kpi-card">
+              <div className="pdm-kpi-head"><span className="pdm-kpi-label">Contract PO vs Quoted</span></div>
+              <div className="pdm-kpi-value tabular-nums">{formatLakhs(report.contractPoValue, 2)}</div>
+              <div className="pdm-kpi-foot">
+                PO: {report.poNumber} {report.quotedValue ? `· Quote ${formatLakhs(report.quotedValue, 2)}` : ''}
               </div>
             </div>
 
-            <div className="bento-card" style={{ padding: '12px 14px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b' }}>Budget vs Actual Spend</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: report.budgetVarianceAmount >= 0 ? '#059669' : '#dc2626' }}>
-                ₹{(report.actualExpensesTotal / 100000).toFixed(2)} L / ₹{(report.approvedBudget / 100000).toFixed(2)} L
+            <div className="pdm-kpi-card">
+              <div className="pdm-kpi-head"><span className="pdm-kpi-label">Budget vs Actual Spend</span></div>
+              <div className="pdm-kpi-value tabular-nums" style={{ color: report.budgetVarianceAmount >= 0 ? '#15803d' : '#dc2626' }}>
+                {formatLakhs(report.actualExpensesTotal, 2)} / {formatLakhs(report.approvedBudget, 2)}
               </div>
-              <div style={{ fontSize: '10.5px', color: report.budgetVarianceAmount >= 0 ? '#059669' : '#dc2626' }} className="tabular-nums">
-                {report.budgetVarianceAmount >= 0 ? `Under budget by ₹${report.budgetVarianceAmount.toLocaleString('en-IN')}` : `Over budget by ₹${Math.abs(report.budgetVarianceAmount).toLocaleString('en-IN')}`}
-              </div>
-            </div>
-
-            <div className="bento-card" style={{ padding: '12px 14px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b' }}>Realized Profitability</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: report.grossProfit >= 0 ? '#059669' : '#dc2626' }}>
-                {report.grossMarginPct}% (₹{(report.grossProfit / 100000).toFixed(2)} L)
-              </div>
-              <div style={{ fontSize: '10.5px', color: '#64748b' }}>Planned Margin: {report.plannedMarginPct}%</div>
-            </div>
-
-            <div className="bento-card" style={{ padding: '12px 14px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b' }}>Customer Settlement ({report.collectionPct}%)</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: report.outstandingCustomerBalance === 0 ? '#059669' : '#d97706' }}>
-                ₹{(report.totalCollected / 100000).toFixed(2)} L / ₹{(report.totalInvoiced / 100000).toFixed(2)} L
-              </div>
-              <div style={{ fontSize: '10.5px', color: report.outstandingCustomerBalance > 0 ? '#b45309' : '#059669' }}>
-                Outstanding: ₹{report.outstandingCustomerBalance.toLocaleString('en-IN')}
+              <div className="pdm-kpi-foot tabular-nums" style={{ color: report.budgetVarianceAmount >= 0 ? '#15803d' : '#dc2626' }}>
+                {report.budgetVarianceAmount >= 0
+                  ? `Under budget by ${formatInr(report.budgetVarianceAmount)}`
+                  : `Over budget by ${formatInr(Math.abs(report.budgetVarianceAmount))}`}
               </div>
             </div>
 
-            <div className="bento-card" style={{ padding: '12px 14px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b' }}>Schedule & Task Completion</div>
-              <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+            <div className="pdm-kpi-card">
+              <div className="pdm-kpi-head"><span className="pdm-kpi-label">Realized Profitability</span></div>
+              <div className="pdm-kpi-value tabular-nums" style={{ color: report.grossProfit >= 0 ? '#15803d' : '#dc2626' }}>
+                {report.grossMarginPct}% ({formatLakhs(report.grossProfit, 2)})
+              </div>
+              <div className="pdm-kpi-foot">Planned Margin: {report.plannedMarginPct}%</div>
+            </div>
+
+            <div className="pdm-kpi-card">
+              <div className="pdm-kpi-head"><span className="pdm-kpi-label">Settlement ({report.collectionPct}%)</span></div>
+              <div className="pdm-kpi-value tabular-nums" style={{ color: report.outstandingCustomerBalance === 0 ? '#15803d' : '#b45309' }}>
+                {formatLakhs(report.totalCollected, 2)} / {formatLakhs(report.totalInvoiced, 2)}
+              </div>
+              <div className="pdm-kpi-foot" style={{ color: report.outstandingCustomerBalance > 0 ? '#b45309' : '#15803d' }}>
+                Outstanding: {formatInr(report.outstandingCustomerBalance)}
+              </div>
+            </div>
+
+            <div className="pdm-kpi-card">
+              <div className="pdm-kpi-head"><span className="pdm-kpi-label">Schedule &amp; Tasks</span></div>
+              <div className="pdm-kpi-value tabular-nums">
                 {report.completedTasks}/{report.totalTasks} ({report.taskCompletionPct}%)
               </div>
-              <div style={{ fontSize: '10.5px', color: report.scheduleVarianceDays > 0 ? '#dc2626' : '#059669' }}>
+              <div className="pdm-kpi-foot" style={{ color: report.scheduleVarianceDays > 0 ? '#dc2626' : '#15803d' }}>
                 {report.onTimeStatus} ({report.scheduleVarianceDays > 0 ? `+${report.scheduleVarianceDays}d slip` : `${report.scheduleVarianceDays}d`})
               </div>
             </div>
           </div>
 
           {/* PO Line Item Actuals Breakdown */}
-          <div>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <TrendingUp size={15} color="#059669" />
-              <span>PO Line Item Financials & Completion</span>
+          <section className="pdm-section" aria-label="PO Line Item Financials">
+            <div className="pdm-section-head">
+              <div className="pdm-section-title" style={{ fontSize: '13.5px' }}>
+                <TrendingUp size={15} color="#c2410c" aria-hidden="true" />
+                <span>PO Line Item Financials &amp; Completion</span>
+              </div>
             </div>
-            <div className="responsive-table-region" tabIndex={0} role="region" aria-label="PO Line Item Closure Breakdown">
-              <table className="data-table" style={{ fontSize: '11.5px' }}>
+            <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="PO Line Item Closure Breakdown">
+              <table className="modern-table" style={{ fontSize: '12px' }}>
                 <thead>
                   <tr>
                     <th scope="col">#</th>
                     <th scope="col">Line Description</th>
                     <th scope="col">Owner / Dept</th>
-                    <th scope="col">Contract (₹)</th>
-                    <th scope="col">Target Budget</th>
-                    <th scope="col">Actual Spend</th>
-                    <th scope="col">Variance</th>
-                    <th scope="col">Done</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Contract (₹)</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Target Budget</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Actual Spend</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Variance</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Done</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -237,68 +262,92 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
                       <td className="tabular-nums">{li.lineNumber}</td>
                       <td style={{ fontWeight: 600 }}>{li.description}</td>
                       <td>{li.responsiblePerson} · {li.department}</td>
-                      <td className="tabular-nums">₹{li.contractValue.toLocaleString('en-IN')}</td>
-                      <td className="tabular-nums">₹{li.targetBudget.toLocaleString('en-IN')}</td>
-                      <td className="tabular-nums">₹{li.actualSpend.toLocaleString('en-IN')}</td>
-                      <td className="tabular-nums" style={{ color: li.variance >= 0 ? '#059669' : '#dc2626', fontWeight: 600 }}>
-                        ₹{li.variance.toLocaleString('en-IN')}
+                      <td className="cell-amount tabular-nums">{formatInr(li.contractValue)}</td>
+                      <td className="cell-amount tabular-nums">{formatInr(li.targetBudget)}</td>
+                      <td className="cell-amount tabular-nums">{formatInr(li.actualSpend)}</td>
+                      <td className="cell-amount tabular-nums" style={{ color: li.variance >= 0 ? '#15803d' : '#dc2626', fontWeight: 600 }}>
+                        {formatInr(li.variance)}
                       </td>
-                      <td className="tabular-nums">{li.completionPct}%</td>
+                      <td className="cell-amount tabular-nums">{li.completionPct}%</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           {/* Vendor Expenses & Timeline Deviations */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '14px' }}>
-            <div>
-              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
-                Vendor Settlements (Liabilities Pending: ₹{report.vendorOutstandingLiabilities.toLocaleString('en-IN')})
+          <div className="pdm-two-col">
+            <section className="pdm-section" aria-label="Vendor Settlements">
+              <div className="pdm-section-head">
+                <span className="pdm-section-title" style={{ fontSize: '13px' }}>
+                  Vendor Settlements (Pending: {formatInr(report.vendorOutstandingLiabilities)})
+                </span>
               </div>
-              <div className="responsive-table-region" tabIndex={0} role="region" aria-label="Vendor Settlements">
-                <table className="data-table" style={{ fontSize: '11.5px' }}>
+              <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Vendor Settlements">
+                <table className="modern-table" style={{ fontSize: '11.5px' }}>
                   <thead>
-                    <tr><th scope="col">Vendor</th><th scope="col">Billed</th><th scope="col">Paid</th><th scope="col">Pending</th></tr>
+                    <tr>
+                      <th scope="col">Vendor</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Billed</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Paid</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Pending</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {report.vendorBreakdown.length === 0 ? (
-                      <tr><td colSpan={4} style={{ color: '#64748b' }}>No vendor IPR invoices recorded.</td></tr>
+                      <tr><td colSpan={4} className="pdm-empty">No vendor IPR invoices recorded.</td></tr>
                     ) : report.vendorBreakdown.map((v, i) => (
                       <tr key={i}>
                         <td style={{ fontWeight: 600 }}>{v.vendorName}</td>
-                        <td className="tabular-nums">₹{v.totalBilled.toLocaleString('en-IN')}</td>
-                        <td className="tabular-nums" style={{ color: '#059669' }}>₹{v.totalPaid.toLocaleString('en-IN')}</td>
-                        <td className="tabular-nums" style={{ color: v.pendingLiability > 0 ? '#dc2626' : '#059669' }}>₹{v.pendingLiability.toLocaleString('en-IN')}</td>
+                        <td className="cell-amount tabular-nums">{formatInr(v.totalBilled)}</td>
+                        <td className="cell-amount tabular-nums" style={{ color: '#15803d' }}>{formatInr(v.totalPaid)}</td>
+                        <td className="cell-amount tabular-nums" style={{ color: v.pendingLiability > 0 ? '#dc2626' : '#15803d' }}>
+                          {formatInr(v.pendingLiability)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
+            </section>
 
-            <div>
-              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
-                Timeline Variances, Delays & Key Insights ({report.deviationsAndLessons.length})
+            <section className="pdm-section" aria-label="Timeline Variances and Insights">
+              <div className="pdm-section-head">
+                <span className="pdm-section-title" style={{ fontSize: '13px' }}>
+                  Timeline Variances &amp; Key Insights ({report.deviationsAndLessons.length})
+                </span>
               </div>
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px', background: '#f8fafc', fontSize: '11.5px', display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '180px', overflowY: 'auto' }}>
+              <div
+                style={{
+                  border: '1px solid rgba(94, 32, 4, 0.09)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '10px 12px',
+                  background: 'var(--bg-card-subtle)',
+                  fontSize: '11.5px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
+                  maxHeight: '180px',
+                  overflowY: 'auto',
+                }}
+              >
                 {report.deviationsAndLessons.length === 0 ? (
-                  <span style={{ color: '#059669' }}>Zero schedule, budget, or PO deviations recorded.</span>
+                  <span style={{ color: '#15803d', fontWeight: 500 }}>Zero schedule, budget, or PO deviations recorded.</span>
                 ) : report.deviationsAndLessons.map((d, i) => (
                   <div key={i}>• {d}</div>
                 ))}
               </div>
-            </div>
+            </section>
           </div>
 
           {/* Close Project Form (if not closed yet and authorized) */}
           {!isAlreadyClosed && canCloseProject && (
-            <form onSubmit={handleCloseProject} style={{ borderTop: '1px solid #e2e8f0', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
+            <form onSubmit={handleCloseProject} className="pdm-section" style={{ gap: '12px' }}>
+              <div className="pdm-section-title" style={{ fontSize: '13.5px' }}>
                 Formal Project Closure Sign-Off
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="pdm-two-col">
                 <div>
                   <label htmlFor="cls-ref" className="form-label">Client Acceptance / FAT Sign-Off Reference</label>
                   <input id="cls-ref" className="form-input" value={clientSignOffRef} onChange={e => setClientSignOffRef(e.target.value)} placeholder="e.g. MOM-FAT-2026-11" />
@@ -308,7 +357,7 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
                   <FileUploadDropzone value={handoverFile} onFileSelected={setHandoverFile} onClear={() => setHandoverFile(null)} title="Upload client sign-off certificate" />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="pdm-two-col">
                 <div>
                   <label htmlFor="cls-dev" className="form-label">Deviations Summary</label>
                   <textarea id="cls-dev" className="form-textarea" rows={2} value={deviationsSummary} onChange={e => setDeviationsSummary(e.target.value)} />
@@ -319,19 +368,23 @@ export const ClosureReportModal: React.FC<ClosureReportModalProps> = ({
                 </div>
               </div>
               {canOverrideClosureGate && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#475569' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                   <input type="checkbox" checked={overrideGate} onChange={e => setOverrideGate(e.target.checked)} />
-                  <AlertTriangle size={13} color="#d97706" />
+                  <AlertTriangle size={13} color="#d97706" aria-hidden="true" />
                   <span>Executive closure override (Director only — close even if minor pending tasks remain)</span>
                 </label>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button type="button" className="btn-ghost" onClick={onClose}>Close Preview</button>
-                <button type="submit" className="btn-lime">Formally Close Project & Lock Closure Report</button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '6px' }}>
+                <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+                <button type="submit" className="btn-lime">Formally Close Project &amp; Lock Closure Report</button>
               </div>
             </form>
           )}
+        </div>
+
+        <div className="modal-footer">
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
         </div>
       </div>
     </NativeModalDialog>

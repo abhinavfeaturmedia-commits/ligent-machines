@@ -1,5 +1,5 @@
 import React from 'react';
-import { Paperclip, Send } from 'lucide-react';
+import { MessageSquare, Paperclip, Send } from 'lucide-react';
 import { ProjectNote } from '../../types';
 import { FileAttachmentPicker, AttachedFileMeta, detectFileType } from '../FileAttachmentPicker';
 import { FilePreviewData } from '../FilePreviewModal';
@@ -45,20 +45,24 @@ export const NotesTab: React.FC<NotesTabProps> = ({
   onAddNote,
   onPreviewFile
 }) => {
+  const canPostNote = Boolean(noteContent.trim() || attachedNoteFile);
+
   return (
     <div className="pdm-stack">
       {/* Note Composer */}
       <form className="pdm-section" onSubmit={onAddNote}>
         <div className="pdm-section-head">
-          <label htmlFor="pdm-note-content" style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-primary-dark)' }}>
-            Log Site Observation or Quality Remark
+          <label htmlFor="pdm-note-content" className="pdm-section-title" style={{ fontSize: '13.5px' }}>
+            <MessageSquare size={15} color="#c2410c" aria-hidden="true" />
+            <span>Log Site Observation or Quality Remark</span>
           </label>
 
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }} role="group" aria-label="Note category">
             {NOTE_CATEGORIES.map(cat => (
               <button
                 key={cat}
                 type="button"
+                aria-pressed={noteCategory === cat}
                 className={`apple-filter-pill ${noteCategory === cat ? 'active' : ''}`}
                 onClick={() => setNoteCategory(cat)}
               >
@@ -91,7 +95,12 @@ export const NotesTab: React.FC<NotesTabProps> = ({
             />
           </div>
 
-          <button type="submit" className="btn-lime pdm-btn-compact">
+          <button
+            type="submit"
+            disabled={!canPostNote}
+            className="btn-lime pdm-btn-compact"
+            title={!canPostNote ? 'Write an observation or attach a photo/file first' : undefined}
+          >
             <Send size={13} aria-hidden="true" />
             <span>Post Note</span>
           </button>
@@ -105,8 +114,9 @@ export const NotesTab: React.FC<NotesTabProps> = ({
         </h2>
 
         {notes.length === 0 ? (
-          <div className="pdm-empty">
-            No notes recorded yet. Use the form above to log the first site observation.
+          <div className="pdm-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+            <MessageSquare size={20} color="#c2410c" aria-hidden="true" />
+            <span>No notes recorded yet. Write an observation or attach a site photo above to log the first entry.</span>
           </div>
         ) : (
           notes.map(note => {

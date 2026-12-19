@@ -9,6 +9,11 @@ import {
   GitBranch,
   PlayCircle,
   Layers,
+  Wallet,
+  Target,
+  TrendingUp,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import { NativeModalDialog } from './NativeModalDialog';
 import { DynamicGanttChart } from '../DynamicGanttChart';
@@ -20,6 +25,7 @@ import {
 } from '../../types';
 import { industrialStore } from '../../services/store';
 import { validateProjectPlanForApproval } from '../../services/projectWorkflowHelpers';
+import { formatInr, formatLakhs, formatShortDate } from './helpers';
 
 interface PlanningBudgetingTabProps {
   liveProject: Project;
@@ -52,6 +58,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
 
   const [selectedLineId, setSelectedLineId] = useState<string>(poLines[0]?.id || '');
   const [feedback, setFeedback] = useState<{ msg: string; errs?: string[]; isError?: boolean } | null>(null);
+  const [composerMode, setComposerMode] = useState<'none' | 'milestone' | 'task'>('none');
 
   // Quick Add Milestone
   const [msTitle, setMsTitle] = useState('');
@@ -62,7 +69,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
   const [taskMilestoneId, setTaskMilestoneId] = useState(milestones[0]?.id || '');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskOwner, setTaskOwner] = useState(users[0]?.name || liveProject.owner.split('(')[0].trim());
-  const [taskDept, setTaskDept] = useState(liveProject.vertical);
+  const [taskDept] = useState(liveProject.vertical);
   const [taskStart, setTaskStart] = useState(liveProject.startDate || new Date().toISOString().split('T')[0]);
   const [taskDue, setTaskDue] = useState(liveProject.targetDate || new Date().toISOString().split('T')[0]);
   const [taskBudget, setTaskBudget] = useState(0);
@@ -100,7 +107,10 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
 
   const handleAddMilestone = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!msTitle.trim()) return;
+    if (!msTitle.trim()) {
+      setFeedback({ msg: 'Milestone title is required.', isError: true });
+      return;
+    }
     const res = industrialStore.addPlanMilestone(liveProject.id, {
       poLineItemId: activeLine?.id,
       title: msTitle.trim(),
@@ -116,13 +126,17 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
     if (res.milestone) setTaskMilestoneId(res.milestone.id);
     setMsTitle('');
     setMsBudget(0);
+    setComposerMode('none');
     setFeedback({ msg: res.message, isError: !res.success });
     onRefresh();
   };
 
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!taskTitle.trim()) return;
+    if (!taskTitle.trim()) {
+      setFeedback({ msg: 'Task title is required.', isError: true });
+      return;
+    }
     const targetMsId =
       (taskMilestoneId && milestones.some(m => m.id === taskMilestoneId) ? taskMilestoneId : lineMilestones[0]?.id || milestones[0]?.id) ||
       'ms-default';
@@ -145,6 +159,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
     setTaskTitle('');
     setTaskPredecessorId('');
     setTaskBudget(0);
+    setComposerMode('none');
     setFeedback({ msg: res.message, isError: !res.success });
     onRefresh();
   };
@@ -181,69 +196,99 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {/* Plan Governance & Approval Status Banner */}
-      <div
+      <section
+        className="pdm-section"
+        aria-label="Execution Plan Governance Status"
         style={{
-          padding: '14px 18px',
-          borderRadius: '14px',
-          background: isApproved ? '#ecfdf5' : isPending ? '#eff6ff' : '#fffbeb',
-          border: `1px solid ${isApproved ? '#a7f3d0' : isPending ? '#bfdbfe' : '#fde68a'}`,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '12px',
-          flexWrap: 'wrap',
+          background: isApproved ? '#f6fef9' : isPending ? '#f4f9ff' : '#fffcf5',
+          borderColor: isApproved
+            ? 'rgba(21, 128, 61, 0.22)'
+            : isPending
+              ? 'rgba(29, 78, 216, 0.2)'
+              : 'rgba(217, 119, 6, 0.25)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {isApproved ? <CheckCircle2 size={20} color="#059669" /> : isPending ? <Lock size={20} color="#1d4ed8" /> : <AlertTriangle size={20} color="#d97706" />}
-          <div>
-            <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-              Execution Plan Status: {liveProject.planApprovalStatus || 'Draft Planning'}
-            </div>
-            <div style={{ fontSize: '12px', color: '#475569' }}>
-              {isApproved
-                ? `Approved by ${liveProject.planApprovedBy} on ${liveProject.planApprovedAt}. Tasks & budgets are live across employee dashboards.`
-                : isPending
-                  ? `Submitted by ${liveProject.planSubmittedBy} on ${liveProject.planSubmittedAt}. Awaiting Director approval in Approvals Inbox.`
-                  : 'Complete target budgets & tasks per PO line item below, finish mandatory Checklist items, and submit to Director.'}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {isApproved ? (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setCrLineId(activeLine?.id || '');
-                setCrNewBudget(activeLine?.targetBudget || liveProject.budgetApproved);
-                setCrNewDate(activeLine?.targetCompletionDate || liveProject.targetDate);
-                setIsChangeModalOpen(true);
+        <div className="pdm-section-head">
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flex: '1 1 320px' }}>
+            <div
+              style={{
+                width: '34px',
+                height: '34px',
+                borderRadius: '10px',
+                background: isApproved ? '#dcfce7' : isPending ? '#dbeafe' : '#fef3c7',
+                color: isApproved ? '#15803d' : isPending ? '#1d4ed8' : '#b45309',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
-              <GitBranch size={14} /> Request Controlled Plan Change
-            </button>
-          ) : !isPending ? (
-            <button type="button" className="btn-lime" onClick={handleSubmitPlan} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Send size={14} /> Submit Complete Plan to Director
-            </button>
-          ) : null}
+              {isApproved ? (
+                <CheckCircle2 size={18} aria-hidden="true" />
+              ) : isPending ? (
+                <Lock size={18} aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={18} aria-hidden="true" />
+              )}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 className="pdm-section-title" style={{ margin: 0 }}>
+                  Execution Plan Status
+                </h3>
+                <span
+                  className={`pill-badge ${isApproved ? 'pill-green' : isPending ? 'pill-blue' : 'pill-amber'}`}
+                >
+                  {liveProject.planApprovalStatus || 'Draft Planning'}
+                </span>
+              </div>
+              <p className="pdm-section-sub" style={{ marginTop: '3px' }}>
+                {isApproved
+                  ? `Approved by ${liveProject.planApprovedBy} on ${liveProject.planApprovedAt}. Tasks and budgets are live across employee dashboards.`
+                  : isPending
+                    ? `Submitted by ${liveProject.planSubmittedBy} on ${liveProject.planSubmittedAt}. Awaiting Director approval in Approvals Inbox.`
+                    : 'Complete target budgets and tasks per PO line item below, finish mandatory Checklist items, and submit to Director.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="pdm-actions-row">
+            {isApproved ? (
+              <button
+                type="button"
+                className="btn-secondary pdm-btn-compact"
+                onClick={() => {
+                  setCrLineId(activeLine?.id || '');
+                  setCrNewBudget(activeLine?.targetBudget || liveProject.budgetApproved);
+                  setCrNewDate(activeLine?.targetCompletionDate || liveProject.targetDate);
+                  setIsChangeModalOpen(true);
+                }}
+              >
+                <GitBranch size={13} aria-hidden="true" />
+                <span>Request Plan Change</span>
+              </button>
+            ) : !isPending ? (
+              <button type="button" className="btn-lime pdm-btn-compact" onClick={handleSubmitPlan}>
+                <Send size={13} aria-hidden="true" />
+                <span>Submit Plan to Director</span>
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      </section>
 
       {feedback && (
         <div
-          role="status"
-          aria-live="polite"
+          role={feedback.isError ? 'alert' : 'status'}
+          aria-live={feedback.isError ? 'assertive' : 'polite'}
           style={{
             padding: '10px 14px',
-            borderRadius: '10px',
-            background: feedback.isError ? '#fef2f2' : '#ecfdf5',
-            border: `1px solid ${feedback.isError ? '#fecaca' : '#a7f3d0'}`,
-            color: feedback.isError ? '#991b1b' : '#065f46',
+            borderRadius: 'var(--radius-sm)',
+            background: feedback.isError ? '#fef2f2' : '#f0fdf4',
+            border: `1px solid ${feedback.isError ? '#fecaca' : '#bbf7d0'}`,
+            color: feedback.isError ? '#991b1b' : '#166534',
             fontSize: '12px',
           }}
         >
@@ -256,46 +301,72 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
         </div>
       )}
 
-      {/* Baseline Financial Rollup Strip (#11) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
-        <div className="bento-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '11px', color: '#64748b' }}>Contract PO Value</div>
-          <div className="tabular-nums" style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
-            ₹{(totalContractValue / 100000).toFixed(2)} L
+      {/* Baseline Financial Rollup Strip */}
+      <div className="pdm-kpi-grid-4">
+        <div className="pdm-kpi-card">
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><Wallet size={13} aria-hidden="true" /> Contract PO Value</span>
           </div>
+          <div className="pdm-kpi-value tabular-nums">{formatLakhs(totalContractValue, 2)}</div>
+          <div className="pdm-kpi-foot">{poLines.length} line item{poLines.length === 1 ? '' : 's'}</div>
         </div>
-        <div className="bento-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '11px', color: '#64748b' }}>Internal Target Baseline</div>
-          <div className="tabular-nums" style={{ fontSize: '17px', fontWeight: 800, color: '#059669' }}>
-            ₹{(totalTargetBudget / 100000).toFixed(2)} L
+
+        <div className="pdm-kpi-card">
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><Target size={13} aria-hidden="true" /> Target Baseline</span>
           </div>
+          <div className="pdm-kpi-value tabular-nums">{formatLakhs(totalTargetBudget, 2)}</div>
+          <div className="pdm-kpi-foot">{formatInr(totalTargetBudget)} internal ceiling</div>
         </div>
-        <div className="bento-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '11px', color: '#64748b' }}>Planned Gross Margin</div>
-          <div className="tabular-nums" style={{ fontSize: '17px', fontWeight: 800, color: plannedMarginPct >= 18 ? '#059669' : '#d97706' }}>
+
+        <div className="pdm-kpi-card">
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><TrendingUp size={13} aria-hidden="true" /> Planned Margin</span>
+          </div>
+          <div
+            className="pdm-kpi-value tabular-nums"
+            style={{ color: plannedMarginPct >= 18 ? '#15803d' : '#b45309' }}
+          >
             {plannedMarginPct.toFixed(1)}%
           </div>
+          <div className="pdm-kpi-foot">{plannedMarginPct >= 18 ? 'Healthy target margin' : 'Below 18% guardrail'}</div>
         </div>
-        <div className="bento-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '11px', color: '#64748b' }}>Plan Validation Readiness</div>
-          <div style={{ fontSize: '14px', fontWeight: 700, color: readiness.valid ? '#059669' : '#b45309', marginTop: '2px' }}>
-            {readiness.valid ? '✓ Ready for Director' : `${readiness.errors.length} Check(s) Pending`}
+
+        <div className="pdm-kpi-card">
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><ShieldCheck size={13} aria-hidden="true" /> Plan Readiness</span>
+          </div>
+          <div
+            className="pdm-kpi-value"
+            style={{ fontSize: '15px', color: readiness.valid ? '#15803d' : '#b45309', lineHeight: 1.35 }}
+          >
+            {readiness.valid ? 'Ready for Director' : `${readiness.errors.length} Check(s) Pending`}
+          </div>
+          <div className="pdm-kpi-foot">
+            {readiness.valid ? 'All validation gates passed' : 'Finish checks & budgets'}
           </div>
         </div>
       </div>
 
-      {/* SECTION A: Project Budgeting per PO Line Item (#11 & #12) */}
-      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px' }}>
-        <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Layers size={16} color="#059669" />
-          <span>PO Line Item Financial Baseline, Department & Owner Allocation</span>
-        </div>
-        <div style={{ fontSize: '11.5px', color: '#64748b', marginBottom: '10px' }}>
-          Click a PO Line Item row to build its Milestones & Dependent Tasks below. {isLocked && '(Direct editing locked after Director approval — use Controlled Plan Change Request.)'}
+      {/* SECTION A: Project Budgeting per PO Line Item */}
+      <section className="pdm-section" aria-label="PO Line Item Baseline">
+        <div className="pdm-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Layers size={16} color="#c2410c" aria-hidden="true" />
+            <div>
+              <h3 className="pdm-section-title" style={{ margin: 0 }}>
+                PO Line Item Financial Baseline, Department & Owner Allocation
+              </h3>
+              <p className="pdm-section-sub">
+                Select a PO line item row to inspect its milestones and tasks below.{' '}
+                {isLocked && '(Direct editing locked after approval — use Request Plan Change.)'}
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="responsive-table-region" tabIndex={0} role="region" aria-label="PO Line Item Budgeting">
-          <table className="data-table" style={{ fontSize: '12px' }}>
+        <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="PO Line Item Budgeting">
+          <table className="modern-table" style={{ fontSize: '12px' }}>
             <thead>
               <tr>
                 <th scope="col">#</th>
@@ -317,17 +388,18 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                     onClick={() => setSelectedLineId(li.id)}
                     style={{
                       cursor: 'pointer',
-                      background: isSelected ? '#f0fdf4' : undefined,
+                      background: isSelected ? '#fff7f0' : undefined,
+                      boxShadow: isSelected ? 'inset 3px 0 0 #c2410c' : undefined,
                     }}
                   >
                     <td className="tabular-nums" style={{ fontWeight: 700 }}>{li.lineNumber}</td>
                     <td>
-                      <div style={{ fontWeight: 600, color: '#0f172a' }}>{li.description}</div>
-                      <div style={{ fontSize: '10.5px', color: '#64748b' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--color-primary-dark)' }}>{li.description}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                         {li.qty} {li.uom} {li.specifications ? `· ${li.specifications}` : ''}
                       </div>
                     </td>
-                    <td className="tabular-nums">₹{li.contractTotal.toLocaleString('en-IN')}</td>
+                    <td className="tabular-nums" style={{ whiteSpace: 'nowrap' }}>{formatInr(li.contractTotal)}</td>
                     <td>
                       <input
                         type="number"
@@ -335,7 +407,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                         disabled={isLocked}
                         className="form-input tabular-nums"
                         aria-label={`Target budget for line ${li.lineNumber}`}
-                        style={{ padding: '4px 6px', fontSize: '12px', width: '120px' }}
+                        style={{ padding: '4px 8px', fontSize: '12px', width: '118px' }}
                         value={li.targetBudget}
                         onChange={e =>
                           industrialStore.updateProjectPoLineItem(liveProject.id, li.id, { targetBudget: Number(e.target.value) })
@@ -348,7 +420,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                         disabled={isLocked}
                         className="form-select"
                         aria-label={`Department for line ${li.lineNumber}`}
-                        style={{ padding: '4px 6px', fontSize: '11.5px', width: '140px' }}
+                        style={{ padding: '4px 8px', fontSize: '11.5px', width: '148px' }}
                         value={li.department}
                         onChange={e => {
                           industrialStore.updateProjectPoLineItem(liveProject.id, li.id, { department: e.target.value });
@@ -363,7 +435,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                         disabled={isLocked}
                         className="form-select"
                         aria-label={`Responsible person for line ${li.lineNumber}`}
-                        style={{ padding: '4px 6px', fontSize: '11.5px', width: '140px' }}
+                        style={{ padding: '4px 8px', fontSize: '11.5px', width: '146px' }}
                         value={li.responsiblePerson}
                         onChange={e => {
                           industrialStore.updateProjectPoLineItem(liveProject.id, li.id, { responsiblePerson: e.target.value });
@@ -387,7 +459,10 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                         }}
                       />
                     </td>
-                    <td className="tabular-nums" style={{ fontWeight: 700, color: li.progressPercent === 100 ? '#059669' : '#0f172a' }}>
+                    <td
+                      className="tabular-nums"
+                      style={{ fontWeight: 700, color: li.progressPercent === 100 ? '#15803d' : 'var(--color-primary-dark)' }}
+                    >
                       {li.progressPercent || 0}%
                     </td>
                   </tr>
@@ -396,97 +471,165 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {/* SECTION B: Milestones & Tasks under Selected PO Line Item */}
       {activeLine && (
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <section className="pdm-section" aria-label="Milestones and Scheduled Tasks">
+          <div className="pdm-section-head">
             <div>
-              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                Milestones & Scheduled Tasks under PO Line #{activeLine.lineNumber}: {activeLine.description}
+              <h3 className="pdm-section-title" style={{ margin: 0 }}>
+                Milestones & Scheduled Tasks · PO Line #{activeLine.lineNumber}: {activeLine.description}
               </h3>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>
-                {lineMilestones.length} Milestone(s) · {lineTasks.length} Task(s). Click any task to log daily progress & auto-sync Green on Gantt.
-              </div>
+              <p className="pdm-section-sub">
+                {lineMilestones.length} Milestone(s) · {lineTasks.length} Task(s). Log daily progress to keep the Gantt timeline up to date.
+              </p>
             </div>
+
+            {!isLocked && (
+              <div className="pdm-actions-row">
+                <button
+                  type="button"
+                  className={composerMode === 'milestone' ? 'btn-primary pdm-btn-compact' : 'btn-secondary pdm-btn-compact'}
+                  aria-expanded={composerMode === 'milestone'}
+                  onClick={() => setComposerMode(m => (m === 'milestone' ? 'none' : 'milestone'))}
+                >
+                  {composerMode === 'milestone' ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                  <span>Add Milestone</span>
+                </button>
+                <button
+                  type="button"
+                  className={composerMode === 'task' ? 'btn-secondary pdm-btn-compact' : 'btn-lime pdm-btn-compact'}
+                  aria-expanded={composerMode === 'task'}
+                  onClick={() => setComposerMode(m => (m === 'task' ? 'none' : 'task'))}
+                >
+                  {composerMode === 'task' ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                  <span>Add Task</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {!isLocked && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
-              <form onSubmit={handleAddMilestone} style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'end' }}>
-                <div style={{ flex: 2, minWidth: '150px' }}>
-                  <label htmlFor="ms-title-in" className="form-label">New Milestone Title</label>
-                  <input id="ms-title-in" className="form-input" value={msTitle} onChange={e => setMsTitle(e.target.value)} placeholder="e.g. FAT Witness Clearance" style={{ fontSize: '12px', padding: '5px 8px' }} />
+          {!isLocked && composerMode === 'milestone' && (
+            <form className="pdm-composer-card" onSubmit={handleAddMilestone}>
+              <div className="pdm-section-head">
+                <span className="pdm-section-title" style={{ fontSize: '13px' }}>
+                  Add Milestone to PO Line #{activeLine.lineNumber}
+                </span>
+              </div>
+              <div className="pdm-form-grid">
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label htmlFor="ms-title-in" className="form-label">Milestone Title *</label>
+                  <input
+                    id="ms-title-in"
+                    className="form-input"
+                    value={msTitle}
+                    onChange={e => setMsTitle(e.target.value)}
+                    placeholder="e.g. FAT Witness Clearance"
+                  />
                 </div>
-                <div style={{ width: '132px' }}>
+                <div>
                   <label htmlFor="ms-due-in" className="form-label">Target Date</label>
-                  <CrmDatePicker id="ms-due-in" compact value={msTargetDate} onChange={setMsTargetDate} />
+                  <CrmDatePicker id="ms-due-in" value={msTargetDate} onChange={setMsTargetDate} />
                 </div>
-                <div style={{ width: '100px' }}>
-                  <label htmlFor="ms-bgt-in" className="form-label">Budget (₹)</label>
-                  <input id="ms-bgt-in" className="form-input tabular-nums" type="number" min={0} value={msBudget} onChange={e => setMsBudget(Number(e.target.value))} style={{ fontSize: '12px', padding: '5px 6px' }} />
+                <div>
+                  <label htmlFor="ms-bgt-in" className="form-label">Budget Cap (₹)</label>
+                  <input
+                    id="ms-bgt-in"
+                    className="form-input tabular-nums"
+                    type="number"
+                    min={0}
+                    value={msBudget}
+                    onChange={e => setMsBudget(Number(e.target.value))}
+                  />
                 </div>
-                <button type="submit" className="btn-secondary" style={{ fontSize: '11.5px', padding: '6px 10px' }}>
-                  <Plus size={13} /> Add Milestone
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn-secondary pdm-btn-compact" onClick={() => setComposerMode('none')}>
+                  Cancel
                 </button>
-              </form>
+                <button type="submit" className="btn-lime pdm-btn-compact">
+                  <Plus size={13} aria-hidden="true" />
+                  <span>Save Milestone</span>
+                </button>
+              </div>
+            </form>
+          )}
 
-              <form onSubmit={handleAddTask} style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'end' }}>
-                <div style={{ flex: 2, minWidth: '150px' }}>
-                  <label htmlFor="tk-title-in" className="form-label">New Task Title</label>
-                  <input id="tk-title-in" className="form-input" value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="e.g. Sub-frame Ultrasonic NDT" style={{ fontSize: '12px', padding: '5px 8px' }} />
+          {!isLocked && composerMode === 'task' && (
+            <form className="pdm-composer-card" onSubmit={handleAddTask}>
+              <div className="pdm-section-head">
+                <span className="pdm-section-title" style={{ fontSize: '13px' }}>
+                  Add Scheduled Task to PO Line #{activeLine.lineNumber}
+                </span>
+              </div>
+              <div className="pdm-form-grid">
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label htmlFor="tk-title-in" className="form-label">Task Title *</label>
+                  <input
+                    id="tk-title-in"
+                    className="form-input"
+                    value={taskTitle}
+                    onChange={e => setTaskTitle(e.target.value)}
+                    placeholder="e.g. Sub-frame Ultrasonic NDT Inspection"
+                  />
                 </div>
-                <div style={{ width: '130px' }}>
+                <div>
                   <label htmlFor="tk-ms-in" className="form-label">Milestone</label>
-                  <select id="tk-ms-in" className="form-select" value={taskMilestoneId} onChange={e => setTaskMilestoneId(e.target.value)} style={{ fontSize: '11.5px', padding: '5px 6px' }}>
+                  <select id="tk-ms-in" className="form-select" value={taskMilestoneId} onChange={e => setTaskMilestoneId(e.target.value)}>
                     {milestones.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
                   </select>
                 </div>
-                <div style={{ width: '125px' }}>
+                <div>
                   <label htmlFor="tk-own-in" className="form-label">Owner</label>
-                  <select id="tk-own-in" className="form-select" value={taskOwner} onChange={e => setTaskOwner(e.target.value)} style={{ fontSize: '11.5px', padding: '5px 6px' }}>
+                  <select id="tk-own-in" className="form-select" value={taskOwner} onChange={e => setTaskOwner(e.target.value)}>
                     {users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
                   </select>
                 </div>
-                <div style={{ width: '126px' }}>
-                  <label htmlFor="tk-start-in" className="form-label">Start</label>
-                  <CrmDatePicker id="tk-start-in" compact value={taskStart} onChange={setTaskStart} />
+                <div>
+                  <label htmlFor="tk-start-in" className="form-label">Start Date</label>
+                  <CrmDatePicker id="tk-start-in" value={taskStart} onChange={setTaskStart} />
                 </div>
-                <div style={{ width: '126px' }}>
+                <div>
                   <label htmlFor="tk-due-in" className="form-label">Due Date</label>
-                  <CrmDatePicker id="tk-due-in" compact value={taskDue} onChange={setTaskDue} />
+                  <CrmDatePicker id="tk-due-in" value={taskDue} onChange={setTaskDue} />
                 </div>
-                <div style={{ width: '95px' }}>
+                <div>
                   <label htmlFor="tk-prio-in" className="form-label">Priority</label>
-                  <select id="tk-prio-in" className="form-select" value={taskPriority} onChange={e => setTaskPriority(e.target.value as ProjectTask['priority'])} style={{ fontSize: '11.5px', padding: '5px 6px' }}>
+                  <select id="tk-prio-in" className="form-select" value={taskPriority} onChange={e => setTaskPriority(e.target.value as ProjectTask['priority'])}>
                     <option value="Critical">Critical</option>
                     <option value="High">High</option>
                     <option value="Medium">Medium</option>
                     <option value="Low">Low</option>
                   </select>
                 </div>
-                <div style={{ width: '110px' }}>
-                  <label htmlFor="tk-bgt-in" className="form-label">Task Budget</label>
-                  <input id="tk-bgt-in" className="form-input tabular-nums" type="number" min={0} value={taskBudget} onChange={e => setTaskBudget(Number(e.target.value))} style={{ fontSize: '11.5px', padding: '5px 6px' }} />
+                <div>
+                  <label htmlFor="tk-bgt-in" className="form-label">Task Budget (₹)</label>
+                  <input id="tk-bgt-in" className="form-input tabular-nums" type="number" min={0} value={taskBudget} onChange={e => setTaskBudget(Number(e.target.value))} />
                 </div>
-                <div style={{ width: '140px' }}>
+                <div>
                   <label htmlFor="tk-dep-in" className="form-label">Depends On</label>
-                  <select id="tk-dep-in" className="form-select" value={taskPredecessorId} onChange={e => setTaskPredecessorId(e.target.value)} style={{ fontSize: '11.5px', padding: '5px 6px' }}>
+                  <select id="tk-dep-in" className="form-select" value={taskPredecessorId} onChange={e => setTaskPredecessorId(e.target.value)}>
                     <option value="">None (Parallel)</option>
-                    {tasks.map(t => <option key={t.id} value={t.id}>{t.title.slice(0, 24)}</option>)}
+                    {tasks.map(t => <option key={t.id} value={t.id}>{t.title.slice(0, 32)}</option>)}
                   </select>
                 </div>
-                <button type="submit" className="btn-lime" style={{ fontSize: '11.5px', padding: '6px 12px' }}>
-                  <Plus size={13} /> Add Task
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn-secondary pdm-btn-compact" onClick={() => setComposerMode('none')}>
+                  Cancel
                 </button>
-              </form>
-            </div>
+                <button type="submit" className="btn-lime pdm-btn-compact">
+                  <Plus size={13} aria-hidden="true" />
+                  <span>Add Task</span>
+                </button>
+              </div>
+            </form>
           )}
 
           {/* Task List under Selected PO Line */}
-          <div className="responsive-table-region" tabIndex={0} role="region" aria-label="PO Line Tasks">
-            <table className="data-table" style={{ fontSize: '12px' }}>
+          <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="PO Line Tasks">
+            <table className="modern-table" style={{ fontSize: '12px' }}>
               <thead>
                 <tr>
                   <th scope="col">Task</th>
@@ -495,7 +638,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                   <th scope="col">Dates</th>
                   <th scope="col">Priority</th>
                   <th scope="col">Budget (₹)</th>
-                  <th scope="col">Status & %</th>
+                  <th scope="col">Status</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -503,53 +646,64 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                 {lineTasks.map(tk => {
                   const ms = milestones.find(m => m.id === tk.milestoneId);
                   const isDone = tk.status === 'Completed';
+                  const priorityClass =
+                    tk.priority === 'Critical'
+                      ? 'pill-red'
+                      : tk.priority === 'High'
+                        ? 'pill-amber'
+                        : 'pill-neutral';
+
                   return (
-                    <tr key={tk.id} style={{ background: isDone ? '#f0fdf4' : undefined }}>
-                      <td style={{ fontWeight: 600 }}>
-                        {tk.title}
+                    <tr key={tk.id} style={{ background: isDone ? '#f6fef9' : undefined }}>
+                      <td style={{ fontWeight: 600, minWidth: '210px', color: 'var(--color-primary-dark)' }}>
+                        <div>{tk.title}</div>
                         {tk.dependsOnTaskIds && tk.dependsOnTaskIds.length > 0 && (
-                          <div style={{ fontSize: '10px', color: '#64748b' }}>
-                            Depends on: {tk.dependsOnTaskIds.map(id => tasks.find(x => x.id === id)?.title || id).join(', ')}
+                          <div style={{ fontSize: '10.5px', fontWeight: 400, color: 'var(--text-muted)', marginTop: '2px' }}>
+                            After: {tk.dependsOnTaskIds.map(id => tasks.find(x => x.id === id)?.title || id).join(', ')}
                           </div>
                         )}
                       </td>
-                      <td style={{ fontSize: '11.5px', color: '#475569' }}>{ms?.title || '—'}</td>
-                      <td>{tk.owner}</td>
-                      <td className="tabular-nums" style={{ fontSize: '11px' }}>{tk.startDate} → {tk.dueDate}</td>
-                      <td><span className="status-pill info">{tk.priority}</span></td>
-                      <td className="tabular-nums">₹{(tk.targetBudget || 0).toLocaleString('en-IN')}</td>
+                      <td style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>{ms?.title || '—'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{tk.owner}</td>
+                      <td className="tabular-nums" style={{ fontSize: '11.5px', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
+                        {formatShortDate(tk.startDate)} → {formatShortDate(tk.dueDate)}
+                      </td>
+                      <td>
+                        <span className={`pill-badge ${priorityClass}`}>{tk.priority}</span>
+                      </td>
+                      <td className="tabular-nums" style={{ whiteSpace: 'nowrap' }}>{formatInr(tk.targetBudget || 0)}</td>
                       <td>
                         <span
-                          className="status-pill"
-                          style={{
-                            background: isDone ? '#dcfce7' : tk.status === 'Blocked' ? '#fee2e2' : '#e0f2fe',
-                            color: isDone ? '#065f46' : tk.status === 'Blocked' ? '#991b1b' : '#075985',
-                          }}
+                          className={`pill-badge ${
+                            isDone ? 'pill-green' : tk.status === 'Blocked' ? 'pill-red' : tk.status === 'In Progress' ? 'pill-blue' : 'pill-neutral'
+                          }`}
+                          style={{ whiteSpace: 'nowrap' }}
                         >
-                          {isDone ? '✓ Completed (Green)' : `${tk.status} (${tk.progressPercent}%)`}
+                          {isDone ? 'Completed · 100%' : `${tk.status} (${tk.progressPercent}%)`}
                         </span>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '6px' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                           <button
                             type="button"
-                            className="btn-secondary"
-                            style={{ fontSize: '11px', padding: '4px 8px' }}
+                            className="btn-secondary pdm-btn-compact"
+                            style={{ whiteSpace: 'nowrap' }}
                             onClick={() => onOpenDailyProgress(tk)}
                           >
-                            <PlayCircle size={12} /> Daily Update
+                            <PlayCircle size={12} aria-hidden="true" />
+                            <span>Daily Update</span>
                           </button>
                           {!isLocked && (
                             <button
                               type="button"
+                              className="pdm-icon-btn is-danger"
                               onClick={() => {
                                 industrialStore.deletePlanTask(liveProject.id, tk.id);
                                 onRefresh();
                               }}
                               aria-label={`Delete task ${tk.title}`}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
                             >
-                              <Trash2 size={13} />
+                              <Trash2 size={13} aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -557,30 +711,50 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                     </tr>
                   );
                 })}
+                {lineTasks.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="pdm-empty">
+                      No scheduled tasks added under this PO line item yet. Click <strong>Add Task</strong> above to create one.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* SECTION C: Live Dynamic Gantt Chart (#14) */}
+      {/* SECTION C: Live Dynamic Gantt Chart */}
       <DynamicGanttChart project={liveProject} onSelectTaskForProgress={onOpenDailyProgress} />
 
-      {/* Controlled Plan Change Request Dialog (#15) */}
+      {/* Controlled Plan Change Request Dialog */}
       <NativeModalDialog
         open={isChangeModalOpen}
         onClose={() => setIsChangeModalOpen(false)}
         ariaLabelledBy="plan-change-title"
-        style={{ maxWidth: '540px', width: '94vw', padding: 0 }}
+        className="pdm-subdialog"
+        style={{ '--pdm-sub-width': '540px' } as React.CSSProperties}
       >
-        <form onSubmit={handleSubmitControlledChange} style={{ display: 'flex', flexDirection: 'column' }}>
-          <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
-            <h2 id="plan-change-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
-              Request Controlled Change on Approved Plan
-            </h2>
-            <button type="button" className="modal-close-btn" onClick={() => setIsChangeModalOpen(false)}>✕</button>
+        <form onSubmit={handleSubmitControlledChange} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: 'inherit' }}>
+          <div className="modal-header">
+            <div>
+              <h2 id="plan-change-title" className="modal-title" style={{ margin: 0, fontSize: '15.5px' }}>
+                Request Controlled Change on Approved Plan
+              </h2>
+              <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                {liveProject.code} · {liveProject.name}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close controlled change modal"
+              onClick={() => setIsChangeModalOpen(false)}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
-          <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
               <label htmlFor="cr-type" className="form-label">Change Impact Category</label>
               <select id="cr-type" className="form-select" value={crImpactType} onChange={e => setCrImpactType(e.target.value as PlanChangeRequest['impactType'])}>
@@ -597,7 +771,7 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
                 {poLines.map(li => <option key={li.id} value={li.id}>PO #{li.lineNumber}: {li.description}</option>)}
               </select>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="pdm-two-col">
               <div>
                 <label htmlFor="cr-bgt" className="form-label">Proposed Budget (₹)</label>
                 <input id="cr-bgt" type="number" className="form-input tabular-nums" value={crNewBudget} onChange={e => setCrNewBudget(Number(e.target.value))} />
@@ -616,8 +790,8 @@ export const PlanningBudgetingTab: React.FC<PlanningBudgetingTabProps> = ({
               <textarea id="cr-rsn" required className="form-textarea" rows={3} value={crReason} onChange={e => setCrReason(e.target.value)} placeholder="Explain root cause & financial/schedule impact..." />
             </div>
           </div>
-          <div className="modal-footer" style={{ padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-            <button type="button" className="btn-ghost" onClick={() => setIsChangeModalOpen(false)}>Cancel</button>
+          <div className="modal-footer">
+            <button type="button" className="btn-secondary" onClick={() => setIsChangeModalOpen(false)}>Cancel</button>
             <button type="submit" className="btn-lime">Submit to Director for Sign-off</button>
           </div>
         </form>

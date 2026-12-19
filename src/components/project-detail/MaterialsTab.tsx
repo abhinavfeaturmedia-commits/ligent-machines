@@ -9,8 +9,11 @@ import {
   Edit3,
   Lock,
   Paperclip,
+  PieChart,
   Plus,
-  Truck
+  ShoppingCart,
+  Truck,
+  Wallet
 } from 'lucide-react';
 import {
   MaterialAllocationRecord,
@@ -20,7 +23,7 @@ import {
   StockMovement
 } from '../../types';
 import { FilePreviewData } from '../FilePreviewModal';
-import { formatLakhs } from './helpers';
+import { formatInr, formatLakhs, formatShortDate } from './helpers';
 
 export interface MaterialsTabProps {
   liveProject: Project;
@@ -93,7 +96,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
       <div className="pdm-section-head">
         <div>
           <h2 className="pdm-section-title">
-            <Boxes size={16} color="#059669" aria-hidden="true" />
+            <Boxes size={16} color="#c2410c" aria-hidden="true" />
             <span>Inventory &amp; Procurement ({purchaseOrders.length + stockMovements.length})</span>
           </h2>
           <p className="pdm-section-sub">
@@ -108,7 +111,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
             onClick={() => (isOverBudget ? onOpenBudgetBreachModal() : onOpenAllocModal())}
           >
             {isOverBudget ? <Lock size={12} aria-hidden="true" /> : <Boxes size={12} aria-hidden="true" />}
-            <span>{isOverBudget ? 'Allocate from Yard (Locked)' : '+ Allocate from Yard'}</span>
+            <span>{isOverBudget ? 'Allocate from Yard (Locked)' : 'Allocate from Yard'}</span>
           </button>
 
           <button
@@ -117,11 +120,11 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
             onClick={() => (isOverBudget ? onOpenBudgetBreachModal() : onOpenPurchaseModal())}
           >
             {isOverBudget ? <Lock size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
-            <span>{isOverBudget ? 'Request Purchase (Locked)' : '+ Request Purchase (PO)'}</span>
+            <span>{isOverBudget ? 'Request Purchase (Locked)' : 'Request Purchase (PO)'}</span>
           </button>
 
           {onNavigateDesk && (
-            <>
+            <div className="pdm-desk-links">
               <button
                 type="button"
                 className="btn-ghost pdm-btn-compact"
@@ -138,7 +141,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                 <span>Procurement Desk</span>
                 <ArrowRight size={11} aria-hidden="true" />
               </button>
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -163,18 +166,22 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
       {/* 4-Card KPI Strip */}
       <div className="pdm-kpi-grid-4">
         <article className="pdm-kpi-card">
-          <span className="eyebrow-pill">Material Commitment</span>
-          <strong className="pdm-kpi-val">{formatLakhs(combinedMaterialCost, 2)}</strong>
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><Wallet size={13} aria-hidden="true" /> Material Commitment</span>
+          </div>
+          <strong className="pdm-kpi-value tabular-nums">{formatLakhs(combinedMaterialCost, 2)}</strong>
           <span className="pdm-kpi-foot">
-            POs {formatLakhs(totalPOAmount, 2)} · Yard ₹{(totalYardAllocatedCost / 1000).toFixed(0)}k
+            POs {formatLakhs(totalPOAmount, 2)} · Yard {formatLakhs(totalYardAllocatedCost)}
           </span>
         </article>
 
         <article className="pdm-kpi-card">
-          <span className="eyebrow-pill">Budget Impact</span>
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><PieChart size={13} aria-hidden="true" /> Budget Impact</span>
+          </div>
           <strong
-            className="pdm-kpi-val"
-            style={{ color: isOverBudget ? '#dc2626' : isWarning ? '#b45309' : '#166534' }}
+            className="pdm-kpi-value tabular-nums"
+            style={{ color: isOverBudget ? '#dc2626' : isWarning ? '#b45309' : '#15803d' }}
           >
             {utilization}%
           </strong>
@@ -184,22 +191,26 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
         </article>
 
         <article className="pdm-kpi-card">
-          <span className="eyebrow-pill">Purchase Orders</span>
-          <strong className="pdm-kpi-val" style={{ color: lockedPOsCount > 0 ? '#dc2626' : undefined }}>
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><ShoppingCart size={13} aria-hidden="true" /> Purchase Orders</span>
+          </div>
+          <strong className="pdm-kpi-value tabular-nums" style={{ color: lockedPOsCount > 0 ? '#dc2626' : undefined }}>
             {purchaseOrders.length} PO{purchaseOrders.length === 1 ? '' : 's'}
           </strong>
           <span className="pdm-kpi-foot">
             {lockedPOsCount > 0
               ? `${lockedPOsCount} locked overrun`
               : pendingPurchases.length > 0
-                ? `${pendingPurchases.length} pending (₹${(totalPendingPurchaseCost / 1000).toFixed(0)}k)`
+                ? `${pendingPurchases.length} pending (${formatLakhs(totalPendingPurchaseCost)})`
                 : 'All POs authorized'}
           </span>
         </article>
 
         <article className="pdm-kpi-card">
-          <span className="eyebrow-pill">Yard Stock</span>
-          <strong className="pdm-kpi-val">{allocations.length} Issued</strong>
+          <div className="pdm-kpi-head">
+            <span className="pdm-kpi-label"><Boxes size={13} aria-hidden="true" /> Yard Stock</span>
+          </div>
+          <strong className="pdm-kpi-value tabular-nums">{allocations.length} Issued</strong>
           <span className="pdm-kpi-foot">
             {pendingAllocations.length > 0
               ? `${pendingAllocations.length} awaiting sign-off`
@@ -348,20 +359,20 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
 
       {/* Purchase Orders Table */}
       {(materialSubView === 'all' || materialSubView === 'pos') && (
-        <div className="apple-table-card">
-          <div className="apple-table-header">
-            <div className="apple-table-title">
-              <Truck size={15} color="#059669" aria-hidden="true" />
+        <section className="pdm-section" aria-label="Authorized Vendor Purchase Orders">
+          <div className="pdm-section-head">
+            <h3 className="pdm-section-title" style={{ margin: 0 }}>
+              <Truck size={15} color="#c2410c" aria-hidden="true" />
               <span>Authorized Vendor Purchase Orders ({purchaseOrders.length})</span>
-            </div>
+            </h3>
           </div>
 
           {purchaseOrders.length === 0 ? (
-            <div style={{ padding: '28px 20px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)' }}>
-              No vendor purchase orders issued yet. Click &ldquo;+ Request Purchase (PO)&rdquo; to create one.
+            <div className="pdm-empty">
+              No vendor purchase orders issued yet. Click <strong>Request Purchase (PO)</strong> above to create one.
             </div>
           ) : (
-            <div className="table-container" style={{ border: 'none', borderRadius: 0 }}>
+            <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Vendor Purchase Orders table">
               <table className="modern-table">
                 <thead>
                   <tr>
@@ -385,10 +396,12 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                         <td className="cell-code">{po.poNumber}</td>
                         <td>
                           <div className="cell-highlight">{po.supplierName}</div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{po.issueDate}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            {formatShortDate(po.issueDate, true)}
+                          </div>
                         </td>
                         <td>{itemsSummary}</td>
-                        <td className="cell-amount">₹{po.totalAmount.toLocaleString('en-IN')}</td>
+                        <td className="cell-amount tabular-nums">{formatInr(po.totalAmount)}</td>
                         <td>
                           <span
                             className={`status-pill ${
@@ -402,7 +415,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                             {po.status}
                           </span>
                         </td>
-                        <td className="num-val">{po.budgetCheck?.resultingUtilization ?? 0}%</td>
+                        <td className="num-val tabular-nums">{po.budgetCheck?.resultingUtilization ?? 0}%</td>
                         <td>
                           {po.proofAttachment ? (
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -452,25 +465,25 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
               </table>
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* Yard Stock Ledger Table */}
       {(materialSubView === 'all' || materialSubView === 'stock') && (
-        <div className="apple-table-card">
-          <div className="apple-table-header">
-            <div className="apple-table-title">
-              <Boxes size={15} color="#059669" aria-hidden="true" />
+        <section className="pdm-section" aria-label="Yard Stock Movements">
+          <div className="pdm-section-head">
+            <h3 className="pdm-section-title" style={{ margin: 0 }}>
+              <Boxes size={15} color="#c2410c" aria-hidden="true" />
               <span>Yard Stock Movements ({stockMovements.length})</span>
-            </div>
+            </h3>
           </div>
 
           {stockMovements.length === 0 ? (
-            <div style={{ padding: '28px 20px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)' }}>
+            <div className="pdm-empty">
               No warehouse stock movements recorded yet for this project.
             </div>
           ) : (
-            <div className="table-container" style={{ border: 'none', borderRadius: 0 }}>
+            <div className="pdm-table-wrap" tabIndex={0} role="region" aria-label="Yard Stock Movements table">
               <table className="modern-table">
                 <thead>
                   <tr>
@@ -496,7 +509,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
                           {sm.movementType}
                         </span>
                       </td>
-                      <td className="cell-amount">
+                      <td className="cell-amount tabular-nums">
                         {sm.qty} {sm.uom}
                       </td>
                       <td className="cell-code">{sm.referenceNo}</td>
@@ -508,7 +521,7 @@ export const MaterialsTab: React.FC<MaterialsTabProps> = ({
               </table>
             </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

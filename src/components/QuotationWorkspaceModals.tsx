@@ -71,6 +71,14 @@ const makeBlankRow = (idx: number): QuotationLineItem => ({
   taxRate: 18,
 });
 
+const hasMeaningfulLineItem = (it: QuotationLineItem): boolean =>
+  Boolean(
+    (it.description && it.description.trim().length > 0) ||
+    (it.specifications && it.specifications.trim().length > 0) ||
+    Number(it.unitCost) > 0 ||
+    Number(it.unitPrice) > 0
+  );
+
 const SAMPLE_QUOTATION_TEXT = `Customer: Kirloskar Pneumatic Co. Ltd.
 Contact Person: Vikram Deshmukh
 Email: vikram.deshmukh@kirloskarpneumatic.com
@@ -107,6 +115,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const [extractError, setExtractError] = useState<string | null>(null);
   const [clearedNotice, setClearedNotice] = useState('');
   const [extractionMeta, setExtractionMeta] = useState<QuotationExtractionResult | null>(null);
+  const [pendingExtraction, setPendingExtraction] = useState<QuotationExtractionResult | null>(null);
+  const [mergeResultNotice, setMergeResultNotice] = useState('');
   const [aiStatus, setAiStatus] = useState<AiSettingsStatusDto | null>(null);
   const [expandedFieldTarget, setExpandedFieldTarget] = useState<ExpandableFieldTarget | null>(null);
 
@@ -145,6 +155,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
   const custInputRef = useRef<HTMLInputElement>(null);
   const contactInputRef = useRef<HTMLInputElement>(null);
   const revReasonRef = useRef<HTMLInputElement>(null);
+  const pendingChoiceRef = useRef<HTMLDivElement>(null);
 
   const applyCustomerFromMaster = (company: string) => {
     const cust = customers.find(c => c.companyName === company);
@@ -172,6 +183,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setExtractError(null);
     setClearedNotice('');
     setExtractionMeta(null);
+    setPendingExtraction(null);
+    setMergeResultNotice('');
     setExpandedFieldTarget(null);
 
     let cancelled = false;
@@ -282,39 +295,103 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     };
   }, [open, mode, existingQuote, initialLead, initialItems, initialPaymentTerms]);
 
-  const applyQuotationExtraction = (res: QuotationExtractionResult) => {
+  useEffect(() => {
+    if (!pendingExtraction) return;
+    pendingChoiceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    pendingChoiceRef.current?.focus();
+  }, [pendingExtraction]);
+
+  const commitQuotationExtraction = (
+    res: QuotationExtractionResult,
+    itemMergeMode: 'replace' | 'add'
+  ) => {
+    const existingFilled = items.filter(hasMeaningfulLineItem);
+    const incomingItems = res.lineItems && res.lineItems.length > 0 ? res.lineItems : [];
+    const stamp = Date.now();
+    const freshIncoming = incomingItems.map((it, idx) => ({
+      ...it,
+      id: `q-ai-${stamp}-${idx}`,
+    }));
+
     setClearedNotice('');
     setExtractError(null);
+    setPendingExtraction(null);
     setExtractionMeta(res);
-    if (res.customerName) setCustomerName(res.customerName);
-    if (res.contactPerson) setContactPerson(res.contactPerson);
-    if (res.email) setCustomerEmail(res.email);
-    if (res.phone) setCustomerPhone(res.phone);
-    if (res.gstin) setCustomerGstin(res.gstin);
-    if (res.address) setCustomerAddress(res.address);
+
+    // When adding items to an existing lead/quotation, keep filled customer details untouched
+    // and only fill fields that are still blank. When replacing, update extracted fields directly.
+    const onlyIfBlank = itemMergeMode === 'add';
+    if (res.customerName && (!onlyIfBlank || !customerName.trim())) setCustomerName(res.customerName);
+    if (res.contactPerson && (!onlyIfBlank || !contactPerson.trim())) setContactPerson(res.contactPerson);
+    if (res.email && (!onlyIfBlank || !customerEmail.trim())) setCustomerEmail(res.email);
+    if (res.phone && (!onlyIfBlank || !customerPhone.trim())) setCustomerPhone(res.phone);
+    if (res.gstin && (!onlyIfBlank || !customerGstin.trim())) setCustomerGstin(res.gstin);
+    if (res.address && (!onlyIfBlank || !customerAddress.trim())) setCustomerAddress(res.address);
     const resolvedState = resolveGstStateInfo(res.gstin, res.stateCode).code;
-    if (resolvedState) setCustomerStateCode(resolvedState);
-    if (res.sourceFileName) setRfqFileName(res.sourceFileName);
+    if (resolvedState && (!onlyIfBlank || !customerGstin.trim())) setCustomerStateCode(resolvedState);
+    if (res.sourceFileName && (!onlyIfBlank || !rfqFileName.trim())) setRfqFileName(res.sourceFileName);
     if (res.documentUnderstanding) {
-      setRfqSpecifications(res.documentUnderstanding.slice(0, 500));
+      if (!onlyIfBlank || !rfqSpecifications.trim()) {
+        setRfqSpecifications(res.documentUnderstanding.slice(0, 500));
+      }
       if (!projectTitle.trim()) setProjectTitle(res.documentUnderstanding.slice(0, 90));
     }
-    if (res.rfqNumber) setRfqNumber(res.rfqNumber);
-    if (res.rfqDate) setRfqDate(res.rfqDate);
-    if (res.vertical) setVertical(res.vertical);
-    if (res.deliveryWeeks > 0) setLeadTimeWeeks(res.deliveryWeeks);
-    if (res.validityDays > 0) setValidityDays(res.validityDays);
-    if (res.deliveryBasis) setDeliveryBasis(res.deliveryBasis);
-    if (res.discountPercent > 0) setDiscountPercent(res.discountPercent);
-    if (res.paymentTerms) setPaymentTerms(res.paymentTerms);
-    if (res.termsAndConditions) setTermsAndConditions(res.termsAndConditions);
-    if (res.lineItems && res.lineItems.length > 0) {
-      setItems(res.lineItems.map(it => ({ ...it })));
+    if (res.rfqNumber && (!onlyIfBlank || !rfqNumber.trim())) setRfqNumber(res.rfqNumber);
+    if (res.rfqDate && (!onlyIfBlank || !rfqDate.trim())) setRfqDate(res.rfqDate);
+    if (res.vertical && !onlyIfBlank) setVertical(res.vertical);
+    if (res.deliveryWeeks > 0 && !onlyIfBlank) setLeadTimeWeeks(res.deliveryWeeks);
+    if (res.validityDays > 0 && !onlyIfBlank) setValidityDays(res.validityDays);
+    if (res.deliveryBasis && (!onlyIfBlank || !deliveryBasis.trim())) setDeliveryBasis(res.deliveryBasis);
+    if (res.discountPercent > 0 && !onlyIfBlank) setDiscountPercent(res.discountPercent);
+    if (res.paymentTerms && (!onlyIfBlank || !paymentTerms.trim())) setPaymentTerms(res.paymentTerms);
+    if (res.termsAndConditions && (!onlyIfBlank || !termsAndConditions.trim())) {
+      setTermsAndConditions(res.termsAndConditions);
     }
+
+    if (freshIncoming.length > 0) {
+      if (itemMergeMode === 'add' && existingFilled.length > 0) {
+        setItems([...existingFilled, ...freshIncoming]);
+        setMergeResultNotice(
+          `Added ${freshIncoming.length} new ${freshIncoming.length === 1 ? 'item' : 'items'} below your ${existingFilled.length} existing ${existingFilled.length === 1 ? 'item' : 'items'} (${existingFilled.length + freshIncoming.length} total).`
+        );
+      } else {
+        setItems(freshIncoming);
+        setMergeResultNotice(
+          existingFilled.length > 0
+            ? `Replaced ${existingFilled.length} existing ${existingFilled.length === 1 ? 'item' : 'items'} with ${freshIncoming.length} ${freshIncoming.length === 1 ? 'item' : 'items'} from "${res.sourceFileName || 'document'}".`
+            : ''
+        );
+      }
+    } else {
+      setMergeResultNotice('');
+    }
+
     if (mode === 'revise' && !revisionReason.trim() && res.documentUnderstanding) {
       setRevisionReason(res.documentUnderstanding.slice(0, 180));
     }
     setErrors([]);
+  };
+
+  const applyQuotationExtraction = (res: QuotationExtractionResult) => {
+    setClearedNotice('');
+    setExtractError(null);
+    setMergeResultNotice('');
+    const existingFilledCount = items.filter(hasMeaningfulLineItem).length;
+    const incomingCount = res.lineItems ? res.lineItems.length : 0;
+
+    // Ask the user before overwriting items when this lead/quotation already has rows listed
+    if (existingFilledCount > 0 && incomingCount > 0) {
+      setPendingExtraction(res);
+      return;
+    }
+
+    commitQuotationExtraction(res, 'replace');
+  };
+
+  const handleCancelPendingExtraction = () => {
+    setPendingExtraction(null);
+    setAttachedFile(null);
+    setMergeResultNotice('Import cancelled. Your existing items were kept untouched.');
   };
 
   const handleQuotationFileSelected = async (meta: AttachedFileMeta) => {
@@ -322,6 +399,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     if (!meta.rawFile) return;
     setExtracting(true);
     setExtractError(null);
+    setPendingExtraction(null);
+    setMergeResultNotice('');
     setExtractStatusMsg(`Reading ${meta.name}...`);
     try {
       const result = await extractQuotationFromFileWithAi(
@@ -345,6 +424,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     if (!textToParse.trim()) return;
     setExtracting(true);
     setExtractError(null);
+    setPendingExtraction(null);
+    setMergeResultNotice('');
     setExtractStatusMsg('Analyzing pasted document with OpenRouter AI...');
     try {
       const result = await extractQuotationFromTextWithAi(
@@ -367,6 +448,8 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     setAttachedFile(null);
     setRawPasteText('');
     setExtractionMeta(null);
+    setPendingExtraction(null);
+    setMergeResultNotice('');
     setExtractStatusMsg('');
     setExtractError(null);
     setErrors([]);
@@ -451,7 +534,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
     }
     if (proceedToNextStage && !allRowsCosted) {
       errs.push(
-        'Compulsory Costing Gate: Every line item must have Qty > 0, Internal Unit Cost > ₹0, and Selling Unit Rate > ₹0 before advancing to the next stage.'
+        'Compulsory Costing Gate: Every line item must have Qty > 0, Internal Unit Purchase Cost > ₹0, and Selling Unit Rate > ₹0 before advancing to the next stage.'
       );
     }
     if (mode === 'revise' && !revisionReason.trim()) {
@@ -759,6 +842,155 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
             }
           />
 
+          {pendingExtraction && (() => {
+            const existingCount = items.filter(hasMeaningfulLineItem).length;
+            const incomingItems = pendingExtraction.lineItems || [];
+            const incomingCount = incomingItems.length;
+            const previewItems = incomingItems.slice(0, 3);
+            const extraCount = Math.max(0, incomingCount - previewItems.length);
+            return (
+              <div
+                ref={pendingChoiceRef}
+                tabIndex={-1}
+                role="region"
+                aria-labelledby="pending-autofill-choice-title"
+                style={{
+                  background: 'linear-gradient(135deg, #fffaf5 0%, #fff3e8 100%)',
+                  border: '1.5px solid rgba(253, 103, 2, 0.45)',
+                  borderRadius: '12px',
+                  padding: '13px 15px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  outlineOffset: '2px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                  <div
+                    style={{
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '8px',
+                      background: '#ffedd5',
+                      color: '#c2410c',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      marginTop: '1px',
+                    }}
+                    aria-hidden="true"
+                  >
+                    <AlertTriangle size={16} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      id="pending-autofill-choice-title"
+                      style={{ fontSize: '13.5px', fontWeight: 700, color: '#2b1408', lineHeight: 1.3 }}
+                    >
+                      Replace existing items or add to the list?
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#5c3a28', marginTop: '3px', lineHeight: 1.45 }}>
+                      Found <strong>{incomingCount}</strong> new {incomingCount === 1 ? 'item' : 'items'} in{' '}
+                      <strong>&ldquo;{pendingExtraction.sourceFileName || 'this document'}&rdquo;</strong>. This quotation already has{' '}
+                      <strong>{existingCount}</strong> {existingCount === 1 ? 'item' : 'items'} listed below. Your existing items won&rsquo;t change until you choose an option.
+                    </div>
+                    {previewItems.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: '7px',
+                          padding: '7px 10px',
+                          borderRadius: '8px',
+                          background: 'rgba(255, 255, 255, 0.85)',
+                          border: '1px solid rgba(94, 32, 4, 0.1)',
+                          fontSize: '11.5px',
+                          color: '#5c3a28',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '3px',
+                        }}
+                      >
+                        <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#9a3412', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                          New items detected
+                        </span>
+                        {previewItems.map((it, idx) => (
+                          <div key={idx} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            • {it.description || it.specifications || `Item ${idx + 1}`}
+                            {Number(it.qty) > 0 ? ` (${it.qty} ${it.uom || 'Nos'})` : ''}
+                          </div>
+                        ))}
+                        {extraCount > 0 && (
+                          <div style={{ fontSize: '11px', color: '#785542', fontWeight: 600 }}>
+                            + {extraCount} more {extraCount === 1 ? 'item' : 'items'}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: '12px', padding: '6px 12px' }}
+                    onClick={handleCancelPendingExtraction}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      fontSize: '12px',
+                      padding: '6px 14px',
+                      borderColor: 'rgba(185, 28, 28, 0.35)',
+                      color: '#991b1b',
+                      background: '#ffffff',
+                    }}
+                    onClick={() => commitQuotationExtraction(pendingExtraction, 'replace')}
+                  >
+                    Replace All ({incomingCount})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ fontSize: '12px', padding: '6px 14px' }}
+                    onClick={() => commitQuotationExtraction(pendingExtraction, 'add')}
+                  >
+                    <Plus size={13} aria-hidden="true" />
+                    <span>Add to Existing ({existingCount + incomingCount} Total)</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {mergeResultNotice && !pendingExtraction && (() => {
+            const isCancelled = mergeResultNotice.startsWith('Import cancelled');
+            return (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '9px',
+                  background: isCancelled ? '#f8fafc' : '#f0fdf4',
+                  border: isCancelled ? '1px solid #cbd5e1' : '1px solid rgba(5, 150, 105, 0.25)',
+                  color: isCancelled ? '#334155' : '#166534',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                }}
+              >
+                {!isCancelled && <CheckCircle2 size={14} aria-hidden="true" style={{ flexShrink: 0 }} />}
+                <span>{mergeResultNotice}</span>
+              </div>
+            );
+          })()}
+
           {errors.length > 0 && (
             <div
               role="status"
@@ -1064,7 +1296,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                     '--label-3': "'HSN/SAC'",
                     '--label-4': "'Qty *'",
                     '--label-5': "'UOM'",
-                    '--label-6': "'Unit Cost (₹) *'",
+                    '--label-6': "'Unit Purchase Cost (₹) *'",
                     '--label-7': "'Selling Rate (₹) *'",
                     '--label-8': "'Dis%'",
                     '--label-9': "'GST %'",
@@ -1079,7 +1311,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                     <th scope="col" style={{ width: '82px' }}>HSN/SAC</th>
                     <th scope="col" style={{ width: '74px' }}>Qty *</th>
                     <th scope="col" style={{ width: '74px' }}>UOM</th>
-                    <th scope="col" style={{ width: '114px' }}>Unit Cost (₹) *</th>
+                    <th scope="col" style={{ width: '148px' }}>Unit Purchase Cost (₹) *</th>
                     <th scope="col" style={{ width: '116px' }}>Selling Rate (₹) *</th>
                     <th scope="col" style={{ width: '72px' }}>Dis%</th>
                     <th scope="col" style={{ width: '74px' }}>GST %</th>
@@ -1197,7 +1429,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
                             aria-invalid={submitAttempted && Number(it.unitCost) <= 0 ? 'true' : 'false'}
                             value={it.unitCost}
                             onChange={e => updateRow(idx, 'unitCost', Number(e.target.value))}
-                            aria-label={`Item ${idx + 1} Internal Unit Cost`}
+                            aria-label={`Item ${idx + 1} Internal Unit Purchase Cost`}
                           />
                         </td>
                         <td>
@@ -1312,7 +1544,7 @@ export const EditableQuotationModal: React.FC<EditableQuotationModalProps> = ({
             {!step1Done
               ? 'Enter Customer Company * and Contact Person * to save.'
               : !allRowsCosted
-                ? 'Fill Unit Cost * & Selling Rate * on each item before sending.'
+                ? 'Fill Unit Purchase Cost * & Selling Rate * on each item before sending.'
                 : 'Costing verified — ready to save or share with client.'}
           </div>
           <div className="po-footer-actions">

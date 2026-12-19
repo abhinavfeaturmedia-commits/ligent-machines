@@ -456,7 +456,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
             </div>
 
             <div className="explain-banner">
-              <ShieldCheck size={16} color="#059669" style={{ flexShrink: 0 }} aria-hidden="true" />
+              <ShieldCheck size={16} color="#15803d" style={{ flexShrink: 0 }} aria-hidden="true" />
               <span>
                 Routed to Plant Head <strong>{liveProject.owner}</strong> for approval before stock debit.
               </span>
@@ -728,7 +728,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Edit3 size={16} color="#059669" aria-hidden="true" />
+            <Edit3 size={16} color="#c2410c" aria-hidden="true" />
             <div>
               <h1 id="pdm-edit-stage-title" style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                 Edit Milestone Stage
@@ -805,7 +805,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid rgba(15, 23, 42, 0.08)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: 'var(--bg-card-subtle)', borderRadius: '8px', border: '1px solid rgba(94, 32, 4, 0.09)' }}>
               <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Roadmap Order</span>
               <div className="pdm-actions-row">
                 <button type="button" className="btn-secondary pdm-btn-compact" onClick={() => p.onMoveStage(p.editStageId, 'up')}>
@@ -838,7 +838,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <BookOpen size={17} color="#059669" aria-hidden="true" />
+            <BookOpen size={17} color="#c2410c" aria-hidden="true" />
             <div>
               <h1 id="pdm-sop-title" style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                 Vertical Milestone SOP Templates
@@ -858,7 +858,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
           </button>
         </div>
 
-        <div style={{ padding: '10px 24px', borderBottom: '1px solid rgba(15, 23, 42, 0.06)', background: '#fafbfc', overflowX: 'auto' }}>
+        <div style={{ padding: '10px 24px', borderBottom: '1px solid rgba(94, 32, 4, 0.08)', background: 'var(--bg-secondary)', overflowX: 'auto', flexShrink: 0 }}>
           <div className="apple-segmented-group" role="tablist" aria-label="Business vertical templates">
             {(['Civil Construction', 'Machine Repair & Selling', 'Fabrication', 'Machine Shop'] as BusinessVertical[]).map(vert => (
               <button
@@ -894,8 +894,8 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
             <form
               onSubmit={p.onAddStageToTemplate}
               style={{
-                background: '#f8fafc',
-                border: '1px dashed rgba(5, 150, 105, 0.4)',
+                background: 'var(--bg-card-subtle)',
+                border: '1px dashed rgba(194, 65, 12, 0.35)',
                 borderRadius: '10px',
                 padding: '12px',
                 display: 'flex',
@@ -960,8 +960,8 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                   gap: '12px',
                   padding: '10px 12px',
                   borderRadius: '10px',
-                  background: '#f8fafc',
-                  border: '1px solid rgba(15, 23, 42, 0.08)'
+                  background: 'var(--bg-card-subtle)',
+                  border: '1px solid rgba(94, 32, 4, 0.09)'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
@@ -981,7 +981,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                   {p.verticalTemplates.length > 1 && (
                     <button
                       type="button"
-                      className="pdm-icon-btn danger"
+                      className="pdm-icon-btn is-danger"
                       aria-label={`Remove ${t.title}`}
                       onClick={() => p.onDeleteStageFromTemplate(t.id)}
                     >
@@ -1021,7 +1021,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
           <>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <ShieldCheck size={17} color="#059669" aria-hidden="true" />
+                <ShieldCheck size={17} color="#c2410c" aria-hidden="true" />
                 <div>
                   <h1 id="pdm-task-proof-title" style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                     Task Verification Proof
@@ -1152,7 +1152,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
           <>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Paperclip size={16} color="#059669" aria-hidden="true" />
+                <Paperclip size={16} color="#c2410c" aria-hidden="true" />
                 <h1 id="pdm-view-proof-title" style={{ fontSize: '15.5px', fontWeight: 700, margin: 0 }}>
                   Task Verification Evidence
                 </h1>
@@ -1232,7 +1232,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Layers size={17} color="#059669" aria-hidden="true" />
+            <Layers size={17} color="#c2410c" aria-hidden="true" />
             <div>
               <h1 id="pdm-budget-mgr-title" style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                 Budget &amp; Stage Allocation
@@ -1344,9 +1344,9 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                           justifyContent: 'space-between',
                           gap: '10px',
                           padding: '8px 10px',
-                          background: '#f8fafc',
+                          background: 'var(--bg-card-subtle)',
                           borderRadius: '8px',
-                          border: '1px solid rgba(15, 23, 42, 0.08)'
+                          border: '1px solid rgba(94, 32, 4, 0.09)'
                         }}
                       >
                         <label
@@ -1641,7 +1641,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Receipt size={17} color="#059669" aria-hidden="true" />
+            <Receipt size={17} color="#c2410c" aria-hidden="true" />
             <div>
               <h1 id="pdm-create-inv-title" style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                 Create &amp; Issue Tax Invoice
@@ -1663,9 +1663,11 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
 
         <form onSubmit={p.onGenerateCustomerInvoice} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
           <div className="modal-body">
-            <div className="apple-segmented-group" style={{ width: '100%' }}>
+            <div className="apple-segmented-group" role="tablist" aria-label="Invoice billing mode" style={{ width: '100%' }}>
               <button
                 type="button"
+                role="tab"
+                aria-selected={p.invoicingMode === 'milestone'}
                 className={`apple-segmented-btn ${p.invoicingMode === 'milestone' ? 'active' : ''}`}
                 style={{ flex: 1, justifyContent: 'center' }}
                 onClick={() => {
@@ -1694,6 +1696,8 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={p.invoicingMode === 'remaining'}
                 className={`apple-segmented-btn ${p.invoicingMode === 'remaining' ? 'active' : ''}`}
                 style={{ flex: 1, justifyContent: 'center' }}
                 onClick={() => {
@@ -1708,7 +1712,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
             </div>
 
             {p.invoicingMode === 'milestone' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+              <div className="pdm-stage-select-grid" role="group" aria-label="Select milestone stage">
                 {projectStages.map((st, idx) => {
                   const isBilled = invoices.some(
                     inv =>
@@ -1716,27 +1720,35 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                       st.title.toLowerCase().includes(inv.milestoneTitle.toLowerCase())
                   );
                   const isSelected = p.invStageId === st.id;
+                  const stageDefaultAmount =
+                    st.budgetAllocated && st.budgetAllocated > 0
+                      ? st.budgetAllocated
+                      : Math.round(p.contractPoValue / (projectStages.length || 1));
                   return (
                     <button
                       key={st.id}
                       type="button"
+                      aria-pressed={isSelected}
                       className={`pdm-stage-card ${isSelected ? 'is-selected' : ''}`}
-                      style={{ minHeight: 'auto' }}
+                      style={{ minHeight: 'auto', textAlign: 'left', justifyContent: 'space-between' }}
                       onClick={() => {
                         p.setInvStageId(st.id);
                         p.setInvMilestoneTitle(`Milestone Stage 0${st.order || idx + 1}: ${st.title}`);
-                        p.setInvBaseAmount(
-                          st.budgetAllocated && st.budgetAllocated > 0
-                            ? st.budgetAllocated
-                            : Math.round(p.contractPoValue / (projectStages.length || 1))
-                        );
+                        p.setInvBaseAmount(stageDefaultAmount);
                       }}
                     >
-                      <div className="pdm-stage-card-top">
-                        <span className="eyebrow-pill">Stage 0{st.order || idx + 1}</span>
-                        {isBilled && <span className="status-pill completed">Invoiced</span>}
+                      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div className="pdm-stage-card-top">
+                          <span className="eyebrow-pill">Stage 0{st.order || idx + 1}</span>
+                          {isBilled && <span className="status-pill completed">Invoiced</span>}
+                        </div>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-primary-dark)', lineHeight: 1.3 }}>
+                          {st.title}
+                        </span>
                       </div>
-                      <span style={{ fontSize: '12px', fontWeight: 600 }}>{st.title}</span>
+                      <span className="tabular-nums" style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                        {formatLakhs(stageDefaultAmount, 2)}
+                      </span>
                     </button>
                   );
                 })}
@@ -1814,7 +1826,10 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
                 />
               </div>
               <div className="form-group">
-                <label htmlFor="pdm-inv-poref" className="form-label">Customer PO Reference</label>
+                <label htmlFor="pdm-inv-poref" className="form-label">
+                  <span>Customer PO Reference</span>
+                  <span className="form-hint">Auto-linked</span>
+                </label>
                 <input
                   id="pdm-inv-poref"
                   type="text"
@@ -1840,7 +1855,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
               </div>
               <div className="pdm-mini-stat is-good">
                 <span className="eyebrow-pill">Total</span>
-                <strong className="num-val" style={{ color: '#059669' }}>
+                <strong className="num-val" style={{ color: '#15803d' }}>
                   ₹{Math.round(p.invBaseAmount * (1 + p.invTaxRate / 100)).toLocaleString('en-IN')}
                 </strong>
               </div>
@@ -1870,7 +1885,7 @@ export const ProjectSubModals: React.FC<ProjectSubModalsProps> = (p) => {
           <>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Mail size={16} color="#059669" aria-hidden="true" />
+                <Mail size={16} color="#c2410c" aria-hidden="true" />
                 <h1 id="pdm-share-email-title" style={{ fontSize: '15.5px', fontWeight: 700, margin: 0 }}>
                   Share Tax Invoice via Email
                 </h1>

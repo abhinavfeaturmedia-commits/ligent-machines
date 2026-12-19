@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useTransition, lazy, Suspense } from 'react';
 import '../styles/components.css';
 import '../styles/printDocuments.css';
 import { Sidebar, NavTab } from './Sidebar';
@@ -10,51 +10,53 @@ import { canAccessTab, getRolePolicy } from '../services/rbac';
 import { fetchWorkspaceState, signOutStaff, type WorkspaceLoadResponse } from '../services/authClient';
 import { appEnv } from '../config/env';
 import { NavigationIntent, NavigationTab, UserProfile, UserRole } from '../types';
+import { getDefaultBriefingMode, shouldAutoOpenBriefing } from './briefing/briefingPrefs';
+import { moduleLoaders, scheduleIdleModulePrefetch } from './modulePreloaders';
 
 const DashboardView = lazy(() =>
-  import('../modules/DashboardView').then(m => ({ default: m.DashboardView }))
+  moduleLoaders.dashboard().then(m => ({ default: m.DashboardView }))
 );
 const AnalyticsModule = lazy(() =>
-  import('../modules/AnalyticsModule').then(m => ({ default: m.AnalyticsModule }))
+  moduleLoaders.analytics().then(m => ({ default: m.AnalyticsModule }))
 );
 const SalesModule = lazy(() =>
-  import('../modules/SalesModule').then(m => ({ default: m.SalesModule }))
+  moduleLoaders.commercial().then(m => ({ default: m.SalesModule }))
 );
 const ProjectsModule = lazy(() =>
-  import('../modules/ProjectsModule').then(m => ({ default: m.ProjectsModule }))
+  moduleLoaders.projects().then(m => ({ default: m.ProjectsModule }))
 );
 const InventoryModule = lazy(() =>
-  import('../modules/InventoryModule').then(m => ({ default: m.InventoryModule }))
+  moduleLoaders.inventory().then(m => ({ default: m.InventoryModule }))
 );
 const ProcurementModule = lazy(() =>
-  import('../modules/ProcurementModule').then(m => ({ default: m.ProcurementModule }))
+  moduleLoaders.procurement().then(m => ({ default: m.ProcurementModule }))
 );
 const FinanceModule = lazy(() =>
-  import('../modules/FinanceModule').then(m => ({ default: m.FinanceModule }))
+  moduleLoaders.finance().then(m => ({ default: m.FinanceModule }))
 );
 const EInvoiceModule = lazy(() =>
-  import('../modules/EInvoiceModule').then(m => ({ default: m.EInvoiceModule }))
+  moduleLoaders.einvoice().then(m => ({ default: m.EInvoiceModule }))
 );
 const ApprovalsModule = lazy(() =>
-  import('../modules/ApprovalsModule').then(m => ({ default: m.ApprovalsModule }))
+  moduleLoaders.approvals().then(m => ({ default: m.ApprovalsModule }))
 );
 const InboxModule = lazy(() =>
-  import('../modules/InboxModule').then(m => ({ default: m.InboxModule }))
+  moduleLoaders.inbox().then(m => ({ default: m.InboxModule }))
 );
 const ReportsModule = lazy(() =>
-  import('../modules/ReportsModule').then(m => ({ default: m.ReportsModule }))
+  moduleLoaders.reports().then(m => ({ default: m.ReportsModule }))
 );
 const MasterDataModule = lazy(() =>
-  import('../modules/MasterDataModule').then(m => ({ default: m.MasterDataModule }))
+  moduleLoaders['master-data']().then(m => ({ default: m.MasterDataModule }))
 );
 const StaffManagementModule = lazy(() =>
-  import('../modules/StaffManagementModule').then(m => ({ default: m.StaffManagementModule }))
+  moduleLoaders.staff().then(m => ({ default: m.StaffManagementModule }))
 );
 const SettingsModule = lazy(() =>
-  import('../modules/SettingsModule').then(m => ({ default: m.SettingsModule }))
+  moduleLoaders.settings().then(m => ({ default: m.SettingsModule }))
 );
 const DirectorBriefingModal = lazy(() =>
-  import('./DirectorBriefingModal').then(m => ({ default: m.DirectorBriefingModal }))
+  moduleLoaders.briefing().then(m => ({ default: m.DirectorBriefingModal }))
 );
 const DemoTourModal = lazy(() =>
   import('./DemoTourModal').then(m => ({ default: m.DemoTourModal }))
@@ -120,6 +122,7 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isSearchPaletteOpen, setIsSearchPaletteOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [, startTransition] = useTransition();
 
   useEffect(() => {
     ensureErpMonoFont();
@@ -178,7 +181,7 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
   useEffect(() => {
     const unsub = industrialStore.subscribe(() => {
       const nextRole = industrialStore.getCurrentRole();
-      setCurrentRole(nextRole);
+      setCurrentRole(prev => (prev === nextRole ? prev : nextRole));
       setActiveTab(prevTab => {
         if (!canAccessTab(nextRole, prevTab as NavigationTab)) {
           setNavIntent(null);
@@ -186,9 +189,6 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
         }
         return prevTab;
       });
-      if (!canAccessTab(nextRole, 'briefing')) {
-        setIsDirectorBriefingOpen(false);
-      }
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -205,37 +205,69 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
     };
   }, []);
 
+  // Smart auto-open 60s Morning (< 4 PM) or Evening (>= 4 PM) Briefing once per user/period
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const modeNow = getDefaultBriefingMode();
+    if (!shouldAutoOpenBriefing(authenticatedUser.id, modeNow)) return;
+    const timer = window.setTimeout(() => {
+      if (shouldAutoOpenBriefing(authenticatedUser.id, getDefaultBriefingMode())) {
+        setIsDirectorBriefingOpen(true);
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [authenticatedUser.id]);
+
+  // Quietly prefetch high-traffic modules during idle time once the dashboard settles
+  useEffect(() => {
+    if (!workspaceReady) return;
+    return scheduleIdleModulePrefetch(currentRole);
+  }, [workspaceReady, currentRole]);
+
   const policy = getRolePolicy(currentRole);
 
-  const handleNavigate = (target: NavTab | NavigationIntent) => {
+  const handleNavigate = useCallback((target: NavTab | NavigationIntent) => {
     const roleNow = industrialStore.getCurrentRole();
     const rolePolicy = getRolePolicy(roleNow);
     const targetTab = (typeof target === 'string' ? target : target.tab) as NavigationTab;
 
-    if (!canAccessTab(roleNow, targetTab)) {
+    if (targetTab === 'briefing') {
       setNavIntent(null);
-      setActiveTab(rolePolicy.defaultTab as NavTab);
+      setIsDirectorBriefingOpen(true);
       return;
     }
 
-    if (typeof target === 'string') {
-      if (target === 'briefing') {
+    if (!canAccessTab(roleNow, targetTab)) {
+      startTransition(() => {
         setNavIntent(null);
-        setIsDirectorBriefingOpen(true);
-        return;
-      }
-      setNavIntent(null);
-      setActiveTab(target);
-    } else {
-      if (target.tab === 'briefing') {
-        setNavIntent(null);
-        setIsDirectorBriefingOpen(true);
-        return;
-      }
-      setNavIntent(target);
-      setActiveTab(target.tab as NavTab);
+        setActiveTab(rolePolicy.defaultTab as NavTab);
+      });
+      return;
     }
-  };
+
+    startTransition(() => {
+      if (typeof target === 'string') {
+        setNavIntent(null);
+        setActiveTab(target);
+      } else {
+        setNavIntent(target);
+        setActiveTab(target.tab as NavTab);
+      }
+    });
+  }, []);
+
+  const handleOpenBriefing = useCallback(() => {
+    setIsDirectorBriefingOpen(true);
+  }, []);
+
+  const handleOpenGrnModal = useCallback((poNumber?: string) => {
+    setGrnPreSelectedPo(poNumber);
+    setIsGrnModalOpen(true);
+  }, []);
+
+  const handleOpenSiteExpenseModal = useCallback(() => {
+    setIsExpenseModalOpen(true);
+  }, []);
 
   const handleLogout = async () => {
     await industrialStore.flushWorkspaceSave(true);
@@ -357,6 +389,7 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
             }
           }}
           onOpenSearchPalette={() => setIsSearchPaletteOpen(true)}
+          onOpenBriefing={handleOpenBriefing}
           onOpenNotifications={() => handleNavigate('inbox')}
           onOpenQuickAction={() => setIsQuickActionOpen(true)}
           onOpenStaffManagement={canAccessTab(currentRole, 'staff') ? () => handleNavigate('staff') : undefined}
@@ -396,17 +429,10 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
           <Suspense fallback={<LigentLoader label="Loading module..." variant="panel" showBrandTitle={false} />}>
             {(activeTab === 'dashboard' || !canAccessTab(currentRole, activeTab as NavigationTab)) && (
               <DashboardView
-                onOpenDirectorBriefing={() => {
-                  if (canAccessTab(currentRole, 'briefing')) {
-                    setIsDirectorBriefingOpen(true);
-                  }
-                }}
+                onOpenDirectorBriefing={handleOpenBriefing}
                 onNavigateToTab={handleNavigate}
-                onOpenGrnModal={(poNumber) => {
-                  setGrnPreSelectedPo(poNumber);
-                  setIsGrnModalOpen(true);
-                }}
-                onOpenSiteExpenseModal={() => setIsExpenseModalOpen(true)}
+                onOpenGrnModal={handleOpenGrnModal}
+                onOpenSiteExpenseModal={handleOpenSiteExpenseModal}
               />
             )}
 
@@ -490,7 +516,7 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
             />
           )}
 
-          {canAccessTab(currentRole, 'briefing') && isDirectorBriefingOpen && (
+          {isDirectorBriefingOpen && (
             <DirectorBriefingModal
               isOpen={isDirectorBriefingOpen}
               onClose={() => setIsDirectorBriefingOpen(false)}
@@ -498,6 +524,7 @@ export const ErpWorkspaceShell: React.FC<ErpWorkspaceShellProps> = ({
                 setIsDirectorBriefingOpen(false);
                 handleNavigate('approvals');
               }}
+              onNavigateToTab={handleNavigate}
             />
           )}
 

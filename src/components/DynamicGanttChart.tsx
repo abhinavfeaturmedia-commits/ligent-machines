@@ -41,10 +41,10 @@ interface SimpleGanttGroup {
 }
 
 const GROUP_PALETTE = [
-  { headerBg: '#e6a736', subBg: '#f6d89c' }, // Warm Gold
-  { headerBg: '#8db642', subBg: '#c8df9b' }, // Fresh Green
-  { headerBg: '#58b09c', subBg: '#b3ded4' }, // Soft Teal
-  { headerBg: '#4f84c4', subBg: '#b7d0ed' }, // Calm Blue
+  { headerBg: '#5e2004', subBg: '#f6ede6' }, // Deep Mahogany & Porcelain
+  { headerBg: '#9a3412', subBg: '#fff1e8' }, // Terracotta & Peach Cream
+  { headerBg: '#6b4c3b', subBg: '#f4ebe5' }, // Warm Walnut & Stone
+  { headerBg: '#44403c', subBg: '#f2f0ee' }, // Warm Charcoal & Sand
 ];
 
 function toDateMs(dateStr?: string): number {
@@ -54,10 +54,10 @@ function toDateMs(dateStr?: string): number {
 }
 
 function getBarColor(status: ProjectTask['status'], dueDate: string, todayStr: string): string {
-  if (status === 'Completed') return '#8db642'; // Green - Done
-  if (status === 'Blocked' || (dueDate && dueDate < todayStr)) return '#ef4444'; // Red - Delayed / Stuck
-  if (status === 'In Progress' || status === 'Under Review') return '#0ea5e9'; // Blue - Working Now
-  return '#e6a736'; // Gold Amber - Waiting / Planned
+  if (status === 'Completed') return '#15803d'; // Done (Green)
+  if (status === 'Blocked' || (dueDate && dueDate < todayStr)) return '#dc2626'; // Delayed / Stuck (Red)
+  if (status === 'In Progress' || status === 'Under Review') return '#0284c7'; // Working Now (Blue)
+  return '#d97706'; // Waiting / Planned (Amber)
 }
 
 export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
@@ -323,41 +323,23 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
   const completedCount = allTasks.filter(t => t.progress === 100 || t.status === 'Completed').length;
 
   return (
-    <article
-      style={{
-        background: '#ffffff',
-        border: '1px solid #e2e8f0',
-        borderRadius: '14px',
-        padding: '16px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '14px',
-      }}
-    >
+    <section className="pdm-section" aria-label={`Gantt schedule for ${project.name}`}>
       {/* Clean Header + Simple Day / Week / Month Switcher */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+      <div className="pdm-section-head">
         <div>
-          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+          <h3 className="pdm-section-title" style={{ margin: 0 }}>
             {title || `${project.name} (${project.code})`}
           </h3>
-          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+          <p className="pdm-section-sub">
             {onSelectTaskForProgress
-              ? 'Tap any colored bar or task to update today’s progress'
-              : 'Simple timeline of job stages'}
-          </div>
+              ? 'Click any scheduled bar or activity name to record daily progress'
+              : 'Execution timeline across project stages'}
+          </p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <span
-            className="tabular-nums"
-            style={{
-              fontSize: '11.5px',
-              fontWeight: 700,
-              padding: '4px 10px',
-              borderRadius: '9999px',
-              background: project.progressPercent === 100 ? '#dcfce7' : '#f1f5f9',
-              color: project.progressPercent === 100 ? '#065f46' : '#334155',
-            }}
+            className={`pill-badge tabular-nums ${project.progressPercent === 100 ? 'pill-green' : 'pill-neutral'}`}
           >
             {completedCount}/{allTasks.length} Done ({project.progressPercent}%)
           </span>
@@ -387,16 +369,15 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
       </div>
 
       {groups.length === 0 || allTasks.length === 0 ? (
-        <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '12.5px', background: '#f8fafc', borderRadius: '10px' }}>
+        <div className="pdm-empty">
           No tasks scheduled for this project yet.
         </div>
       ) : (
         <div
-          className="responsive-table-region"
+          className="pdm-table-wrap"
           tabIndex={0}
           role="region"
           aria-label={`Simple ${granularity} Gantt schedule for ${project.name}`}
-          style={{ border: '1px solid #cbd5e1', borderRadius: '6px', overflowX: 'auto' }}
         >
           <table
             style={{
@@ -414,14 +395,17 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                   rowSpan={2}
                   style={{
                     width: '230px',
-                    background: '#1e4976',
+                    position: 'sticky',
+                    left: 0,
+                    zIndex: 3,
+                    background: '#4a1c08',
                     color: '#ffffff',
                     fontWeight: 700,
-                    fontSize: '13px',
-                    textAlign: 'center',
-                    padding: '10px 12px',
-                    borderRight: '1px solid #ffffff',
-                    borderBottom: '1px solid #cbd5e1',
+                    fontSize: '12.5px',
+                    textAlign: 'left',
+                    padding: '10px 14px',
+                    borderRight: '1px solid rgba(255, 255, 255, 0.2)',
+                    borderBottom: '1px solid rgba(94, 32, 4, 0.16)',
                   }}
                 >
                   Activity
@@ -431,14 +415,17 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                   rowSpan={2}
                   style={{
                     width: '86px',
-                    background: '#4f84c4',
+                    position: 'sticky',
+                    left: '230px',
+                    zIndex: 3,
+                    background: '#6f371d',
                     color: '#ffffff',
                     fontWeight: 700,
-                    fontSize: '13px',
+                    fontSize: '12.5px',
                     textAlign: 'center',
                     padding: '10px 8px',
-                    borderRight: '1px solid #ffffff',
-                    borderBottom: '1px solid #cbd5e1',
+                    borderRight: '1px solid rgba(255, 255, 255, 0.25)',
+                    borderBottom: '1px solid rgba(94, 32, 4, 0.16)',
                   }}
                 >
                   Progress
@@ -452,10 +439,10 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                       background: tg.headerBg,
                       color: '#ffffff',
                       fontWeight: 700,
-                      fontSize: '12.5px',
+                      fontSize: '12px',
                       textAlign: 'center',
-                      padding: '6px 4px',
-                      borderRight: '1px solid #ffffff',
+                      padding: '7px 4px',
+                      borderRight: '1px solid rgba(255, 255, 255, 0.22)',
                     }}
                   >
                     {tg.label}
@@ -469,13 +456,13 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                     scope="col"
                     style={{
                       background: slot.subBg,
-                      color: '#1e293b',
+                      color: 'var(--color-primary-dark)',
                       fontWeight: 700,
-                      fontSize: granularity === 'day' ? '10.5px' : '11.5px',
+                      fontSize: granularity === 'day' ? '10.5px' : '11px',
                       textAlign: 'center',
                       padding: '5px 2px',
-                      borderRight: '1px solid #ffffff',
-                      borderBottom: '1px solid #cbd5e1',
+                      borderRight: '1px solid rgba(94, 32, 4, 0.08)',
+                      borderBottom: '1px solid rgba(94, 32, 4, 0.12)',
                     }}
                     title={slot.tooltip}
                   >
@@ -488,14 +475,18 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
               {groups.map(grp => (
                 <React.Fragment key={grp.id}>
                   {/* Main Task / Stage Group Row */}
-                  <tr style={{ background: '#ededed' }}>
+                  <tr style={{ background: '#f6efe9' }}>
                     <td
                       style={{
-                        padding: '8px 12px',
+                        position: 'sticky',
+                        left: 0,
+                        zIndex: 2,
+                        background: '#f6efe9',
+                        padding: '8px 14px',
                         fontWeight: 700,
-                        color: '#1e293b',
-                        borderRight: '1px solid #cbd5e1',
-                        borderBottom: '1px solid #cbd5e1',
+                        color: 'var(--color-primary-dark)',
+                        borderRight: '1px solid rgba(94, 32, 4, 0.1)',
+                        borderBottom: '1px solid rgba(94, 32, 4, 0.1)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -506,17 +497,21 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                     </td>
                     <td
                       style={{
+                        position: 'sticky',
+                        left: '230px',
+                        zIndex: 2,
+                        background: '#f6efe9',
                         padding: '8px',
-                        borderRight: '1px solid #cbd5e1',
-                        borderBottom: '1px solid #cbd5e1',
+                        borderRight: '1px solid rgba(94, 32, 4, 0.14)',
+                        borderBottom: '1px solid rgba(94, 32, 4, 0.1)',
                       }}
                     />
                     {slots.map(slot => (
                       <td
                         key={`${grp.id}-${slot.id}`}
                         style={{
-                          borderRight: '1px solid #e2e8f0',
-                          borderBottom: '1px solid #cbd5e1',
+                          borderRight: '1px solid rgba(94, 32, 4, 0.06)',
+                          borderBottom: '1px solid rgba(94, 32, 4, 0.1)',
                         }}
                       />
                     ))}
@@ -545,10 +540,14 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                       <tr key={t.id} style={{ background: '#ffffff' }}>
                         <td
                           style={{
+                            position: 'sticky',
+                            left: 0,
+                            zIndex: 2,
+                            background: '#ffffff',
                             padding: '8px 12px 8px 18px',
-                            color: '#1e293b',
-                            borderRight: '1px solid #cbd5e1',
-                            borderBottom: '1px solid #e2e8f0',
+                            color: 'var(--text-main)',
+                            borderRight: '1px solid rgba(94, 32, 4, 0.085)',
+                            borderBottom: '1px solid rgba(94, 32, 4, 0.065)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -562,7 +561,7 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                               style={{
                                 textAlign: 'left',
                                 width: '100%',
-                                color: '#0f172a',
+                                color: 'var(--color-primary-dark)',
                                 fontWeight: 500,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
@@ -578,43 +577,69 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
                         <td
                           className="tabular-nums"
                           style={{
+                            position: 'sticky',
+                            left: '230px',
+                            zIndex: 2,
+                            background: '#ffffff',
                             padding: '8px 10px',
-                            color: '#334155',
-                            fontWeight: 600,
-                            textAlign: 'left',
-                            borderRight: '1px solid #cbd5e1',
-                            borderBottom: '1px solid #e2e8f0',
+                            color: t.progress === 100 ? '#15803d' : 'var(--text-secondary)',
+                            fontWeight: 700,
+                            textAlign: 'center',
+                            borderRight: '1px solid rgba(94, 32, 4, 0.14)',
+                            borderBottom: '1px solid rgba(94, 32, 4, 0.065)',
                           }}
                         >
                           {t.progress}%
                         </td>
-                        {slots.map(slot => {
+                        {slots.map((slot, idx) => {
                           const isFilled = activeSlotIds.has(slot.id);
+                          const hasPrev = idx > 0 && activeSlotIds.has(slots[idx - 1].id);
+                          const hasNext = idx < slots.length - 1 && activeSlotIds.has(slots[idx + 1].id);
+                          const leftCap = !hasPrev;
+                          const rightCap = !hasNext;
+
                           return (
                             <td
                               key={`${t.id}-${slot.id}`}
                               style={{
                                 padding: 0,
-                                height: '32px',
-                                background: isFilled ? barColor : '#ffffff',
-                                borderRight: '1px solid #e2e8f0',
-                                borderBottom: '1px solid #e2e8f0',
+                                height: '34px',
+                                background: '#ffffff',
+                                borderRight: '1px solid rgba(94, 32, 4, 0.055)',
+                                borderBottom: '1px solid rgba(94, 32, 4, 0.065)',
                               }}
                             >
-                              {isFilled && isInteractive && (
-                                <button
-                                  type="button"
-                                  aria-label={`Update ${t.title} (${t.progress}%)`}
-                                  title={`${t.title}: ${t.progress}% (${t.startDate} → ${t.dueDate}) — Tap to update`}
-                                  onClick={() => onSelectTaskForProgress?.(t.rawTask!)}
+                              {isFilled && (
+                                <div
                                   style={{
-                                    display: 'block',
-                                    width: '100%',
-                                    height: '100%',
-                                    background: 'transparent',
-                                    borderRadius: 0,
+                                    height: '18px',
+                                    marginTop: '8px',
+                                    marginLeft: leftCap ? '4px' : 0,
+                                    marginRight: rightCap ? '4px' : 0,
+                                    background: barColor,
+                                    borderTopLeftRadius: leftCap ? '6px' : 0,
+                                    borderBottomLeftRadius: leftCap ? '6px' : 0,
+                                    borderTopRightRadius: rightCap ? '6px' : 0,
+                                    borderBottomRightRadius: rightCap ? '6px' : 0,
+                                    overflow: 'hidden',
                                   }}
-                                />
+                                >
+                                  {isInteractive && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Update ${t.title} (${t.progress}%)`}
+                                      title={`${t.title}: ${t.progress}% (${t.startDate} → ${t.dueDate}) — Click to update`}
+                                      onClick={() => onSelectTaskForProgress?.(t.rawTask!)}
+                                      style={{
+                                        display: 'block',
+                                        width: '100%',
+                                        height: '100%',
+                                        background: 'transparent',
+                                        borderRadius: 0,
+                                      }}
+                                    />
+                                  )}
+                                </div>
                               )}
                             </td>
                           );
@@ -635,30 +660,30 @@ export const DynamicGanttChart: React.FC<DynamicGanttChartProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: '24px',
+          gap: '20px',
           flexWrap: 'wrap',
           fontSize: '11.5px',
-          color: '#475569',
+          color: 'var(--text-secondary)',
           paddingTop: '2px',
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-          <span style={{ width: '24px', height: '10px', background: '#8db642', display: 'inline-block', borderRadius: '2px' }} aria-hidden="true" />
+          <span style={{ width: '20px', height: '9px', background: '#15803d', display: 'inline-block', borderRadius: '9999px' }} aria-hidden="true" />
           <span>Done (100%)</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-          <span style={{ width: '24px', height: '10px', background: '#0ea5e9', display: 'inline-block', borderRadius: '2px' }} aria-hidden="true" />
+          <span style={{ width: '20px', height: '9px', background: '#0284c7', display: 'inline-block', borderRadius: '9999px' }} aria-hidden="true" />
           <span>Working Now</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-          <span style={{ width: '24px', height: '10px', background: '#e6a736', display: 'inline-block', borderRadius: '2px' }} aria-hidden="true" />
+          <span style={{ width: '20px', height: '9px', background: '#d97706', display: 'inline-block', borderRadius: '9999px' }} aria-hidden="true" />
           <span>Waiting / Planned</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-          <span style={{ width: '24px', height: '10px', background: '#ef4444', display: 'inline-block', borderRadius: '2px' }} aria-hidden="true" />
+          <span style={{ width: '20px', height: '9px', background: '#dc2626', display: 'inline-block', borderRadius: '9999px' }} aria-hidden="true" />
           <span>Delayed / Stuck</span>
         </span>
       </div>
-    </article>
+    </section>
   );
 };

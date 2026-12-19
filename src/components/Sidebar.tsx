@@ -1,7 +1,7 @@
 // Accessible Mobile Navigation Drawer Component (<dialog>)
 // Shares role-aware folder data with the horizontal TopNavFolders bar and preserves NavTab exports.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, LogOut, Sparkles, X } from 'lucide-react';
 import { industrialStore } from '../services/store';
 import { buildNavFoldersForRole, NavTab } from './navigationConfig';
@@ -29,14 +29,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile
 }) => {
   const drawerRef = useRef<HTMLDialogElement>(null);
-  const [, setStoreTick] = useState(0);
+  const [dataRevision, setDataRevision] = useState<number>(() => industrialStore.getDataRevision());
 
+  // Stay asleep on desktop when the mobile drawer is closed
   useEffect(() => {
-    return industrialStore.subscribe(() => setStoreTick(t => t + 1));
-  }, []);
+    if (!isMobileOpen) return;
+    setDataRevision(industrialStore.getDataRevision());
+    return industrialStore.subscribe(() => {
+      const nextRev = industrialStore.getDataRevision();
+      setDataRevision(prev => (prev === nextRev ? prev : nextRev));
+    });
+  }, [isMobileOpen]);
 
   const currentRole = industrialStore.getCurrentRole();
-  const navGroups = buildNavFoldersForRole(currentRole);
+  const navGroups = useMemo(
+    () => (isMobileOpen ? buildNavFoldersForRole(currentRole) : []),
+    [isMobileOpen, currentRole, dataRevision]
+  );
 
   useEffect(() => {
     const dlg = drawerRef.current;
